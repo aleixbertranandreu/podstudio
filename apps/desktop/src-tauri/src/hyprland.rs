@@ -33,6 +33,17 @@ fn request(cmd: &str) -> Option<String> {
     Some(out)
 }
 
+/// Returns true when this process's window titled `title` is currently mapped.
+pub fn is_mapped(title: &str) -> bool {
+    let Some(clients) = request("j/clients").and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
+        return false;
+    };
+    let pid = std::process::id() as u64;
+    clients.as_array().into_iter().flatten().any(|c| {
+        c["pid"].as_u64() == Some(pid) && c["title"].as_str() == Some(title) && c["mapped"] == true
+    })
+}
+
 /// Resizes this process's window titled `title` to `w`×`h` logical pixels.
 /// Returns false when the window isn't mapped yet.
 pub fn fit(title: &str, w: f64, h: f64) -> bool {

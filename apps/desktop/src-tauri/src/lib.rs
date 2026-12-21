@@ -7,7 +7,7 @@ use podstudio_core::{
     DaemonCommand, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 use serde_json::Value;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -88,6 +88,9 @@ fn show_open_lid_popup(app: AppHandle) {
 static LAST_BLUR_HIDE_MS: AtomicU64 = AtomicU64::new(0);
 /// Ignore transient Hyprland blur events during window show / IPC resize.
 static FOCUS_GRACE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+/// Last content size measured for the main popover, re-applied when shown from `--hidden`.
+static LAST_MAIN_W: AtomicU32 = AtomicU32::new(0);
+static LAST_MAIN_H: AtomicU32 = AtomicU32::new(0);
 
 fn extend_focus_grace(ms: u64) {
     let until = now_ms().saturating_add(ms);
@@ -119,6 +122,7 @@ fn toggle_main_popover(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>) {
         extend_focus_grace(450);
         let _ = win.show();
         let _ = win.set_focus();
+        refit_main_if_known(&win);
     }
 }
 
@@ -157,6 +161,15 @@ fn show_main_popover(app: &AppHandle) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+        refit_main_if_known(&win);
+    }
+}
+
+fn refit_main_if_known(win: &WebviewWindow) {
+    let w = LAST_MAIN_W.load(Ordering::Relaxed);
+    let h = LAST_MAIN_H.load(Ordering::Relaxed);
+    if w > 0 && h > 0 {
+        fit_window_inner(win, f64::from(w), f64::from(h));
     }
 }
 
@@ -169,25 +182,45 @@ const RECOVER_LICENSE_URL: &str = "https://podstudio-license.vercel.app/";
 /// for why Hyprland needs its own path.
 #[tauri::command]
 fn fit_window(window: WebviewWindow, width: f64, height: f64) {
+    if window.label() == "main" {
+        LAST_MAIN_W.store(width.round() as u32, Ordering::Relaxed);
+        LAST_MAIN_H.store(height.round() as u32, Ordering::Relaxed);
+    }
+    fit_window_inner(&window, width, height);
+}
+
+fn fit_window_inner(window: &WebviewWindow, width: f64, height: f64) {
     let size = tauri::LogicalSize::new(width, height);
     #[cfg(target_os = "linux")]
-    if hyprland::is_running() && window.is_visible().unwrap_or(false) {
-        extend_focus_grace(450);
-        // A fixed-size GTK window pins its minimum to its first size, which
-        // Hyprland enforces; lift it (there are no decorations to drag).
+    if hyprland::is_running() {
         let _ = window.set_resizable(true);
         let _ = window.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
-        let title = window.title().unwrap_or_default();
-        // Re-assert after a beat: a just-shown window may not be mapped yet.
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(30));
-            for _ in 0..10 {
-                if hyprland::fit(&title, width, height) {
-                    return;
+        let _ = window.set_max_size(None::<tauri::LogicalSize<f64>>);
+        let _ = window.set_size(size);
+        if window.is_visible().unwrap_or(false) {
+            extend_focus_grace(600);
+            let win = window.clone();
+            let title = window.title().unwrap_or_default();
+            // On Wayland, tao resets `resizable` to the config default on the
+            // first configure_event after map. Re-apply resizable + bounds once
+            // Hyprland reports the window mapped, then fit via IPC.
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                for _ in 0..12 {
+                    if hyprland::is_mapped(&title) {
+                        let _ = win.set_resizable(true);
+                        let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
+                        let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
+                        let _ = win.set_size(size);
+                        std::thread::sleep(std::time::Duration::from_millis(45));
+                        if hyprland::fit(&title, width, height) {
+                            return;
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(40));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(40));
-            }
-        });
+            });
+        }
         return;
     }
     let _ = window.set_size(size);
@@ -281,6 +314,17 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
+            #[cfg(target_os = "linux")]
+            if hyprland::is_running() {
+                for label in ["main", "popup"] {
+                    if let Some(win) = app.get_webview_window(label) {
+                        let _ = win.set_resizable(true);
+                        let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
+                        let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
+                    }
+                }
+            }
+
             #[cfg(windows)]
             {
                 if let Some(win) = app.get_webview_window("main") {
@@ -321,6 +365,17 @@ pub fn run() {
                 });
                 svc
             };
+
+            #[cfg(target_os = "linux")]
+            if hyprland::is_running() {
+                for label in ["main", "popup"] {
+                    if let Some(win) = app.get_webview_window(label) {
+                        let _ = win.set_resizable(true);
+                        let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
+                        let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
+                    }
+                }
+            }
 
             #[cfg(windows)]
             let service = {
