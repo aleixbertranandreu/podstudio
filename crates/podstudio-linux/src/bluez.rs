@@ -216,6 +216,23 @@ fn extract_apple_ble_from_mfr(
     parse_apple_continuity(addr, rssi, &bytes, now_ts())
 }
 
+/// False if BlueZ is set to classic Bluetooth only, a common tweak for pairing AirPods.
+/// Without LE there are no broadcasts to hear.
+pub fn has_low_energy() -> bool {
+    static LE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LE.get_or_init(|| {
+        let conf = std::fs::read_to_string("/etc/bluetooth/main.conf").unwrap_or_default();
+        !is_classic_only(&conf)
+    })
+}
+
+fn is_classic_only(conf: &str) -> bool {
+    conf.lines().any(|l| {
+        l.split_once('=')
+            .is_some_and(|(k, v)| k.trim() == "ControllerMode" && v.trim() == "bredr")
+    })
+}
+
 /// Looks for nearby Bluetooth LE broadcasts, which is how a case says it was opened.
 /// BlueZ stops by itself if the connection that asked goes away.
 #[derive(Default)]
@@ -352,5 +369,17 @@ where
         if let Some(ev) = extract_apple_ble_from_mfr(&addr, rssi, data) {
             on_signal(BluezSignal::BleProximity(ev));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_classic_only_bluetooth() {
+        assert!(is_classic_only("[General]\nControllerMode = bredr\n"));
+        assert!(!is_classic_only("[General]\n#ControllerMode = bredr\n"));
+        assert!(!is_classic_only("ControllerMode = dual\n"));
     }
 }

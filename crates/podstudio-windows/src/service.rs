@@ -201,6 +201,7 @@ impl WindowsPodStudioService {
             platform: "windows".into(),
             driver_status: DriverStatus::WindowsBleOnly,
             features: PlatformFeatures {
+                nearby: true,
                 beta: true,
                 ..Default::default()
             },

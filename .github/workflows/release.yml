@@ -11,7 +11,22 @@ permissions:
   contents: write
 
 jobs:
+  # One draft for every job to attach to. Otherwise each may create its own.
+  draft:
+    name: Draft release
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "PodStudio $GITHUB_REF_NAME" --notes "Draft"
+
   desktop:
+    needs: draft
     name: Desktop installers (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -57,11 +72,11 @@ jobs:
           args: --bundles ${{ matrix.bundles }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: PodStudio ${{ github.ref_name }}
-          releaseBody: The Windows build is a beta without noise control, and its installers are not signed.
           releaseDraft: true
           prerelease: false
 
   cli:
+    needs: draft
     name: podstudio CLI (Linux x86_64)
     runs-on: ubuntu-22.04
     steps:
@@ -76,8 +91,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          for i in $(seq 1 30); do
-            gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break
-            sleep 20
-          done
           gh release upload "$GITHUB_REF_NAME" podstudio-cli-linux-x86_64.tar.gz --clobber

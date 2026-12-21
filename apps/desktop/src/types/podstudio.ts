@@ -172,6 +172,7 @@ export interface BleProximityEvent {
 
 /** What this platform's backend can do. The UI hides the rest. */
 export interface PlatformFeatures {
+  nearby: boolean;
   controls: boolean;
   connect: boolean;
   microphone: boolean;
