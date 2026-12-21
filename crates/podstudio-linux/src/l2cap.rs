@@ -17,8 +17,8 @@ use std::io;
 use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[repr(C)]
 struct SockAddrL2 {
@@ -111,27 +111,61 @@ fn send_fd(fd: libc::c_int, data: &[u8]) -> io::Result<()> {
     }
 }
 
+type OnChange = Arc<dyn Fn(AAPState) + Send + Sync>;
+type Link = Arc<Mutex<Option<Arc<OwnedFd>>>>;
+
+/// Recent packets, readable without going through the client (and its lock).
+#[derive(Clone, Default)]
+pub struct PacketLog(Arc<Mutex<VecDeque<String>>>);
+
+impl PacketLog {
+    const CAPACITY: usize = 60;
+
+    fn push(&self, dir: &str, bytes: &[u8]) {
+        let mut q = self.0.lock().unwrap();
+        if q.len() >= Self::CAPACITY {
+            q.pop_front();
+        }
+        q.push_back(format!("{dir} {}", hex_string(bytes)));
+    }
+
+    fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+
+    pub fn last(&self, n: usize) -> Vec<String> {
+        let q = self.0.lock().unwrap();
+        q.iter().skip(q.len().saturating_sub(n)).cloned().collect()
+    }
+}
+
+/// How often head-tracking frames (about 100 a second) reach the UI.
+/// OpenTrack still gets every frame.
+const IMU_UI_INTERVAL: Duration = Duration::from_millis(100);
+
+/// AAP connection to one pair of headphones, kept alive by a worker thread.
+///
+/// Each `start` gets its own state and link, so a worker that is still winding
+/// down can't touch the next session. That also means `stop` never has to wait.
 pub struct L2capAapClient {
     state: Arc<Mutex<AAPState>>,
-    packet_log: Arc<Mutex<VecDeque<String>>>,
-    tx_fd: Arc<Mutex<Option<libc::c_int>>>,
+    link: Link,
+    log: PacketLog,
     opentrack: Arc<Mutex<Option<OpenTrackBridge>>>,
     active_mac: Option<String>,
     stop_flag: Arc<AtomicBool>,
-    handle: Option<JoinHandle<()>>,
-    on_change: Arc<dyn Fn(AAPState) + Send + Sync>,
+    on_change: OnChange,
 }
 
 impl L2capAapClient {
-    pub fn new(on_change: Arc<dyn Fn(AAPState) + Send + Sync>) -> Self {
+    pub fn new(on_change: OnChange, log: PacketLog) -> Self {
         Self {
-            state: Arc::new(Mutex::new(AAPState::default())),
-            packet_log: Arc::new(Mutex::new(VecDeque::with_capacity(60))),
-            tx_fd: Arc::new(Mutex::new(None)),
+            state: Arc::default(),
+            link: Arc::default(),
+            log,
             opentrack: Arc::new(Mutex::new(OpenTrackBridge::new("127.0.0.1:4242").ok())),
             active_mac: None,
             stop_flag: Arc::new(AtomicBool::new(true)),
-            handle: None,
             on_change,
         }
     }
@@ -144,159 +178,55 @@ impl L2capAapClient {
         self.state.lock().unwrap().clone()
     }
 
-    pub fn packet_log(&self) -> Vec<String> {
-        self.packet_log.lock().unwrap().iter().cloned().collect()
-    }
-
     pub fn start(&mut self, mac: &str, requires_off_unlock: bool) {
         self.stop();
-        let mac_up = mac.to_ascii_uppercase();
-        self.active_mac = Some(mac_up.clone());
-        let stop = Arc::new(AtomicBool::new(false));
-        self.stop_flag = stop.clone();
+        let mac = mac.to_ascii_uppercase();
+        self.active_mac = Some(mac.clone());
+        self.stop_flag = Arc::default();
+        self.state = Arc::default();
+        self.link = Arc::default();
+        self.log.clear();
+        // The OpenTrack choice outlives the connection.
+        let sending = self.opentrack.lock().unwrap().as_ref().is_some_and(|b| b.enabled);
+        self.state.lock().unwrap().imu.opentrack_enabled = sending;
 
-        *self.state.lock().unwrap() = AAPState::default();
-        self.packet_log.lock().unwrap().clear();
-
-        let state = self.state.clone();
-        let log = self.packet_log.clone();
-        let tx_fd = self.tx_fd.clone();
-        let opentrack = self.opentrack.clone();
-        let on_change = self.on_change.clone();
-
-        let handle = thread::spawn(move || {
-            let push_log = |dir: &str, bytes: &[u8]| {
-                let mut q = log.lock().unwrap();
-                if q.len() >= 60 {
-                    q.pop_front();
-                }
-                q.push_back(format!("{dir} {}", hex_string(bytes)));
-            };
-
-            while !stop.load(Ordering::Relaxed) {
-                match connect_l2cap(&mac_up) {
-                    Ok(owned) => {
-                        let fd = owned.as_raw_fd();
-                        *tx_fd.lock().unwrap() = Some(fd);
-                        {
-                            let mut st = state.lock().unwrap();
-                            st.aap_connected = true;
-                            st.last_error.clear();
-                            st.last_update_ts = now_ts();
-                        }
-                        on_change(state.lock().unwrap().clone());
-
-                        for (pkt, delay_ms) in init_sequence(requires_off_unlock) {
-                            if stop.load(Ordering::Relaxed) {
-                                break;
-                            }
-                            if send_fd(fd, &pkt).is_ok() {
-                                push_log("TX", &pkt);
-                            }
-                            thread::sleep(Duration::from_millis(delay_ms));
-                        }
-
-                        let mut buf = [0u8; 2048];
-                        while !stop.load(Ordering::Relaxed) {
-                            let n =
-                                unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
-                            if n > 0 {
-                                let pkt = &buf[..n as usize];
-                                // Avoid flooding diagnostic log with 100Hz IMU frames
-                                let is_imu = pkt.len() >= 6
-                                    && pkt[4] == (aap::OP_HEAD_TRACKING & 0xFF) as u8
-                                    && pkt[5] == 0x00;
-                                if !is_imu {
-                                    push_log("RX", pkt);
-                                }
-                                let (changed, imu_snap) = {
-                                    let mut st = state.lock().unwrap();
-                                    let ch = aap::apply_packet(&mut st, pkt, now_ts());
-                                    (ch, if is_imu { Some(st.imu.clone()) } else { None })
-                                };
-                                if let Some(imu) = imu_snap {
-                                    if let Ok(guard) = opentrack.lock() {
-                                        if let Some(ref bridge) = *guard {
-                                            let _ = bridge.send_imu(&imu);
-                                        }
-                                    }
-                                }
-                                if changed {
-                                    on_change(state.lock().unwrap().clone());
-                                }
-                            } else if n == 0 {
-                                break;
-                            } else {
-                                let err = io::Error::last_os_error();
-                                if err.kind() == io::ErrorKind::WouldBlock
-                                    || err.kind() == io::ErrorKind::TimedOut
-                                    || err.kind() == io::ErrorKind::Interrupted
-                                {
-                                    continue;
-                                }
-                                state.lock().unwrap().last_error = err.to_string();
-                                break;
-                            }
-                        }
-
-                        *tx_fd.lock().unwrap() = None;
-                        drop(owned);
-                        state.lock().unwrap().aap_connected = false;
-                        on_change(state.lock().unwrap().clone());
-                    }
-                    Err(err) => {
-                        {
-                            let mut st = state.lock().unwrap();
-                            st.aap_connected = false;
-                            st.last_error = err.to_string();
-                        }
-                        on_change(state.lock().unwrap().clone());
-                    }
-                }
-
-                for _ in 0..30 {
-                    if stop.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(100));
-                }
-            }
-        });
-        self.handle = Some(handle);
+        let session = Session {
+            mac,
+            requires_off_unlock,
+            stop: self.stop_flag.clone(),
+            state: self.state.clone(),
+            link: self.link.clone(),
+            log: self.log.clone(),
+            opentrack: self.opentrack.clone(),
+            on_change: self.on_change.clone(),
+        };
+        thread::spawn(move || session.run());
     }
 
     pub fn stop(&mut self) {
         self.stop_flag.store(true, Ordering::Relaxed);
-        if let Some(fd) = self.tx_fd.lock().unwrap().take() {
-            unsafe {
-                libc::shutdown(fd, libc::SHUT_RDWR);
-            }
-        }
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
+        if let Some(fd) = self.link.lock().unwrap().take() {
+            // Wakes the worker, which is blocked in recv().
+            unsafe { libc::shutdown(fd.as_raw_fd(), libc::SHUT_RDWR) };
         }
         self.active_mac = None;
-        let mut st = self.state.lock().unwrap();
-        let was = st.aap_connected;
-        st.aap_connected = false;
-        let snap = st.clone();
-        drop(st);
-        if was {
-            (self.on_change)(snap);
-        }
+        let snap = {
+            let mut st = self.state.lock().unwrap();
+            if !std::mem::replace(&mut st.aap_connected, false) {
+                return;
+            }
+            st.clone()
+        };
+        (self.on_change)(snap);
     }
 
     pub fn send_raw(&self, pkt: &[u8]) -> bool {
-        let Some(fd) = *self.tx_fd.lock().unwrap() else {
+        let Some(fd) = self.link.lock().unwrap().clone() else {
             return false;
         };
-        let ok = send_fd(fd, pkt).is_ok();
+        let ok = send_fd(fd.as_raw_fd(), pkt).is_ok();
         if ok {
-            let mut q = self.packet_log.lock().unwrap();
-            if q.len() >= 60 {
-                q.pop_front();
-            }
-            q.push_back(format!("TX {}", hex_string(pkt)));
+            self.log.push("TX", pkt);
         }
         ok
     }
@@ -580,5 +510,160 @@ impl L2capAapClient {
 impl Drop for L2capAapClient {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+struct Session {
+    mac: String,
+    requires_off_unlock: bool,
+    stop: Arc<AtomicBool>,
+    state: Arc<Mutex<AAPState>>,
+    link: Link,
+    log: PacketLog,
+    opentrack: Arc<Mutex<Option<OpenTrackBridge>>>,
+    on_change: OnChange,
+}
+
+impl Session {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Changes the state and reports it, unless the session was stopped.
+    fn update(&self, change: impl FnOnce(&mut AAPState)) {
+        if self.stopped() {
+            return;
+        }
+        let snap = {
+            let mut st = self.state.lock().unwrap();
+            change(&mut st);
+            st.clone()
+        };
+        (self.on_change)(snap);
+    }
+
+    fn run(self) {
+        while !self.stopped() {
+            match connect_l2cap(&self.mac) {
+                Ok(fd) => self.serve(Arc::new(fd)),
+                Err(err) => self.update(|st| {
+                    st.aap_connected = false;
+                    st.last_error = err.to_string();
+                }),
+            }
+            for _ in 0..30 {
+                if self.stopped() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
+    fn serve(&self, fd: Arc<OwnedFd>) {
+        *self.link.lock().unwrap() = Some(fd.clone());
+        self.update(|st| {
+            st.aap_connected = true;
+            st.last_error.clear();
+            st.last_update_ts = now_ts();
+        });
+
+        for (pkt, delay_ms) in init_sequence(self.requires_off_unlock) {
+            if self.stopped() {
+                break;
+            }
+            if send_fd(fd.as_raw_fd(), &pkt).is_ok() {
+                self.log.push("TX", &pkt);
+            }
+            thread::sleep(Duration::from_millis(delay_ms));
+        }
+
+        let mut buf = [0u8; 2048];
+        let mut last_imu: Option<Instant> = None;
+        let mut error = String::new();
+        while !self.stopped() {
+            let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if n > 0 {
+                self.on_packet(&buf[..n as usize], &mut last_imu);
+                continue;
+            }
+            if n == 0 {
+                break;
+            }
+            let err = io::Error::last_os_error();
+            if !matches!(
+                err.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+            ) {
+                error = err.to_string();
+                break;
+            }
+        }
+
+        *self.link.lock().unwrap() = None;
+        self.update(|st| {
+            st.aap_connected = false;
+            st.last_error = error;
+            // The headphones forget the stream when the link drops.
+            st.imu.enabled = false;
+        });
+    }
+
+    fn on_packet(&self, pkt: &[u8], last_imu: &mut Option<Instant>) {
+        let is_imu =
+            pkt.len() >= 6 && pkt[4] == (aap::OP_HEAD_TRACKING & 0xFF) as u8 && pkt[5] == 0x00;
+        if !is_imu {
+            self.log.push("RX", pkt);
+        }
+        let (changed, imu) = {
+            let mut st = self.state.lock().unwrap();
+            let changed = aap::apply_packet(&mut st, pkt, now_ts());
+            (changed, is_imu.then(|| st.imu.clone()))
+        };
+        if let Some(imu) = imu {
+            if let Some(bridge) = self.opentrack.lock().unwrap().as_ref() {
+                let _ = bridge.send_imu(&imu);
+            }
+            if last_imu.is_some_and(|t| t.elapsed() < IMU_UI_INTERVAL) {
+                return;
+            }
+            *last_imu = Some(Instant::now());
+        }
+        if changed {
+            self.update(|_| {});
+        }
+    }
+}
+
+#[cfg(test)]
+impl L2capAapClient {
+    /// Runs a real session over a socket pair, with the test on the other end.
+    pub(crate) fn start_over_socketpair(&mut self, mac: &str) -> OwnedFd {
+        self.stop();
+        let mut fds = [0; 2];
+        let rc = unsafe {
+            libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0, fds.as_mut_ptr())
+        };
+        assert_eq!(rc, 0);
+        let (ours, theirs) =
+            unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        self.active_mac = Some(mac.into());
+        self.stop_flag = Arc::default();
+        self.state = Arc::default();
+        self.link = Arc::default();
+        let session = Session {
+            mac: mac.into(),
+            requires_off_unlock: false,
+            stop: self.stop_flag.clone(),
+            state: self.state.clone(),
+            link: self.link.clone(),
+            log: self.log.clone(),
+            opentrack: self.opentrack.clone(),
+            on_change: self.on_change.clone(),
+        };
+        let ours = Arc::new(ours);
+        *self.link.lock().unwrap() = Some(ours.clone());
+        thread::spawn(move || session.serve(ours));
+        theirs
     }
 }

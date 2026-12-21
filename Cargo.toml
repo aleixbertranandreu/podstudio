@@ -5,7 +5,6 @@ members = [
     "crates/podstudio-linux",
     "crates/podstudio-windows",
     "crates/podstudio-cli",
-    "crates/podstudio-license-tool",
 ]
 exclude = ["apps/desktop/src-tauri"]
 

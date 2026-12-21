@@ -3,9 +3,13 @@ import { ChevronRight } from "lucide-react";
 import {
   ButtonHTMLAttributes,
   CSSProperties,
+  KeyboardEvent,
   ReactNode,
   forwardRef,
+  useEffect,
   useId,
+  useRef,
+  useState,
 } from "react";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -43,18 +47,27 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
   }
 );
 
+const BUTTON_SIZE = {
+  sm: "h-7 px-2.5 text-small",
+  md: "h-8 px-3 text-body",
+  lg: "h-9 w-full px-3 text-body",
+};
+
 export function Button({
   variant = "secondary",
+  size = "md",
   className,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "secondary" | "plain";
+  size?: keyof typeof BUTTON_SIZE;
 }) {
   return (
     <button
       type="button"
       className={cx(
-        "inline-flex h-8 items-center justify-center gap-1.5 rounded-control border-0 px-3 text-body font-medium transition-[background-color,opacity] disabled:pointer-events-none disabled:opacity-40",
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-control border-0 font-medium transition-[background-color,opacity] disabled:pointer-events-none disabled:opacity-40",
+        BUTTON_SIZE[size],
         variant === "primary" && "bg-accent text-on-accent hover:opacity-90 active:opacity-80",
         variant === "secondary" && "bg-fill text-fg hover:bg-fill-2",
         variant === "plain" && "bg-transparent text-accent hover:bg-fill",
@@ -106,6 +119,8 @@ export function Switch({
 export interface SegmentOption<T extends string | number> {
   value: T;
   label: string;
+  /** Longer name for tooltips and screen readers. */
+  title?: string;
   icon?: ReactNode;
 }
 
@@ -115,7 +130,6 @@ export function Segmented<T extends string | number>({
   onChange,
   label,
   size = "sm",
-  strong = false,
   disabled = false,
   className,
 }: {
@@ -124,15 +138,26 @@ export function Segmented<T extends string | number>({
   onChange: (v: T) => void;
   label: string;
   size?: "sm" | "lg";
-  /** Inverted (foreground-filled) thumb, for the primary control of a view. */
-  strong?: boolean;
   disabled?: boolean;
   className?: string;
 }) {
   const id = useId();
+  const current = options.findIndex((o) => o.value === value);
+
+  // One tab stop; the arrow keys move the selection.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step || disabled) return;
+    e.preventDefault();
+    const next = (Math.max(current, 0) + step + options.length) % options.length;
+    onChange(options[next].value);
+    (e.currentTarget.children[next] as HTMLElement).focus();
+  };
+
   return (
     <div
       role="radiogroup"
+      onKeyDown={onKeyDown}
       aria-label={label}
       aria-disabled={disabled}
       className={cx(
@@ -142,7 +167,7 @@ export function Segmented<T extends string | number>({
       )}
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
     >
-      {options.map((opt) => {
+      {options.map((opt, i) => {
         const selected = opt.value === value;
         return (
           <button
@@ -150,28 +175,28 @@ export function Segmented<T extends string | number>({
             type="button"
             role="radio"
             aria-checked={selected}
+            aria-label={opt.title}
+            title={opt.title}
+            tabIndex={i === Math.max(current, 0) ? 0 : -1}
             disabled={disabled}
             onClick={() => onChange(opt.value)}
             className={cx(
               "relative z-0 flex min-w-0 items-center justify-center rounded-[calc(var(--r-control)-2px)] border-0 bg-transparent transition-colors duration-150",
               size === "lg"
-                ? "h-[54px] flex-col gap-1 px-1 text-small font-medium"
+                ? "h-[62px] flex-col gap-1 px-0 text-small font-medium"
                 : "h-6 px-2 text-small font-medium",
-              selected ? (strong ? "text-on-strong" : "text-fg") : "text-fg-2 hover:text-fg"
+              selected ? "text-fg" : "text-fg-2 hover:text-fg"
             )}
           >
             {selected && (
               <motion.span
                 layoutId={`seg-${id}`}
                 transition={spring}
-                className={cx(
-                  "absolute inset-0 -z-10 rounded-[calc(var(--r-control)-2px)]",
-                  strong ? "bg-fg" : "bg-seg-thumb shadow-[var(--shadow-seg)]"
-                )}
+                className="absolute inset-0 -z-10 rounded-[calc(var(--r-control)-2px)] bg-seg-thumb shadow-[var(--shadow-seg)]"
               />
             )}
-            {opt.icon}
-            <span className="truncate">{opt.label}</span>
+            {opt.icon && <span className={selected ? "text-accent" : ""}>{opt.icon}</span>}
+            <span className="max-w-full truncate">{opt.label}</span>
           </button>
         );
       })}
@@ -180,6 +205,11 @@ export function Segmented<T extends string | number>({
 }
 
 /* ── Slider ──────────────────────────────────────────── */
+
+/** Commands sent while dragging: at most one per interval, always the last one. */
+const SEND_EVERY_MS = 60;
+/** How long the slider trusts the user over the backend after a change. */
+const SETTLE_MS = 700;
 
 export function Slider({
   value,
@@ -190,9 +220,6 @@ export function Slider({
   label,
   disabled,
   bipolar = false,
-  className,
-  onPointerDown,
-  onPointerUp,
 }: {
   value: number;
   min?: number;
@@ -203,11 +230,40 @@ export function Slider({
   disabled?: boolean;
   /** Fill from the centre (for ±dB style values). */
   bipolar?: boolean;
-  className?: string;
-  onPointerDown?: () => void;
-  onPointerUp?: () => void;
 }) {
-  const pct = ((value - min) / (max - min)) * 100;
+  // The thumb follows the pointer, not the (slower) reply from the backend.
+  const [draft, setDraft] = useState<number | null>(null);
+  const settle = useRef(0);
+  const pending = useRef<number | null>(null);
+  const timer = useRef(0);
+  const send = useRef(onChange);
+  send.current = onChange;
+
+  const flush = () => {
+    timer.current = 0;
+    if (pending.current === null) return;
+    send.current(pending.current);
+    pending.current = null;
+    timer.current = window.setTimeout(flush, SEND_EVERY_MS);
+  };
+  const change = (v: number) => {
+    setDraft(v);
+    window.clearTimeout(settle.current);
+    settle.current = window.setTimeout(() => setDraft(null), SETTLE_MS);
+    pending.current = v;
+    if (!timer.current) flush();
+  };
+  useEffect(
+    () => () => {
+      window.clearTimeout(settle.current);
+      window.clearTimeout(timer.current);
+      if (pending.current !== null) send.current(pending.current);
+    },
+    []
+  );
+
+  const shown = draft ?? value;
+  const pct = ((shown - min) / (max - min)) * 100;
   const from = bipolar ? Math.min(50, pct) : 0;
   const to = bipolar ? Math.max(50, pct) : pct;
   const track = `linear-gradient(90deg, var(--c-fill-2) ${from}%, var(--c-fg) ${from}%, var(--c-fg) ${to}%, var(--c-fill-2) ${to}%)`;
@@ -215,15 +271,13 @@ export function Slider({
     <input
       type="range"
       aria-label={label}
-      className={cx("slider", className)}
+      className={cx("slider", bipolar && "slider-bipolar")}
       min={min}
       max={max}
       step={step}
-      value={value}
+      value={shown}
       disabled={disabled}
-      onChange={(e) => onChange(Number(e.target.value))}
-      onPointerDown={onPointerDown}
-      onPointerUp={onPointerUp}
+      onChange={(e) => change(Number(e.target.value))}
       style={{ ["--track" as string]: track } as CSSProperties}
     />
   );
@@ -289,10 +343,10 @@ export function Row({
   );
 }
 
-export function ProTag() {
+export function Tag({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-[4px] border border-edge px-1 text-small font-semibold text-fg-2">
-      Pro
+    <span className="rounded-[4px] border border-edge px-1 text-small font-medium text-fg-2">
+      {children}
     </span>
   );
 }

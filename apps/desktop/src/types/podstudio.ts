@@ -7,11 +7,8 @@ export type FormFactor =
 
 export type DriverStatus =
   | "native_linux_l2cap"
-  | "windows_kmdf_active"
   | "windows_ble_only"
   | "unavailable";
-
-export type LicenseTier = "free" | "trial" | "pro";
 
 export type StemAction =
   | "off"
@@ -107,6 +104,7 @@ export interface AudioStatus {
   card_name: string;
   active_profile: string;
   available_profiles: string[];
+  codecs: { profile: string; label: string }[];
   sink_name: string;
   is_default_sink: boolean;
   volume_pct: number;
@@ -170,25 +168,22 @@ export interface BleProximityEvent {
   timestamp: number;
 }
 
-export interface Entitlements {
-  tier: LicenseTier;
-  /** Whole days left in the trial (trial tier only). */
-  trial_days_left: number | null;
-  /** The trial ran out and there's no license. */
-  trial_expired: boolean;
-  /** Buyer name from the license (pro tier only). */
-  licensed_to: string | null;
-  /** Why a stored key was rejected. */
-  license_error: string | null;
-  preview_unlocked: boolean;
-  features: string[];
+/** What this platform's backend can do. The UI hides the rest. */
+export interface PlatformFeatures {
+  controls: boolean;
+  connect: boolean;
+  microphone: boolean;
+  codec: boolean;
+  equalizer: boolean;
+  notifications: boolean;
+  beta: boolean;
 }
 
 /** Reply to `dispatch_command`. */
 export interface CommandResult {
   ok: boolean;
-  message?: string;
-  error?: string;
+  /** Why it failed; see `errorText` in lib/i18n. */
+  code?: string;
 }
 
 export interface AppConfig {
@@ -201,14 +196,13 @@ export interface AppConfig {
   low_battery_warn: number;
   eq: EqConfig;
   opentrack_target: string;
-  license_key: string;
 }
 
 export interface StateSnapshot {
   timestamp: number;
   platform: string;
   driver_status: DriverStatus;
-  entitlements: Entitlements;
+  features: PlatformFeatures;
   config: AppConfig;
   devices: BTDevice[];
   active_mac: string;
@@ -223,27 +217,9 @@ export interface MicTestProgress {
   phase: "idle" | "recording" | "playing" | "done" | "error";
   level: number;
   progress: number;
-  message: string;
 }
 
 export const MODE_OFF = 1;
 export const MODE_ANC = 2;
 export const MODE_TRANSPARENCY = 3;
 export const MODE_ADAPTIVE = 4;
-
-export const MODE_NAMES: Record<number, string> = {
-  [MODE_OFF]: "Off",
-  [MODE_ANC]: "Noise Cancellation",
-  [MODE_TRANSPARENCY]: "Transparency",
-  [MODE_ADAPTIVE]: "Adaptive",
-};
-
-export function codecLabel(profile: string): string {
-  const p = (profile || "").toLowerCase();
-  if (p === "a2dp-sink" || p === "aac") return "AAC";
-  if (p.includes("sbc_xq") || p.includes("sbc-xq")) return "SBC-XQ";
-  if (p.includes("sbc")) return "SBC";
-  if (p.includes("cvsd")) return "HFP·CVSD";
-  if (p.includes("headset") || p.includes("msbc") || p.includes("hfp")) return "HFP·mSBC";
-  return p ? p.toUpperCase() : "—";
-}

@@ -3,19 +3,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { IS_TAURI, usePodStudio } from "./hooks/usePodStudio";
 import { proximityFromSnapshot, useAppearance, useFitWindow } from "./hooks/useWindowChrome";
 import { OpenLidPopup } from "./OpenLidPopup";
-import type { CommandResult } from "./types/podstudio";
 import { MainView } from "./views/Main";
 import {
   DiagnosticsPage,
   EqPage,
-  LicensePage,
   PressHoldPage,
   SettingsPage,
   SettingsRoot,
 } from "./views/Settings";
 
 type Page = "main" | SettingsPage;
-const PAGES: Page[] = ["main", "settings", "press", "eq", "license", "diagnostics"];
+const PAGES: Page[] = ["main", "settings", "press", "eq", "diagnostics"];
 
 const depth = (p: Page) => (p === "main" ? 0 : p === "settings" ? 1 : 2);
 const parent = (p: Page): Page => (p === "main" || p === "settings" ? "main" : "settings");
@@ -42,7 +40,6 @@ export function App() {
   });
   const [dir, setDir] = useState(1);
   const [preview, setPreview] = useState(false);
-  const [activation, setActivation] = useState<CommandResult | null>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   useFitWindow(shellRef);
 
@@ -50,7 +47,6 @@ export function App() {
     (to: Page) => {
       setDir(depth(to) >= depth(page) ? 1 : -1);
       setPage(to);
-      if (to !== "license") setActivation(null);
     },
     [page]
   );
@@ -68,24 +64,6 @@ export function App() {
     await invoke("show_open_lid_popup");
   }, [snapshot]);
 
-  // "Open in PodStudio" from the thanks page or license email.
-  useEffect(() => {
-    if (!IS_TAURI) return;
-    let unlisten: (() => void) | undefined;
-    let cancelled = false;
-    import("@tauri-apps/api/event").then(({ listen }) =>
-      listen<CommandResult>("podstudio://activation", ({ payload }) => {
-        setActivation({ ok: payload.ok, message: payload.message, error: payload.error });
-        setDir(1);
-        setPage("license");
-      }).then((fn) => (cancelled ? fn() : (unlisten = fn)))
-    );
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, []);
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -97,7 +75,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [page, back, preview]);
 
-  const pageProps = { snapshot, dispatch, go, back, onPreviewPopup: previewPopup, activation };
+  const pageProps = { snapshot, dispatch, go, back, notice, onPreviewPopup: previewPopup };
 
   return (
     <MotionConfig reducedMotion="user">
@@ -126,7 +104,6 @@ export function App() {
               {page === "settings" && <SettingsRoot {...pageProps} />}
               {page === "press" && <PressHoldPage {...pageProps} />}
               {page === "eq" && <EqPage {...pageProps} />}
-              {page === "license" && <LicensePage {...pageProps} />}
               {page === "diagnostics" && <DiagnosticsPage {...pageProps} />}
             </motion.div>
           </AnimatePresence>

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { errorText } from "../lib/i18n";
 import {
+  BatteryInfo,
   BTDevice,
   MODE_ANC,
   MicTestProgress,
@@ -336,15 +338,6 @@ const FAMILY_ALIASES: Record<string, string> = {
   beats_studio: "beats_overear",
 };
 
-const PRO_FEATURE_IDS = [
-  "windows_kmdf_aap_driver",
-  "head_tracking_imu",
-  "open_track_bridge",
-  "custom_eq_studio",
-  "custom_transparency",
-  "auto_updater",
-];
-
 export function makeDemoSnapshot(
   theme: "dark" | "light" | "auto" = "dark",
   assetKey?: string | null
@@ -360,14 +353,14 @@ export function makeDemoSnapshot(
     timestamp: Date.now() / 1000,
     platform: "linux",
     driver_status: "native_linux_l2cap",
-    entitlements: {
-      tier: "pro",
-      trial_days_left: null,
-      trial_expired: false,
-      licensed_to: "Demo",
-      license_error: null,
-      preview_unlocked: false,
-      features: [...PRO_FEATURE_IDS],
+    features: {
+      controls: true,
+      connect: true,
+      microphone: true,
+      codec: true,
+      equalizer: true,
+      notifications: true,
+      beta: false,
     },
     config: {
       preferred_mac: active.mac,
@@ -383,7 +376,6 @@ export function makeDemoSnapshot(
         bands_db: [0.5, -0.5, 0.5, 1.0, 0.5],
       },
       opentrack_target: "127.0.0.1:4242",
-      license_key: "",
     },
     devices,
     active_mac: active.mac,
@@ -391,7 +383,12 @@ export function makeDemoSnapshot(
     audio: {
       card_name: "bluez_card.AA_BB_CC_DD_EE_03",
       active_profile: "a2dp-sink",
-      available_profiles: ["a2dp-sink", "a2dp-sink-sbc_xq", "headset-head-unit"],
+      available_profiles: ["a2dp-sink", "a2dp-sink-sbc", "a2dp-sink-sbc_xq", "headset-head-unit"],
+      codecs: [
+        { profile: "a2dp-sink", label: "AAC" },
+        { profile: "a2dp-sink-sbc", label: "SBC" },
+        { profile: "a2dp-sink-sbc_xq", label: "SBC-XQ" },
+      ],
       sink_name: "bluez_output.AA_BB_CC_DD_EE_03.1",
       is_default_sink: true,
       volume_pct: 68,
@@ -467,35 +464,68 @@ export function makeDemoSnapshot(
   };
 }
 
+/** What the app shows until the backend answers: nothing made up. */
+function emptySnapshot(): StateSnapshot {
+  const demo = makeDemoSnapshot("auto");
+  const none = { level: null, status: 0, charging: false, available: false };
+  return {
+    ...demo,
+    devices: [],
+    device: null,
+    active_mac: "",
+    aap: { ...demo.aap, aap_connected: false, left: none, right: none, case: none },
+    packet_log: [],
+  };
+}
+
 /**
  * Browser demo knobs, for design review and screenshots:
- * ?connected=0 · ?tier=free|trial|expired · ?platform=windows · ?driver=ble
+ * ?connected=0 · ?devices=0 · ?link=opening|failed · ?platform=windows ·
+ * ?other_output=1 · ?mic=headphones · ?mode=1..4 · ?lang=en|es|ca
  */
 function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): StateSnapshot {
   if (!params) return snap;
+  if (params.get("devices") === "0") {
+    snap.devices = [];
+    snap.device = null;
+  }
   if (params.get("connected") === "0" && snap.device) {
     snap.device = { ...snap.device, connected: false };
     snap.devices = snap.devices.map((d) => ({ ...d, connected: false }));
-    snap.aap = { ...snap.aap, aap_connected: false };
-  }
-  const tier = params.get("tier");
-  if (tier === "free" || tier === "expired") {
-    snap.entitlements = {
-      ...snap.entitlements,
-      tier: "free",
-      licensed_to: null,
-      trial_expired: tier === "expired",
-      features: [],
+    const last = (b: BatteryInfo) => ({ ...b, available: false, charging: false, cached: true });
+    const { left, right, case: box } = snap.aap;
+    snap.aap = {
+      ...snap.aap,
+      aap_connected: false,
+      left: last(left),
+      right: last(right),
+      case: last(box),
     };
-    snap.config = { ...snap.config, license_key: "" };
-  } else if (tier === "trial") {
-    snap.entitlements = { ...snap.entitlements, tier: "trial", licensed_to: null, trial_days_left: 23 };
-    snap.config = { ...snap.config, license_key: "" };
+  }
+  const link = params.get("link");
+  if (link) {
+    snap.aap = {
+      ...snap.aap,
+      aap_connected: false,
+      last_error: link === "failed" ? "Connection refused (os error 111)" : "",
+    };
   }
   if (params.get("platform") === "windows") {
     snap.platform = "windows";
-    snap.driver_status = params.get("driver") === "ble" ? "windows_ble_only" : "windows_kmdf_active";
+    snap.driver_status = "windows_ble_only";
+    snap.features = {
+      controls: false,
+      connect: false,
+      microphone: false,
+      codec: false,
+      equalizer: false,
+      notifications: false,
+      beta: true,
+    };
+    snap.aap = { ...snap.aap, aap_connected: false };
   }
+  if (params.get("mic") === "headphones") snap.audio.active_profile = "headset-head-unit";
+  if (params.get("mode")) snap.aap.listening_mode = Number(params.get("mode"));
   if (params.get("other_output") === "1") {
     snap.audio = { ...snap.audio, is_default_sink: false };
   }
@@ -508,13 +538,14 @@ export function usePodStudio() {
   const themeParam = urlParams?.get("theme") as "dark" | "light" | "auto" | null;
   const deviceParam = urlParams?.get("device");
   const [snapshot, setSnapshot] = useState<StateSnapshot>(() =>
-    applyDemoParams(makeDemoSnapshot(themeParam || "dark", deviceParam), urlParams)
+    IS_TAURI
+      ? emptySnapshot()
+      : applyDemoParams(makeDemoSnapshot(themeParam || "dark", deviceParam), urlParams)
   );
   const [micTest, setMicTest] = useState<MicTestProgress>({
     phase: "idle",
     level: 0,
     progress: 0,
-    message: "",
   });
   const [notice, setNotice] = useState<string>("");
   const imuSimRef = useRef<number | null>(null);
@@ -577,32 +608,19 @@ export function usePodStudio() {
     };
   }, [snapshot.aap.imu.enabled]);
 
-  /**
-   * Runs a command. Errors and messages show as a notice unless `quiet`
-   * (for callers that show the result themselves).
-   */
+  /** Runs a command. Failures show as a notice unless `quiet`. */
   const dispatch = useCallback(async (cmd: Record<string, unknown>, opts?: { quiet?: boolean }): Promise<CommandResult> => {
     if (IS_TAURI) {
-      const { invoke } = await import("@tauri-apps/api/core");
+      let res: CommandResult & { state?: StateSnapshot };
       try {
-        const res = await invoke<CommandResult & { state?: StateSnapshot }>("dispatch_command", { cmd });
-        if (res?.state) setSnapshot(res.state);
-        if (!opts?.quiet) {
-          if (res?.error) setNotice(res.error);
-          else if (res?.message) setNotice(res.message);
-        }
-        return { ok: Boolean(res?.ok), message: res?.message, error: res?.error };
-      } catch (e) {
-        if (!opts?.quiet) setNotice(String(e));
-        return { ok: false, error: String(e) };
+        const { invoke } = await import("@tauri-apps/api/core");
+        res = await invoke("dispatch_command", { cmd });
+      } catch {
+        res = { ok: false };
       }
-    }
-
-    if (cmd.action === "set_license_key") {
-      const key = String(cmd.key || "").replace(/\s+/g, "");
-      if (key && !(key.startsWith("PS2-") && key.includes(".") && key.length > 60)) {
-        return { ok: false, error: "That doesn't look like a PodStudio license key." };
-      }
+      if (res.state) setSnapshot(res.state);
+      if (!res.ok && !opts?.quiet) setNotice(errorText(res.code));
+      return { ok: res.ok, code: res.code };
     }
 
     // Browser Demo Mode instant state reducer
@@ -702,7 +720,6 @@ export function usePodStudio() {
         case "rename_device":
           if (next.device) next.device.name = String(cmd.name);
           next.aap.device_name = String(cmd.name);
-          setNotice(`Renamed on-chip → ${cmd.name}`);
           break;
         case "set_head_tracking":
           next.aap.imu.enabled = Boolean(cmd.enabled);
@@ -717,22 +734,10 @@ export function usePodStudio() {
         case "set_eq":
           next.config.eq = cmd.config as any;
           break;
-        case "play_find_my_chime":
-          setNotice(`Playing locate chime (${cmd.side})…`);
-          break;
-        case "set_license_key": {
-          const k = String(cmd.key || "").replace(/\s+/g, "");
-          next.config.license_key = k;
-          next.entitlements.tier = k ? "pro" : prev.entitlements.trial_expired ? "free" : "trial";
-          next.entitlements.licensed_to = k ? "Demo buyer" : null;
-          next.entitlements.trial_days_left = k ? null : 23;
-          next.entitlements.features = next.entitlements.tier === "free" ? [] : [...PRO_FEATURE_IDS];
-          break;
-        }
       }
       return next;
     });
-    return { ok: true, message: cmd.action === "set_license_key" && cmd.key ? "PodStudio Pro is now active. Thanks, Demo!" : undefined };
+    return { ok: true };
   }, []);
 
   const runMicTest = useCallback(async () => {
@@ -740,8 +745,8 @@ export function usePodStudio() {
       const { invoke } = await import("@tauri-apps/api/core");
       try {
         await invoke("run_mic_test");
-      } catch (e) {
-        setMicTest({ phase: "error", level: 0, progress: 0, message: String(e) });
+      } catch {
+        // The backend reports failures as a mic-test event.
       }
       return;
     }
@@ -756,33 +761,24 @@ export function usePodStudio() {
           phase: "recording",
           level: Math.min(0.95, 0.25 + Math.abs(Math.sin(step * 0.65)) * 0.62),
           progress: step / totalSteps,
-          message: "Recording 3s…",
         });
       } else if (step <= totalSteps + 18) {
         setMicTest({
           phase: "playing",
           level: 0.12 + Math.abs(Math.cos(step * 0.8)) * 0.35,
           progress: 1,
-          message: "Playing back…",
         });
       } else {
         window.clearInterval(iv);
-        setMicTest({ phase: "idle", level: 0, progress: 0, message: "" });
+        setMicTest({ phase: "idle", level: 0, progress: 0 });
       }
     }, 85);
-  }, []);
-
-  const toggleOpenLidPreview = useCallback(async () => {
-    if (IS_TAURI) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("show_open_lid_popup");
-    }
   }, []);
 
   // Auto-clear transient notices
   useEffect(() => {
     if (!notice) return;
-    const t = window.setTimeout(() => setNotice(""), 3600);
+    const t = window.setTimeout(() => setNotice(""), 5000);
     return () => window.clearTimeout(t);
   }, [notice]);
 
@@ -792,6 +788,5 @@ export function usePodStudio() {
     notice,
     dispatch,
     runMicTest,
-    toggleOpenLidPreview,
   };
 }

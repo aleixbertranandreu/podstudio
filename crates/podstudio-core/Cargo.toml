@@ -8,5 +8,4 @@ description = "OS-agnostic Apple Accessory Protocol (AAP), BLE Continuity 0x004C
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-base64 = "0.22"
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+sys-locale = "0.3"

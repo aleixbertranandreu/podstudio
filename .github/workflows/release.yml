@@ -57,7 +57,7 @@ jobs:
           args: --bundles ${{ matrix.bundles }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: PodStudio ${{ github.ref_name }}
-          releaseBody: See the changelog below. Windows full control needs the signed PodStudio driver.
+          releaseBody: The Windows build is a beta without noise control, and its installers are not signed.
           releaseDraft: true
           prerelease: false
 

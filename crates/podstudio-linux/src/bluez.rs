@@ -5,7 +5,7 @@
 
 use futures_util::StreamExt;
 use podstudio_core::ble::{parse_apple_continuity, APPLE_COMPANY_ID};
-use podstudio_core::{BTDevice, BleProximityEvent};
+use podstudio_core::{BTDevice, BleProximityEvent, Failure};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
@@ -89,7 +89,7 @@ fn device_from_props(props: &HashMap<String, OwnedValue>) -> Option<BTDevice> {
     Some(dev)
 }
 
-/// Enumerate all paired Bluetooth devices via BlueZ D-Bus `ObjectManager.GetManagedObjects`.
+/// Paired AirPods and Beats, connected ones first, via BlueZ D-Bus `ObjectManager.GetManagedObjects`.
 pub async fn list_paired_devices() -> Vec<BTDevice> {
     let Ok(conn) = Connection::system().await else {
         return Vec::new();
@@ -113,7 +113,7 @@ pub async fn list_paired_devices() -> Vec<BTDevice> {
     for (_path, ifaces) in objects {
         if let Some(dev_props) = ifaces.get("org.bluez.Device1") {
             if let Some(dev) = device_from_props(dev_props) {
-                if dev.paired {
+                if dev.paired && dev.is_supported() {
                     devices.push(dev);
                 }
             }
@@ -123,7 +123,6 @@ pub async fn list_paired_devices() -> Vec<BTDevice> {
     devices.sort_by(|a, b| {
         b.connected
             .cmp(&a.connected)
-            .then_with(|| b.is_apple().cmp(&a.is_apple()))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     devices
@@ -150,36 +149,31 @@ async fn find_device_path(conn: &Connection, mac: &str) -> Option<OwnedObjectPat
     None
 }
 
-pub async fn connect_device(mac: &str) -> Result<(), String> {
+async fn call_device(mac: &str, method: &str) -> Result<(), Failure> {
     let conn = Connection::system()
         .await
-        .map_err(|e| format!("System D-Bus unavailable: {e}"))?;
+        .map_err(|_| Failure::BluetoothOff)?;
     let path = find_device_path(&conn, mac)
         .await
-        .ok_or_else(|| format!("Bluetooth device {mac} not found in BlueZ"))?;
+        .ok_or(Failure::NoDevice)?;
     let proxy = Proxy::new(&conn, "org.bluez", path, "org.bluez.Device1")
         .await
-        .map_err(|e| e.to_string())?;
-    proxy
-        .call::<_, _, ()>("Connect", &())
-        .await
-        .map_err(|e| format!("Connect failed: {e}"))
+        .map_err(|_| Failure::BluetoothOff)?;
+    proxy.call::<_, _, ()>(method, &()).await.map_err(|e| {
+        if e.to_string().contains("org.bluez.Error.NotReady") {
+            Failure::BluetoothOff
+        } else {
+            Failure::ConnectFailed
+        }
+    })
 }
 
-pub async fn disconnect_device(mac: &str) -> Result<(), String> {
-    let conn = Connection::system()
-        .await
-        .map_err(|e| format!("System D-Bus unavailable: {e}"))?;
-    let path = find_device_path(&conn, mac)
-        .await
-        .ok_or_else(|| format!("Bluetooth device {mac} not found"))?;
-    let proxy = Proxy::new(&conn, "org.bluez", path, "org.bluez.Device1")
-        .await
-        .map_err(|e| e.to_string())?;
-    proxy
-        .call::<_, _, ()>("Disconnect", &())
-        .await
-        .map_err(|e| format!("Disconnect failed: {e}"))
+pub async fn connect_device(mac: &str) -> Result<(), Failure> {
+    call_device(mac, "Connect").await
+}
+
+pub async fn disconnect_device(mac: &str) -> Result<(), Failure> {
+    call_device(mac, "Disconnect").await
 }
 
 #[derive(Debug, Clone)]

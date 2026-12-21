@@ -1,9 +1,7 @@
-//! PipeWire / PulseAudio audio, codec, microphone, Anti-HFP, EQ filter-chain, and 3s Mic Test manager.
+//! Volume, codec and microphone control through PipeWire (`pactl`, `wpctl`).
 
-use podstudio_core::{AudioStatus, EqConfig};
+use podstudio_core::{AudioStatus, CodecOption, Failure};
 use serde_json::Value;
-use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
 fn run_cmd(prog: &str, args: &[&str]) -> (i32, String) {
@@ -62,6 +60,12 @@ pub fn set_autoswitch_headset(enabled: bool) -> bool {
     rc == 0
 }
 
+/// "High Fidelity Playback (A2DP Sink, codec AAC)" → "AAC".
+fn a2dp_codec(description: &str) -> Option<String> {
+    let codec = description.split_once("(A2DP Sink, codec ")?.1;
+    Some(codec.trim_end_matches(')').to_string())
+}
+
 pub fn get_audio_status(mac: &str) -> AudioStatus {
     let mut au = AudioStatus {
         autoswitch_headset: get_autoswitch_headset(),
@@ -85,6 +89,13 @@ pub fn get_audio_status(mac: &str) -> AudioStatus {
                         for (k, v) in profs {
                             if v.get("available").and_then(Value::as_bool).unwrap_or(true) {
                                 au.available_profiles.push(k.clone());
+                                let desc = v.get("description").and_then(Value::as_str);
+                                if let Some(label) = desc.and_then(a2dp_codec) {
+                                    au.codecs.push(CodecOption {
+                                        profile: k.clone(),
+                                        label,
+                                    });
+                                }
                             }
                         }
                     }
@@ -200,89 +211,56 @@ pub fn toggle_source_mute(source_name: &str) -> bool {
     run_cmd("pactl", &["set-source-mute", source_name, "toggle"]).0 == 0
 }
 
-pub fn switch_to_airpods_mic(mac: &str) -> Result<String, String> {
+/// Switches to call mode, the only one where Bluetooth headphones have a microphone.
+pub fn use_headphone_mic(mac: &str) -> Result<(), Failure> {
     let au = get_audio_status(mac);
-    if au.card_name.is_empty() {
-        return Err("AirPods audio card not found".into());
-    }
-    let prof = au.best_hfp_profile();
-    if !set_card_profile(&au.card_name, prof) {
-        return Err(format!("Could not switch profile to {prof}"));
+    if !set_card_profile(&au.card_name, au.best_hfp_profile()) {
+        return Err(Failure::MicFailed);
     }
     std::thread::sleep(std::time::Duration::from_millis(450));
-    let au2 = get_audio_status(mac);
-    if !au2.source_name.is_empty() {
-        set_default_source(&au2.source_name);
+    let au = get_audio_status(mac);
+    if !set_default_source(&au.source_name) {
+        return Err(Failure::MicFailed);
     }
-    if !au2.sink_name.is_empty() {
-        set_default_sink(&au2.sink_name);
-    }
-    Ok(format!("AirPods Mic active ({})", au2.codec_label()))
+    set_default_sink(&au.sink_name);
+    Ok(())
 }
 
-pub fn switch_to_laptop_mic(mac: &str) -> Result<String, String> {
+/// Back to stereo, with the codec that was in use, and the computer's microphone.
+pub fn use_computer_mic(mac: &str, a2dp_profile: Option<&str>) -> Result<(), Failure> {
     let au = get_audio_status(mac);
-    if !au.card_name.is_empty() {
-        set_card_profile(&au.card_name, "a2dp-sink");
+    if au.in_mic_profile() {
+        let profile = a2dp_profile
+            .filter(|p| au.available_profiles.iter().any(|a| a == p))
+            .unwrap_or("a2dp-sink");
+        if !set_card_profile(&au.card_name, profile) {
+            return Err(Failure::AudioFailed);
+        }
         std::thread::sleep(std::time::Duration::from_millis(350));
     }
-    let au2 = get_audio_status(mac);
-    if !au2.laptop_source_name.is_empty() {
-        set_default_source(&au2.laptop_source_name);
+    let au = get_audio_status(mac);
+    set_default_sink(&au.sink_name);
+    if !set_default_source(&au.laptop_source_name) {
+        return Err(Failure::MicFailed);
     }
-    if !au2.sink_name.is_empty() {
-        set_default_sink(&au2.sink_name);
-    }
-    Ok(format!("Laptop Mic + Stereo {}", au2.codec_label()))
+    Ok(())
 }
 
-/// Write a PipeWire 5-band parametric EQ filter-chain drop-in config when EQ is enabled.
-/// Non-destructive: writes under `~/.config/pipewire/pipewire.conf.d/99-podstudio-eq.conf`
-/// and removes it cleanly when EQ is disabled.
-pub fn sync_pipewire_eq(eq: &EqConfig) -> bool {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-    let dir = PathBuf::from(home).join(".config/pipewire/pipewire.conf.d");
-    let path = dir.join("99-podstudio-eq.conf");
-    if !eq.enabled {
-        let _ = fs::remove_file(&path);
-        return true;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_codec_from_profile_description() {
+        let codec = |d| a2dp_codec(d);
+        assert_eq!(
+            codec("High Fidelity Playback (A2DP Sink, codec AAC)").as_deref(),
+            Some("AAC")
+        );
+        assert_eq!(
+            codec("High Fidelity Playback (A2DP Sink, codec SBC-XQ)").as_deref(),
+            Some("SBC-XQ")
+        );
+        assert_eq!(codec("Headset Head Unit (HSP/HFP, codec mSBC)"), None);
     }
-    if fs::create_dir_all(&dir).is_err() {
-        return false;
-    }
-    let freqs = [60.0, 230.0, 910.0, 3600.0, 14000.0];
-    let b = eq.bands_db;
-    let conf = format!(
-        r#"# Managed by PodStudio v2 — 5-Band Studio EQ
-context.modules = [
-  {{ name = libpipewire-module-filter-chain
-    args = {{
-      node.description = "PodStudio EQ"
-      media.name = "PodStudio EQ"
-      filter.graph = {{
-        nodes = [
-          {{ type = builtin name = eq_band_1 label = bq_lowshelf  control = {{ "Freq" = {:.1} "Q" = 0.7 "Gain" = {:.2} }} }}
-          {{ type = builtin name = eq_band_2 label = bq_peaking   control = {{ "Freq" = {:.1} "Q" = 1.0 "Gain" = {:.2} }} }}
-          {{ type = builtin name = eq_band_3 label = bq_peaking   control = {{ "Freq" = {:.1} "Q" = 1.0 "Gain" = {:.2} }} }}
-          {{ type = builtin name = eq_band_4 label = bq_peaking   control = {{ "Freq" = {:.1} "Q" = 1.0 "Gain" = {:.2} }} }}
-          {{ type = builtin name = eq_band_5 label = bq_highshelf control = {{ "Freq" = {:.1} "Q" = 0.7 "Gain" = {:.2} }} }}
-        ]
-        links = [
-          {{ output = "eq_band_1:Out" input = "eq_band_2:In" }}
-          {{ output = "eq_band_2:Out" input = "eq_band_3:In" }}
-          {{ output = "eq_band_3:Out" input = "eq_band_4:In" }}
-          {{ output = "eq_band_4:Out" input = "eq_band_5:In" }}
-        ]
-      }}
-      audio.channels = 2
-      audio.position = [ FL FR ]
-      capture.props = {{ node.name = "podstudio_eq_in" media.class = Audio/Sink }}
-      playback.props = {{ node.name = "podstudio_eq_out" node.passive = true }}
-    }}
-  }}
-]
-"#,
-        freqs[0], b[0], freqs[1], b[1], freqs[2], b[2], freqs[3], b[3], freqs[4], b[4]
-    );
-    fs::write(&path, conf).is_ok()
 }

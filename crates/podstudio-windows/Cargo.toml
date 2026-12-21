@@ -3,7 +3,7 @@ name = "podstudio-windows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Native Windows backend (WinRT BLE Continuity 0x004C, WASAPI, SMTC, and KMDF L2CAP bridge client) for PodStudio"
+description = "Windows backend for PodStudio (WinRT Bluetooth, Core Audio, media controls)"
 
 [dependencies]
 podstudio-core.workspace = true
@@ -29,4 +29,5 @@ windows = { version = "0.58", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_IO",
+    "Win32_System_Registry",
 ] }

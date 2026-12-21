@@ -1,5 +1,4 @@
-//! Persistent config (`%APPDATA%\PodStudio\config.json`) and the second copy of the
-//! trial start (`%LOCALAPPDATA%\PodStudio\trial`).
+//! Persistent config (`%APPDATA%\PodStudio\config.json`).
 
 use podstudio_core::AppConfig;
 use std::env;
@@ -17,10 +16,6 @@ fn base(var: &str) -> PathBuf {
 
 pub fn config_file() -> PathBuf {
     base("APPDATA").join("config.json")
-}
-
-pub fn trial_marker_file() -> PathBuf {
-    base("LOCALAPPDATA").join("trial")
 }
 
 pub fn load_config() -> AppConfig {

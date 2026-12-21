@@ -5,7 +5,8 @@ import { artFamily } from "./components/DeviceArt";
 import { Hero } from "./components/Hero";
 import { Button, IconButton } from "./components/ui";
 import { IS_TAURI } from "./hooks/usePodStudio";
-import { BleProximityEvent } from "./types/podstudio";
+import { errorText, t } from "./lib/i18n";
+import { BleProximityEvent, CommandResult } from "./types/podstudio";
 
 /**
  * Pop-up shown when a nearby case is opened.
@@ -14,19 +15,26 @@ import { BleProximityEvent } from "./types/podstudio";
  */
 export function OpenLidPopup({
   initial = null,
+  canConnect = true,
   onClose,
 }: {
   initial?: BleProximityEvent | null;
+  canConnect?: boolean;
   onClose?: () => void;
 }) {
   const [event, setEvent] = useState<BleProximityEvent | null>(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!IS_TAURI || onClose) return;
     let unlisten: (() => void) | undefined;
     (async () => {
       const { listen } = await import("@tauri-apps/api/event");
-      unlisten = await listen<BleProximityEvent>("podstudio://open-lid", (ev) => setEvent(ev.payload));
+      unlisten = await listen<BleProximityEvent>("podstudio://open-lid", (ev) => {
+        setError("");
+        setEvent(ev.payload);
+      });
     })();
     return () => unlisten?.();
   }, [onClose]);
@@ -52,8 +60,14 @@ export function OpenLidPopup({
 
   const connect = async () => {
     if (IS_TAURI && event) {
+      setBusy(true);
+      setError("");
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("dispatch_command", { cmd: { action: "connect", mac: event.address } });
+      const res = await invoke<CommandResult>("dispatch_command", {
+        cmd: { action: "connect", mac: event.address },
+      }).catch((): CommandResult => ({ ok: false }));
+      setBusy(false);
+      if (!res.ok) return setError(errorText(res.code));
     }
     close();
   };
@@ -70,9 +84,9 @@ export function OpenLidPopup({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h1 className="m-0 truncate text-title font-semibold text-fg">{event.model_name}</h1>
-          <p className="m-0 text-small text-fg-2">Nearby</p>
+          <p className="m-0 text-small text-fg-2">{t.nearby}</p>
         </div>
-        <IconButton label="Close" onClick={close} className="-mr-2 -mt-0.5">
+        <IconButton label={t.close} onClick={close} className="-mr-2 -mt-0.5">
           <X size={16} />
         </IconButton>
       </div>
@@ -80,14 +94,21 @@ export function OpenLidPopup({
         family={artFamily(event.product_id, event.asset_key)}
         live
         pieces={[
-          { part: "left", label: "Left", info: event.left },
-          { part: "case", label: "Case", info: event.case_bat },
-          { part: "right", label: "Right", info: event.right },
+          { part: "left", label: t.left, info: event.left },
+          { part: "case", label: t.case, info: event.case_bat },
+          { part: "right", label: t.right, info: event.right },
         ]}
       />
-      <Button variant="primary" className="h-9 w-full" onClick={connect}>
-        Connect
-      </Button>
+      {error && (
+        <p role="alert" className="-mb-2 mt-0 text-center text-small text-bad">
+          {error}
+        </p>
+      )}
+      {canConnect && (
+        <Button variant="primary" size="lg" disabled={busy} onClick={connect}>
+          {busy ? t.connecting : t.connect}
+        </Button>
+      )}
     </motion.div>
   );
 }

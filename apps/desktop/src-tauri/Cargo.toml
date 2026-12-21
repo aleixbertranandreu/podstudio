@@ -18,12 +18,10 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time"] }
 podstudio-core = { path = "../../../crates/podstudio-core" }
-tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
-url = "2"
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
-tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 podstudio-linux = { path = "../../../crates/podstudio-linux" }
@@ -32,3 +30,6 @@ podstudio-linux = { path = "../../../crates/podstudio-linux" }
 podstudio-windows = { path = "../../../crates/podstudio-windows" }
 window-vibrancy = "0.5"
 
+
+# Built on its own, not as part of the root workspace.
+[workspace]
