@@ -5,7 +5,7 @@
 use podstudio_core::{
     DaemonCommand, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,16 +32,16 @@ struct AppState {
 fn get_state(state: State<'_, AppState>) -> Value {
     #[cfg(target_os = "linux")]
     {
-        serde_json::to_value(state.service.snapshot()).unwrap_or_else(|_| json!(null))
+        serde_json::to_value(state.service.snapshot()).unwrap_or(Value::Null)
     }
     #[cfg(windows)]
     {
-        serde_json::to_value(state.service.snapshot()).unwrap_or_else(|_| json!(null))
+        serde_json::to_value(state.service.snapshot()).unwrap_or(Value::Null)
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = state;
-        json!(null)
+        serde_json::json!(null)
     }
 }
 
@@ -141,6 +141,62 @@ fn place_near_tray(win: &WebviewWindow, click: PhysicalPosition<f64>) {
     let _ = win.set_position(PhysicalPosition::new(x, y));
 }
 
+/// Brings the popover up (never hides it): second launches and deep links.
+fn show_main_popover(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
+/// Where "Buy Pro" goes. The issuer redirects to the current Stripe Payment
+/// Link, so prices and links can change without an app release.
+const BUY_PRO_URL: &str = "https://podstudio-license.vercel.app/buy";
+const RECOVER_LICENSE_URL: &str = "https://podstudio-license.vercel.app/";
+
+#[tauri::command]
+fn open_store_page(app: AppHandle, page: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = match page.as_str() {
+        "buy" => BUY_PRO_URL,
+        "recover" => RECOVER_LICENSE_URL,
+        _ => return Err(format!("unknown page {page}")),
+    };
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// `podstudio://activate?key=PS2-…` (from the thanks page or the license email).
+fn handle_deep_link(app: &AppHandle, url: &url::Url) {
+    if url.scheme() != "podstudio" || url.host_str() != Some("activate") {
+        return;
+    }
+    let Some(key) = url
+        .query_pairs()
+        .find(|(name, _)| name == "key")
+        .map(|(_, value)| value.into_owned())
+    else {
+        return;
+    };
+    show_main_popover(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        #[cfg(any(target_os = "linux", windows))]
+        let result = {
+            let service = app.state::<AppState>().service.clone();
+            service.execute(DaemonCommand::SetLicenseKey { key }).await
+        };
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let result = {
+            let _ = key;
+            serde_json::json!({ "ok": false, "error": "Unsupported platform" })
+        };
+        let _ = app.emit("podstudio://activation", &result);
+    });
+}
+
 fn update_tray_tooltip(app: &AppHandle, snap: &StateSnapshot) {
     if let Some(tray) = app.tray_by_id("podstudio-tray") {
         let tip = if let Some(ref dev) = snap.device {
@@ -162,7 +218,16 @@ fn update_tray_tooltip(app: &AppHandle, snap: &StateSnapshot) {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Must be the first plugin: a second launch (or a podstudio:// link) is
+    // handed to the running app instead of starting another one.
+    #[cfg(any(target_os = "linux", windows))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        show_main_popover(app);
+    }));
+    builder
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let handle = app.handle().clone();
 
@@ -296,6 +361,31 @@ pub fn run() {
                 })
                 .build(app)?;
 
+            // podstudio:// links. Installers register the scheme; AppImage and
+            // dev builds register it for the current user at runtime.
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
+                let _ = app.deep_link().register_all();
+                let links = app.handle().clone();
+                app.deep_link().on_open_url(move |event| {
+                    for url in event.urls() {
+                        handle_deep_link(&links, &url);
+                    }
+                });
+                // Launched by a link while not running.
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    let links = app.handle().clone();
+                    // Let the webview subscribe before the result is emitted.
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                        for url in urls {
+                            handle_deep_link(&links, &url);
+                        }
+                    });
+                }
+            }
+
             // Start in the tray when launched by autostart (`--hidden`);
             // an explicit launch opens the popover right away.
             if !std::env::args().any(|a| a == "--hidden") {
@@ -319,7 +409,8 @@ pub fn run() {
             get_state,
             dispatch_command,
             run_mic_test,
-            show_open_lid_popup
+            show_open_lid_popup,
+            open_store_page
         ])
         .run(tauri::generate_context!())
         .expect("error while running PodStudio desktop application");

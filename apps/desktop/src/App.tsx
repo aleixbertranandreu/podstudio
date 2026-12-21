@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { IS_TAURI, usePodStudio } from "./hooks/usePodStudio";
 import { proximityFromSnapshot, useAppearance, useFitWindow } from "./hooks/useWindowChrome";
 import { OpenLidPopup } from "./OpenLidPopup";
+import type { CommandResult } from "./types/podstudio";
 import { MainView } from "./views/Main";
 import {
   DiagnosticsPage,
@@ -14,6 +15,7 @@ import {
 } from "./views/Settings";
 
 type Page = "main" | SettingsPage;
+const PAGES: Page[] = ["main", "settings", "press", "eq", "license", "diagnostics"];
 
 const depth = (p: Page) => (p === "main" ? 0 : p === "settings" ? 1 : 2);
 const parent = (p: Page): Page => (p === "main" || p === "settings" ? "main" : "settings");
@@ -34,11 +36,13 @@ export function App() {
   const { snapshot, micTest, notice, dispatch, runMicTest } = usePodStudio();
   useAppearance(snapshot.config.theme, snapshot.platform);
 
-  const [page, setPage] = useState<Page>(() =>
-    new URLSearchParams(window.location.search).get("view") === "settings" ? "settings" : "main"
-  );
+  const [page, setPage] = useState<Page>(() => {
+    const view = new URLSearchParams(window.location.search).get("view");
+    return PAGES.includes(view as Page) ? (view as Page) : "main";
+  });
   const [dir, setDir] = useState(1);
   const [preview, setPreview] = useState(false);
+  const [activation, setActivation] = useState<CommandResult | null>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   useFitWindow(shellRef);
 
@@ -46,6 +50,7 @@ export function App() {
     (to: Page) => {
       setDir(depth(to) >= depth(page) ? 1 : -1);
       setPage(to);
+      if (to !== "license") setActivation(null);
     },
     [page]
   );
@@ -63,6 +68,24 @@ export function App() {
     await invoke("show_open_lid_popup");
   }, [snapshot]);
 
+  // "Open in PodStudio" from the thanks page or license email.
+  useEffect(() => {
+    if (!IS_TAURI) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<CommandResult>("podstudio://activation", ({ payload }) => {
+        setActivation({ ok: payload.ok, message: payload.message, error: payload.error });
+        setDir(1);
+        setPage("license");
+      }).then((fn) => (cancelled ? fn() : (unlisten = fn)))
+    );
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -74,7 +97,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [page, back, preview]);
 
-  const pageProps = { snapshot, dispatch, go, back, onPreviewPopup: previewPopup };
+  const pageProps = { snapshot, dispatch, go, back, onPreviewPopup: previewPopup, activation };
 
   return (
     <MotionConfig reducedMotion="user">
