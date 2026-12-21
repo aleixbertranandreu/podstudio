@@ -1,6 +1,6 @@
 import { Zap } from "lucide-react";
 import { BatteryInfo } from "../types/podstudio";
-import { DeviceArt, Part, isSingle } from "./DeviceArt";
+import { ArtFamily, DeviceArt, Part, isSingle } from "./DeviceArt";
 import { cx } from "./ui";
 
 export interface HeroPiece {
@@ -29,15 +29,15 @@ function Level({ info, live }: { info: BatteryInfo; live: boolean }) {
 
 /** Device illustration with each battery directly under the piece it belongs to. */
 export function Hero({
-  assetKey,
+  family,
   live,
   pieces,
 }: {
-  assetKey?: string;
+  family: ArtFamily;
   live: boolean;
   pieces: HeroPiece[];
 }) {
-  const single = isSingle(assetKey);
+  const single = isSingle(family);
   const shown = single ? pieces.slice(0, 1) : pieces;
   return (
     <div className={cx("grid items-end", single ? "grid-cols-1" : "grid-cols-3")}>
@@ -53,7 +53,7 @@ export function Hero({
               )}
             >
               <DeviceArt
-                assetKey={assetKey}
+                family={family}
                 part={single ? "single" : p.part}
                 led={live && p.part === "case" && p.info.charging}
               />

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, ChevronDown, Mic, MicOff, Settings, Volume1, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { artFamily } from "../components/DeviceArt";
 import { Hero } from "../components/Hero";
 import { ModeIcon } from "../components/ModeIcon";
 import { Button, IconButton, Segmented, Slider, cx, ease } from "../components/ui";
@@ -209,7 +210,7 @@ export function MainView({
 
       {device && (
         <div className="pt-1">
-          <Hero assetKey={device.asset_key} live={connected} pieces={pieces} />
+          <Hero family={artFamily(device.product_id, device.asset_key)} live={connected} pieces={pieces} />
         </div>
       )}
 

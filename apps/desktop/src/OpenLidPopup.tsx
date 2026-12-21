@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { artFamily } from "./components/DeviceArt";
 import { Hero } from "./components/Hero";
 import { Button, IconButton } from "./components/ui";
 import { IS_TAURI } from "./hooks/usePodStudio";
@@ -76,7 +77,7 @@ export function OpenLidPopup({
         </IconButton>
       </div>
       <Hero
-        assetKey={event.asset_key}
+        family={artFamily(event.product_id, event.asset_key)}
         live
         pieces={[
           { part: "left", label: "Left", info: event.left },
