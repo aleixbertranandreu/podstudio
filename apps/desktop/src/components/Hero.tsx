@@ -86,11 +86,13 @@ export function Hero({
   live,
   mode,
   pieces,
+  className,
 }: {
   family: ArtFamily;
   live: boolean;
   mode?: number | null;
   pieces: HeroPiece[];
+  className?: string;
 }) {
   const single = isSingle(family);
   const shown = single ? pieces.slice(0, 1) : pieces;
@@ -100,7 +102,8 @@ export function Hero({
     <div
       className={cx(
         "grid w-full items-end gap-1",
-        single ? "grid-cols-1" : "grid-cols-3"
+        single ? "grid-cols-1" : "grid-cols-3",
+        className
       )}
       style={
         tint

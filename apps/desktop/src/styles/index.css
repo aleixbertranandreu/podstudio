@@ -92,15 +92,15 @@
   --c-illo-metal-canopy: #ebeef4;
   --c-illo-metal-spec: rgba(255, 255, 255, 0.72);
 
-  --c-illo-dark-0: #4c4f59;
-  --c-illo-dark-1: #2e3038;
-  --c-illo-dark-2: #18191f;
-  --c-illo-dark-line: rgba(255, 255, 255, 0.22);
-  --c-illo-dark-detail: rgba(255, 255, 255, 0.3);
-  --c-illo-dark-mesh: #0d0e12;
-  --c-illo-dark-spec: rgba(255, 255, 255, 0.24);
-  --c-illo-dark-band-outer: #343740;
-  --c-illo-dark-band-inner: #18191f;
+  --c-illo-dark-0: #5f6370;
+  --c-illo-dark-1: #3c3f4a;
+  --c-illo-dark-2: #24262e;
+  --c-illo-dark-line: rgba(255, 255, 255, 0.28);
+  --c-illo-dark-detail: rgba(255, 255, 255, 0.34);
+  --c-illo-dark-mesh: #111217;
+  --c-illo-dark-spec: rgba(255, 255, 255, 0.3);
+  --c-illo-dark-band-outer: #444854;
+  --c-illo-dark-band-inner: #24262e;
 
   /* Static listening-mode hero tints */
   --c-mode-anc: color-mix(in srgb, var(--c-accent) 7%, transparent);

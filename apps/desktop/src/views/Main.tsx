@@ -210,14 +210,13 @@ export function MainView({
 
       {/* Hardware & battery */}
       {device && (
-        <div className="card px-2 py-3.5">
-          <Hero
-            family={artFamily(device.product_id, device.asset_key)}
-            live={connected}
-            mode={caps?.has_anc ? aap.listening_mode : null}
-            pieces={pieces}
-          />
-        </div>
+        <Hero
+          family={artFamily(device.product_id, device.asset_key)}
+          live={connected}
+          mode={caps?.has_anc ? aap.listening_mode : null}
+          pieces={pieces}
+          className="card px-2 py-3.5"
+        />
       )}
 
       {connected ? (
