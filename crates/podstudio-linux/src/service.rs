@@ -101,6 +101,37 @@ pub struct LinuxPodStudioService {
     rt_handle: tokio::runtime::Handle,
 }
 
+/// Right after connecting, AirPods sometimes refuse the stereo channel and BlueZ
+/// doesn't try again, which leaves them with call quality sound. Ask for it again.
+async fn restore_stereo(mac: String, last_a2dp: Option<String>) {
+    for wait in [2, 3, 5] {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        if !lacks_stereo(&audio_status(&mac).await) || bluez::connect_stereo(&mac).await.is_err() {
+            continue;
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        if !lacks_stereo(&audio_status(&mac).await) {
+            let _ = tokio::task::spawn_blocking(move || {
+                audio::use_computer_mic(&mac, last_a2dp.as_deref())
+            })
+            .await;
+            return;
+        }
+    }
+}
+
+async fn audio_status(mac: &str) -> AudioStatus {
+    let mac = mac.to_string();
+    tokio::task::spawn_blocking(move || audio::get_audio_status(&mac))
+        .await
+        .unwrap_or_default()
+}
+
+/// Connected for calls only: there's a card, but no stereo codec to choose.
+fn lacks_stereo(audio: &AudioStatus) -> bool {
+    !audio.card_name.is_empty() && audio.codecs.is_empty()
+}
+
 impl LinuxPodStudioService {
     /// The service's state, without any background task.
     fn build(cfg: AppConfig, rt_handle: tokio::runtime::Handle) -> Arc<Self> {
@@ -163,13 +194,20 @@ impl LinuxPodStudioService {
         // Low-frequency audio-status heartbeat (keeps volume/sink synced if user adjusts OS mixer)
         let svc_hb = svc.clone();
         rt_handle.spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(4));
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            let mut ticks = 0u32;
+            // The output shows up some seconds after connecting: look more often until then.
+            let mut waiting = 0u8;
             loop {
                 interval.tick().await;
                 if svc_hb.stop.load(Ordering::Relaxed) {
                     break;
                 }
-                svc_hb.refresh_audio_only().await;
+                ticks = ticks.wrapping_add(1);
+                waiting = if svc_hb.awaits_audio() { waiting.saturating_add(1) } else { 0 };
+                if ticks.is_multiple_of(4) || (1..15).contains(&waiting) {
+                    svc_hb.refresh_audio_only().await;
+                }
             }
         });
 
@@ -423,7 +461,7 @@ impl LinuxPodStudioService {
                 let au = tokio::task::spawn_blocking(move || audio::get_audio_status(&mac_clone))
                     .await
                     .unwrap_or_default();
-                let want_notify = {
+                let (newly, want_notify, last_a2dp) = {
                     let mut s = self.shared.lock().unwrap();
                     let newly = !s.prev_connected;
                     s.prev_connected = true;
@@ -431,8 +469,12 @@ impl LinuxPodStudioService {
                         s.warned_low_bat = false;
                     }
                     s.set_audio(au.clone());
-                    newly && s.cfg.notifications
+                    let last_a2dp = s.last_a2dp.get(&au.card_name).cloned();
+                    (newly, newly && s.cfg.notifications, last_a2dp)
                 };
+                if newly {
+                    self.rt_handle.spawn(restore_stereo(dev.mac.clone(), last_a2dp));
+                }
 
                 {
                     let mut aap = self.aap.lock().unwrap();
@@ -476,6 +518,13 @@ impl LinuxPodStudioService {
         }
         self.sync_eq().await;
         self.publish_state();
+    }
+
+    /// Connected, but the system hasn't created the audio output yet.
+    fn awaits_audio(&self) -> bool {
+        let s = self.shared.lock().unwrap();
+        s.audio.sink_name.is_empty()
+            && Self::pick_device(&s.devices, &s.active_mac).is_some_and(|d| d.connected)
     }
 
     async fn refresh_audio_only(&self) {
@@ -736,9 +785,11 @@ impl LinuxPodStudioService {
                 self.update_config(|cfg| cfg.theme = theme)
             }
             DaemonCommand::SetCodec { profile } => {
-                let card = audio_now.card_name.clone();
+                let Some(dev) = dev_opt else {
+                    return self.reply(Err(Failure::NoDevice));
+                };
                 self.audio_command(Failure::AudioFailed, move || {
-                    audio::set_card_profile(&card, &profile)
+                    audio::change_codec(&dev.mac, &profile)
                 })
                 .await
             }
@@ -1113,6 +1164,21 @@ mod tests {
         assert_eq!(ev.address, MAC, "must connect to the paired address");
         let case = svc.snapshot().aap.case;
         assert_eq!((case.level, case.cached), (Some(80), true));
+    }
+
+    #[test]
+    fn notices_headphones_connected_without_stereo() {
+        let mut audio = AudioStatus::default();
+        assert!(!lacks_stereo(&audio), "no card yet: nothing to repair");
+        audio.card_name = "bluez_card.X".into();
+        audio.active_profile = "headset-head-unit".into();
+        assert!(lacks_stereo(&audio));
+        // Using the headphone microphone on purpose is fine.
+        audio.codecs.push(podstudio_core::state::CodecOption {
+            profile: "a2dp-sink".into(),
+            label: "AAC".into(),
+        });
+        assert!(!lacks_stereo(&audio));
     }
 
     #[test]
