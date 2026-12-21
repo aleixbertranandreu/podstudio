@@ -4,6 +4,7 @@ import {
   MODE_ANC,
   MicTestProgress,
   StateSnapshot,
+  CommandResult,
 } from "../types/podstudio";
 
 declare global {
@@ -172,6 +173,15 @@ const DEMO_DEVICES: BTDevice[] = [
   },
 ];
 
+const PRO_FEATURE_IDS = [
+  "windows_kmdf_aap_driver",
+  "head_tracking_imu",
+  "open_track_bridge",
+  "custom_eq_studio",
+  "custom_transparency",
+  "auto_updater",
+];
+
 export function makeDemoSnapshot(
   theme: "dark" | "light" | "auto" = "dark",
   assetKey?: string | null
@@ -186,15 +196,12 @@ export function makeDemoSnapshot(
     driver_status: "native_linux_l2cap",
     entitlements: {
       tier: "pro",
-      preview_unlocked: true,
-      features: [
-        "windows_kmdf_aap_driver",
-        "head_tracking_imu",
-        "open_track_bridge",
-        "custom_eq_studio",
-        "custom_transparency",
-        "auto_updater",
-      ],
+      trial_days_left: null,
+      trial_expired: false,
+      licensed_to: "Demo",
+      license_error: null,
+      preview_unlocked: false,
+      features: [...PRO_FEATURE_IDS],
     },
     config: {
       preferred_mac: active.mac,
@@ -296,7 +303,7 @@ export function makeDemoSnapshot(
 
 /**
  * Browser demo knobs, for design review and screenshots:
- * ?connected=0 · ?tier=free · ?platform=windows · ?driver=ble
+ * ?connected=0 · ?tier=free|trial|expired · ?platform=windows · ?driver=ble
  */
 function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): StateSnapshot {
   if (!params) return snap;
@@ -305,8 +312,19 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
     snap.devices = snap.devices.map((d) => ({ ...d, connected: false }));
     snap.aap = { ...snap.aap, aap_connected: false };
   }
-  if (params.get("tier") === "free") {
-    snap.entitlements = { ...snap.entitlements, tier: "free", features: [] };
+  const tier = params.get("tier");
+  if (tier === "free" || tier === "expired") {
+    snap.entitlements = {
+      ...snap.entitlements,
+      tier: "free",
+      licensed_to: null,
+      trial_expired: tier === "expired",
+      features: [],
+    };
+    snap.config = { ...snap.config, license_key: "" };
+  } else if (tier === "trial") {
+    snap.entitlements = { ...snap.entitlements, tier: "trial", licensed_to: null, trial_days_left: 23 };
+    snap.config = { ...snap.config, license_key: "" };
   }
   if (params.get("platform") === "windows") {
     snap.platform = "windows";
@@ -390,21 +408,32 @@ export function usePodStudio() {
     };
   }, [snapshot.aap.imu.enabled]);
 
-  const dispatch = useCallback(async (cmd: Record<string, unknown>) => {
+  /**
+   * Runs a command. Errors and messages show as a notice unless `quiet`
+   * (for callers that show the result themselves).
+   */
+  const dispatch = useCallback(async (cmd: Record<string, unknown>, opts?: { quiet?: boolean }): Promise<CommandResult> => {
     if (IS_TAURI) {
       const { invoke } = await import("@tauri-apps/api/core");
       try {
-        const res = await invoke<{ ok: boolean; state?: StateSnapshot; message?: string; error?: string }>(
-          "dispatch_command",
-          { cmd }
-        );
+        const res = await invoke<CommandResult & { state?: StateSnapshot }>("dispatch_command", { cmd });
         if (res?.state) setSnapshot(res.state);
-        if (res?.error) setNotice(res.error);
-        else if (res?.message) setNotice(res.message);
+        if (!opts?.quiet) {
+          if (res?.error) setNotice(res.error);
+          else if (res?.message) setNotice(res.message);
+        }
+        return { ok: Boolean(res?.ok), message: res?.message, error: res?.error };
       } catch (e) {
-        setNotice(String(e));
+        if (!opts?.quiet) setNotice(String(e));
+        return { ok: false, error: String(e) };
       }
-      return;
+    }
+
+    if (cmd.action === "set_license_key") {
+      const key = String(cmd.key || "").replace(/\s+/g, "");
+      if (key && !(key.startsWith("PS2-") && key.includes(".") && key.length > 60)) {
+        return { ok: false, error: "That doesn't look like a PodStudio license key." };
+      }
     }
 
     // Browser Demo Mode instant state reducer
@@ -523,15 +552,18 @@ export function usePodStudio() {
           setNotice(`Playing locate chime (${cmd.side})…`);
           break;
         case "set_license_key": {
-          const k = String(cmd.key || "").trim();
+          const k = String(cmd.key || "").replace(/\s+/g, "");
           next.config.license_key = k;
-          const isPro = k.toUpperCase().startsWith("PODS-PRO-") || k === "";
-          next.entitlements.tier = isPro ? "pro" : "free";
+          next.entitlements.tier = k ? "pro" : prev.entitlements.trial_expired ? "free" : "trial";
+          next.entitlements.licensed_to = k ? "Demo buyer" : null;
+          next.entitlements.trial_days_left = k ? null : 23;
+          next.entitlements.features = next.entitlements.tier === "free" ? [] : [...PRO_FEATURE_IDS];
           break;
         }
       }
       return next;
     });
+    return { ok: true, message: cmd.action === "set_license_key" && cmd.key ? "PodStudio Pro is now active. Thanks, Demo!" : undefined };
   }, []);
 
   const runMicTest = useCallback(async () => {

@@ -11,7 +11,7 @@ export type DriverStatus =
   | "windows_ble_only"
   | "unavailable";
 
-export type LicenseTier = "free" | "pro";
+export type LicenseTier = "free" | "trial" | "pro";
 
 export type StemAction =
   | "off"
@@ -172,8 +172,23 @@ export interface BleProximityEvent {
 
 export interface Entitlements {
   tier: LicenseTier;
+  /** Whole days left in the trial (trial tier only). */
+  trial_days_left: number | null;
+  /** The trial ran out and there's no license. */
+  trial_expired: boolean;
+  /** Buyer name from the license (pro tier only). */
+  licensed_to: string | null;
+  /** Why a stored key was rejected. */
+  license_error: string | null;
   preview_unlocked: boolean;
   features: string[];
+}
+
+/** Reply to `dispatch_command`. */
+export interface CommandResult {
+  ok: boolean;
+  message?: string;
+  error?: string;
 }
 
 export interface AppConfig {

@@ -12,12 +12,13 @@ import {
   Switch,
   Value,
 } from "../components/ui";
-import { EqPreset, StateSnapshot, StemAction } from "../types/podstudio";
+import { openStorePage } from "../lib/store";
+import { CommandResult, Entitlements, EqPreset, StateSnapshot, StemAction } from "../types/podstudio";
 import { shortName } from "./Main";
 
 export type SettingsPage = "settings" | "press" | "eq" | "license" | "diagnostics";
 
-type Dispatch = (cmd: Record<string, unknown>) => void;
+type Dispatch = (cmd: Record<string, unknown>, opts?: { quiet?: boolean }) => Promise<CommandResult>;
 
 interface PageProps {
   snapshot: StateSnapshot;
@@ -25,6 +26,18 @@ interface PageProps {
   go: (page: SettingsPage) => void;
   back: () => void;
   onPreviewPopup: () => void;
+  /** Result of activating from a podstudio:// link, shown on the Pro page. */
+  activation?: CommandResult | null;
+}
+
+function trialLabel(days: number | null) {
+  return days === 1 ? "1 day left" : `${days ?? 0} days left`;
+}
+
+function proStatus(e: Entitlements) {
+  if (e.tier === "pro") return "Active";
+  if (e.tier === "trial") return `Trial · ${trialLabel(e.trial_days_left)}`;
+  return null;
 }
 
 /* ── Shared page chrome ──────────────────────────────── */
@@ -128,7 +141,7 @@ function NameRow({ name, enabled, onRename }: { name: string; enabled: boolean; 
 export function SettingsRoot({ snapshot, dispatch, go, back, onPreviewPopup }: PageProps) {
   const { device, aap, audio, config, entitlements, driver_status, platform } = snapshot;
   const caps = device?.capabilities;
-  const isPro = entitlements.tier === "pro";
+  const isPro = entitlements.tier !== "free";
   const ready = Boolean(device?.connected && aap.aap_connected && driver_status !== "windows_ble_only");
   const short = shortName(device?.model_name);
   const linux = platform !== "windows";
@@ -330,8 +343,13 @@ export function SettingsRoot({ snapshot, dispatch, go, back, onPreviewPopup }: P
             onChange={(enabled) => dispatch({ action: "set_notifications", enabled })}
           />
         </Row>
-        <Row label={isPro ? "PodStudio Pro" : "Upgrade to Pro"} onClick={() => go("license")} chevron>
-          {isPro && <Value>Active</Value>}
+        <Row
+          label={isPro ? "PodStudio Pro" : "Get PodStudio Pro"}
+          detail={entitlements.trial_expired ? "Your trial has ended" : undefined}
+          onClick={() => go("license")}
+          chevron
+        >
+          {isPro && <Value>{proStatus(entitlements)}</Value>}
         </Row>
       </Group>
 
@@ -438,68 +456,134 @@ const PRO_FEATURES = [
 ];
 
 function maskKey(k: string) {
-  return k.length <= 12 ? k : k.slice(0, 9) + "•".repeat(k.length - 12) + k.slice(-3);
+  return k.length <= 16 ? k : `${k.slice(0, 10)}…${k.slice(-6)}`;
 }
 
-export function LicensePage({ snapshot, dispatch, back }: PageProps) {
-  const isPro = snapshot.entitlements.tier === "pro";
-  const [key, setKey] = useState(snapshot.config.license_key || "");
-  const [tried, setTried] = useState(false);
+function licenseHeadline(e: Entitlements) {
+  if (e.tier === "trial") return `${trialLabel(e.trial_days_left)} in your Pro trial`;
+  if (e.trial_expired) return "Your Pro trial has ended";
+  return "Get more from your AirPods";
+}
 
-  return (
-    <Page title="PodStudio Pro" back={back}>
-      <Group>
-        {PRO_FEATURES.map(([title, detail]) => (
-          <Row key={title} label={title} detail={detail}>
-            {isPro && <Check size={15} className="text-accent" aria-hidden />}
-          </Row>
-        ))}
-      </Group>
+export function LicensePage({ snapshot, dispatch, back, activation }: PageProps) {
+  const { entitlements: e, config } = snapshot;
+  const licensed = e.tier === "pro";
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-      {isPro ? (
+  useEffect(() => {
+    if (activation && !activation.ok) setError(activation.error ?? null);
+  }, [activation]);
+
+  const activate = async (value: string) => {
+    setBusy(true);
+    const res = await dispatch({ action: "set_license_key", key: value }, { quiet: true });
+    setBusy(false);
+    setError(res.ok ? null : (res.error ?? "That license key isn't valid."));
+    if (res.ok) setKey("");
+  };
+
+  const features = (
+    <Group>
+      {PRO_FEATURES.map(([title, detail]) => (
+        <Row key={title} label={title} detail={detail}>
+          {e.tier !== "free" && <Check size={15} className="text-accent" aria-label="Included" />}
+        </Row>
+      ))}
+    </Group>
+  );
+
+  if (licensed) {
+    return (
+      <Page title="PodStudio Pro" back={back}>
+        {activation?.ok && (
+          <p className="m-0 px-1 text-body text-fg">{activation.message ?? "PodStudio Pro is now active."}</p>
+        )}
+        {features}
         <Group title="License">
-          <Row label="Status">
-            <Value>Active</Value>
+          {e.licensed_to && (
+            <Row label="Licensed to">
+              <Value>{e.licensed_to}</Value>
+            </Row>
+          )}
+          <Row label="Covers">
+            <Value>PodStudio 2</Value>
           </Row>
-          {snapshot.config.license_key && (
+          {config.license_key && (
             <Row label="Key">
-              <span className="font-mono text-small text-fg-2">
-                {maskKey(snapshot.config.license_key)}
-              </span>
+              <span className="font-mono text-small text-fg-2">{maskKey(config.license_key)}</span>
             </Row>
           )}
         </Group>
-      ) : (
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setTried(true);
-            dispatch({ action: "set_license_key", key: key.trim() });
-          }}
+        <div className="flex justify-center">
+          <Button variant="plain" className="text-fg-2" onClick={() => activate("")}>
+            Remove license from this computer
+          </Button>
+        </div>
+      </Page>
+    );
+  }
+
+  return (
+    <Page title="PodStudio Pro" back={back}>
+      <div className="flex flex-col gap-1 px-1">
+        <p className="m-0 text-body font-semibold text-fg">{licenseHeadline(e)}</p>
+        <p className="m-0 text-small text-fg-2">
+          {e.tier === "trial"
+            ? "Everything below is unlocked. Afterwards, the free features keep working."
+            : "One purchase. Every PodStudio 2 update included."}
+        </p>
+      </div>
+
+      {features}
+
+      <Button variant="primary" onClick={() => openStorePage("buy")}>
+        Buy PodStudio Pro
+      </Button>
+
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          activate(key);
+        }}
+      >
+        <label htmlFor="license" className="px-1 text-small font-medium text-fg-2">
+          Already bought it? Enter your license key.
+        </label>
+        <div className="flex gap-2">
+          <input
+            id="license"
+            value={key}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(ev) => {
+              setKey(ev.target.value);
+              setError(null);
+            }}
+            placeholder="PS2-…"
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? "license-error" : undefined}
+            className="h-8 min-w-0 flex-1 rounded-control border-0 bg-fill px-2.5 font-mono text-small text-fg outline-none placeholder:text-fg-3 focus:ring-2 focus:ring-accent"
+          />
+          <Button variant="secondary" type="submit" disabled={!key.trim() || busy}>
+            Activate
+          </Button>
+        </div>
+        {(error || e.license_error) && (
+          <p id="license-error" role="alert" className="m-0 px-1 text-small text-bad">
+            {error ?? e.license_error}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => openStorePage("recover")}
+          className="self-start border-0 bg-transparent px-1 text-small text-accent hover:underline"
         >
-          <label htmlFor="license" className="px-1 text-small font-medium text-fg-2">
-            License key
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="license"
-              value={key}
-              spellCheck={false}
-              onChange={(e) => {
-                setKey(e.target.value.toUpperCase());
-                setTried(false);
-              }}
-              placeholder="PODS-PRO-XXXX-XXXX-XX"
-              className="h-8 min-w-0 flex-1 rounded-control border-0 bg-fill px-2.5 font-mono text-small text-fg outline-none placeholder:text-fg-3 focus:ring-2 focus:ring-accent"
-            />
-            <Button variant="primary" type="submit" disabled={!key.trim()}>
-              Activate
-            </Button>
-          </div>
-          {tried && <p className="m-0 px-1 text-small text-bad">That key isn't valid. Check it and try again.</p>}
-        </form>
-      )}
+          Lost your key?
+        </button>
+      </form>
     </Page>
   );
 }

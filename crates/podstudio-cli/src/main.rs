@@ -156,6 +156,7 @@ fn print_help() {
            connect | disconnect       Connect/disconnect active AirPods/Beats\n  \
            rename <name>              Write new name on-chip via AAP 0x1A\n  \
            chime [left|right|both]    Play locate chime\n  \
+           license [<key> | --remove] Show, activate or remove PodStudio Pro\n  \
            daemon                     Run headless Linux D-Bus/L2CAP service"
     );
 }
@@ -237,11 +238,14 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        "license" => license(args.get(1).map(String::as_str)),
         #[cfg(target_os = "linux")]
         "daemon" => {
             let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
             rt.block_on(async {
-                let svc = podstudio_linux::LinuxPodStudioService::start(tokio::runtime::Handle::current());
+                let svc = podstudio_linux::LinuxPodStudioService::start(
+                    tokio::runtime::Handle::current(),
+                );
                 let _ = tokio::signal::ctrl_c().await;
                 svc.shutdown();
             });
@@ -252,6 +256,41 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
     }
+}
+
+fn license(arg: Option<&str>) -> ExitCode {
+    let request = match arg {
+        None => json!({ "action": "get_state" }),
+        Some("--remove") => json!({ "action": "set_license_key", "key": "" }),
+        Some(key) => json!({ "action": "set_license_key", "key": key }),
+    };
+    let Some(reply) = send_ipc(&request) else {
+        eprintln!("PodStudio is not running");
+        return ExitCode::FAILURE;
+    };
+    if let Some(error) = reply.get("error").and_then(Value::as_str) {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+    }
+    if let Some(message) = reply.get("message").and_then(Value::as_str) {
+        println!("{message}");
+    }
+    let e = &reply["state"]["entitlements"];
+    match e["tier"].as_str() {
+        Some("pro") => println!(
+            "PodStudio Pro · licensed to {}",
+            e["licensed_to"].as_str().unwrap_or("you")
+        ),
+        Some("trial") => println!(
+            "Pro trial · {} days left",
+            e["trial_days_left"].as_u64().unwrap_or(0)
+        ),
+        _ if e["trial_expired"].as_bool() == Some(true) => {
+            println!("Free · the Pro trial has ended")
+        }
+        _ => println!("Free"),
+    }
+    ExitCode::SUCCESS
 }
 
 fn dispatch_mode(mode: u8) -> ExitCode {
