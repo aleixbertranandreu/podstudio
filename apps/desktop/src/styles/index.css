@@ -4,8 +4,7 @@
 /*
  * PodStudio design tokens.
  * Raw values live in --c-* (switched by theme / platform); Tailwind utilities
- * (`text-fg`, `bg-fill`, `text-small`…) are mapped inline so they always read
- * the nearest themed ancestor.
+ * (`text-fg`, `bg-fill`, `text-small`...) read the nearest themed ancestor.
  */
 @theme inline {
   --font-sans: "Inter Variable", "Segoe UI Variable Text", system-ui, sans-serif;
@@ -23,6 +22,7 @@
   --color-accent: var(--c-accent);
   --color-on-accent: var(--c-on-accent, #ffffff);
   --color-ok: var(--c-ok);
+  --color-warn: var(--c-warn);
   --color-bad: var(--c-bad);
   --color-on-strong: var(--c-on-strong);
   --color-seg-thumb: var(--c-seg-thumb);
@@ -41,13 +41,13 @@
 }
 
 :root {
-  --r-shell: 20px;
-  --r-group: 14px;
+  --r-shell: 12px;
+  --r-group: 10px;
   --r-control: 8px;
 }
 
 :root[data-platform="windows"] {
-  /* Windows' own UI font; Inter is already GNOME's (Adwaita Sans is based on it). */
+  /* Windows' own UI font; Inter matches GNOME's Adwaita Sans. */
   --font-sans: "Segoe UI Variable Text", "Segoe UI", "Inter Variable", system-ui, sans-serif;
   --r-shell: 8px;
   --r-group: 6px;
@@ -67,20 +67,51 @@
   --c-edge: rgba(255, 255, 255, 0.1);
   --c-accent: #3d8bfd;
   --c-ok: #32d74b;
+  --c-warn: #ff9f0a;
   --c-bad: #ff5a4f;
   --c-thumb: #ffffff;
   --c-on-strong: #1c1c1e;
   --c-seg-thumb: rgba(255, 255, 255, 0.16);
   --c-menu: #2a2a2d;
-  --c-illo: #2b2b2e;
-  --c-illo-shade: #1f1f22;
-  --c-illo-line: rgba(255, 255, 255, 0.62);
-  --c-illo-detail: rgba(255, 255, 255, 0.28);
-  --c-vol-track: rgba(255, 255, 255, 0.13);
-  --c-vol-fill: rgba(255, 255, 255, 0.96);
-  --c-vol-icon-filled: rgba(28, 28, 30, 0.86);
-  --c-vol-icon-empty: rgba(255, 255, 255, 0.56);
-  --c-studio-shadow: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.44));
+
+  /* Device illustration material tokens */
+  --c-illo-light-0: #ffffff;
+  --c-illo-light-1: #eceef3;
+  --c-illo-light-2: #ced3df;
+  --c-illo-light-line: rgba(120, 126, 142, 0.42);
+  --c-illo-light-detail: rgba(96, 102, 118, 0.56);
+  --c-illo-light-mesh: #22242a;
+  --c-illo-light-spec: rgba(255, 255, 255, 0.9);
+
+  --c-illo-metal-0: #f2f4f8;
+  --c-illo-metal-1: #d4d8e2;
+  --c-illo-metal-2: #aeb4c3;
+  --c-illo-metal-line: rgba(130, 136, 152, 0.45);
+  --c-illo-metal-detail: rgba(90, 96, 112, 0.58);
+  --c-illo-metal-band: #c2c7d4;
+  --c-illo-metal-canopy: #ebeef4;
+  --c-illo-metal-spec: rgba(255, 255, 255, 0.72);
+
+  --c-illo-dark-0: #4c4f59;
+  --c-illo-dark-1: #2e3038;
+  --c-illo-dark-2: #18191f;
+  --c-illo-dark-line: rgba(255, 255, 255, 0.22);
+  --c-illo-dark-detail: rgba(255, 255, 255, 0.3);
+  --c-illo-dark-mesh: #0d0e12;
+  --c-illo-dark-spec: rgba(255, 255, 255, 0.24);
+  --c-illo-dark-band-outer: #343740;
+  --c-illo-dark-band-inner: #18191f;
+
+  /* Static listening-mode hero tints */
+  --c-mode-anc: color-mix(in srgb, var(--c-accent) 7%, transparent);
+  --c-mode-trans: color-mix(in srgb, var(--c-ok) 7%, transparent);
+  --c-mode-adaptive: color-mix(in srgb, var(--c-accent) 6%, transparent);
+
+  /* Elevation shadows */
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.14);
+  --shadow-illo: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.38));
 }
 
 .theme-light {
@@ -96,20 +127,51 @@
   --c-edge: rgba(0, 0, 0, 0.1);
   --c-accent: #2370e8;
   --c-ok: #1fa83c;
+  --c-warn: #c97a00;
   --c-bad: #e0352b;
   --c-thumb: #ffffff;
   --c-on-strong: #ffffff;
   --c-seg-thumb: #ffffff;
   --c-menu: #ffffff;
-  --c-illo: #ffffff;
-  --c-illo-shade: #e9e9ec;
-  --c-illo-line: rgba(25, 25, 27, 0.6);
-  --c-illo-detail: rgba(25, 25, 27, 0.24);
-  --c-vol-track: rgba(0, 0, 0, 0.085);
-  --c-vol-fill: #ffffff;
-  --c-vol-icon-filled: rgba(25, 25, 27, 0.82);
-  --c-vol-icon-empty: rgba(25, 25, 27, 0.48);
-  --c-studio-shadow: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.18));
+
+  /* Device illustration material tokens */
+  --c-illo-light-0: #ffffff;
+  --c-illo-light-1: #eff1f5;
+  --c-illo-light-2: #d1d5e0;
+  --c-illo-light-line: rgba(25, 25, 27, 0.24);
+  --c-illo-light-detail: rgba(25, 25, 27, 0.34);
+  --c-illo-light-mesh: #24262c;
+  --c-illo-light-spec: rgba(255, 255, 255, 0.95);
+
+  --c-illo-metal-0: #f6f7fa;
+  --c-illo-metal-1: #d8dce6;
+  --c-illo-metal-2: #b4bac8;
+  --c-illo-metal-line: rgba(25, 25, 27, 0.26);
+  --c-illo-metal-detail: rgba(25, 25, 27, 0.36);
+  --c-illo-metal-band: #bfc5d3;
+  --c-illo-metal-canopy: #eef0f5;
+  --c-illo-metal-spec: rgba(255, 255, 255, 0.8);
+
+  --c-illo-dark-0: #464952;
+  --c-illo-dark-1: #2b2d34;
+  --c-illo-dark-2: #16171c;
+  --c-illo-dark-line: rgba(25, 25, 27, 0.45);
+  --c-illo-dark-detail: rgba(255, 255, 255, 0.28);
+  --c-illo-dark-mesh: #0c0d10;
+  --c-illo-dark-spec: rgba(255, 255, 255, 0.22);
+  --c-illo-dark-band-outer: #343740;
+  --c-illo-dark-band-inner: #18191f;
+
+  /* Static listening-mode hero tints */
+  --c-mode-anc: color-mix(in srgb, var(--c-accent) 6%, transparent);
+  --c-mode-trans: color-mix(in srgb, var(--c-ok) 6%, transparent);
+  --c-mode-adaptive: color-mix(in srgb, var(--c-accent) 5%, transparent);
+
+  /* Elevation shadows */
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.14);
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.12);
+  --shadow-illo: drop-shadow(0 5px 9px rgba(0, 0, 0, 0.15));
 }
 
 /* Windows applies Acrylic behind the webview: let it show through. */
@@ -162,6 +224,16 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 .shell {
   background: var(--c-surface);
   border: 1px solid var(--c-edge);
@@ -169,20 +241,14 @@
   color: var(--c-fg);
 }
 
-.cc-tile {
+.card {
   background: var(--c-raised);
   border: 1px solid var(--c-line);
   border-radius: var(--r-group);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
-.vol-capsule {
-  background: var(--c-vol-track);
-  border: 1px solid var(--c-line);
-}
-
-.studio-hardware-drop {
-  filter: var(--c-studio-shadow);
+.illo-drop {
+  filter: var(--shadow-illo);
 }
 
 .scroll {

@@ -92,7 +92,7 @@ export function Switch({
       )}
     >
       <motion.span
-        className="block h-4 w-4 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.3)]"
+        className="block h-4 w-4 rounded-full bg-white shadow-[var(--shadow-thumb)]"
         initial={false}
         animate={{ x: checked ? 14 : 0 }}
         transition={spring}
@@ -166,7 +166,7 @@ export function Segmented<T extends string | number>({
                 transition={spring}
                 className={cx(
                   "absolute inset-0 -z-10 rounded-[calc(var(--r-control)-2px)]",
-                  strong ? "bg-fg" : "bg-seg-thumb shadow-[0_1px_2px_rgba(0,0,0,0.14)]"
+                  strong ? "bg-fg" : "bg-seg-thumb shadow-[var(--shadow-seg)]"
                 )}
               />
             )}
