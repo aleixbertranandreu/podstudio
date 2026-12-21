@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Thanks for getting PodStudio Pro</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <div class="mark" aria-hidden="true"><span></span></div>
+
+      <section id="loading" class="row" style="align-items: center; gap: 10px">
+        <div class="spinner" aria-hidden="true"></div>
+        <p>Getting your license…</p>
+      </section>
+
+      <section id="done" class="hidden" style="display: flex; flex-direction: column; gap: 20px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <h1 id="title">Thanks for getting PodStudio Pro</h1>
+          <p>Open it in PodStudio to activate, or copy the key and paste it in Settings → PodStudio Pro.</p>
+        </div>
+        <div class="card">
+          <div id="key" class="key"></div>
+          <div class="row">
+            <a id="open" class="btn primary" href="#">Open in PodStudio</a>
+            <button id="copy" class="btn" type="button">Copy key</button>
+          </div>
+        </div>
+        <p class="small">
+          Works for every PodStudio 2.x release. Keep this key; you can always get it again from
+          <a href="/">the license page</a> with your purchase email.
+        </p>
+      </section>
+
+      <section id="failed" class="hidden" style="display: flex; flex-direction: column; gap: 6px">
+        <h1>We couldn't get your license</h1>
+        <p id="reason" class="error"></p>
+        <p>Your payment is safe. <a href="" id="retry">Try again</a>, or recover it from <a href="/">the license page</a>.</p>
+      </section>
+    </main>
+
+    <script type="module" src="/thanks.js"></script>
+  </body>
+</html>
