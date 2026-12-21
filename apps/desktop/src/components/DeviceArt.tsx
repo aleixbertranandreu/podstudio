@@ -131,41 +131,51 @@ function Stem({ x, top, bottom, w, cap }: { x: number; top: number; bottom: numb
   );
 }
 
-/** AirPods (1st and 2nd generation): round head, long stem. */
+/*
+ * AirPods buds, left side (the right is mirrored). Seen from the front as in
+ * the iPhone battery view: the stem hangs straight down from the outer,
+ * lower edge of an egg-shaped head, and the speaker (or ear tip) faces
+ * inward and slightly down, towards the other bud.
+ */
+
+/** AirPods (1st and 2nd generation): smooth head, long stem. */
 function ClassicBud({ mirror }: { mirror?: boolean }) {
   return (
-    <Svg w={34} h={64} mirror={mirror} label={budLabel(mirror)}>
-      <Stem x={9.8} top={21} bottom={62.2} w={7.6} cap />
-      <Body d="M5 13.6 C5 7 10 2.6 16.4 2.6 C22.8 2.6 27.6 7 27.6 13.2 C27.6 19.8 22.6 24.6 16 24.6 C9.6 24.6 5 20.2 5 13.6 Z" />
-      <path d={ellipse(23.8, 12.2, 2.7, 4)} transform="rotate(-12 23.8 12.2)" {...dot} />
-      <path d="M10.4 7.6 L12.6 6.4" {...detail} />
+    <Svg w={36} h={64} mirror={mirror} label={budLabel(mirror)}>
+      <Stem x={8.6} top={19} bottom={62.2} w={7.6} cap />
+      <Body d="M7.6 18.6 C4.8 13.4 6.4 6.6 11.8 3.8 C17.2 1 24.4 2.4 27.6 7.4 C30 11.2 29.4 16 26.2 19 C23 22 18.4 24 14.4 24.2 C11.4 24.4 9 22 7.6 18.6 Z" />
+      <path d={ellipse(25.4, 15.6, 2.4, 4.2)} transform="rotate(38 25.4 15.6)" {...dot} />
+      <path d="M12.2 7.4 L14.6 6.2" {...detail} />
     </Svg>
   );
 }
 
-/** AirPods 3 and 4: larger contoured head, shorter stem with a press sensor. */
+/** AirPods 3 and 4: fuller contoured head, shorter stem with a press sensor. */
 function OpenBud({ mirror }: { mirror?: boolean }) {
   return (
     <Svg w={38} h={58} mirror={mirror} label={budLabel(mirror)}>
-      <Stem x={10.8} top={24} bottom={56.4} w={7.8} cap />
-      <path d="M14.7 32 V38" {...detail} />
-      <Body d="M5.4 15.2 C5.4 7.6 11.6 2.6 19.4 2.6 C27.4 2.6 32.8 7.8 32.8 15 C32.8 22.8 26.8 28.4 19 28.4 C11.2 28.4 5.4 23.2 5.4 15.2 Z" />
-      <path d={ellipse(26.8, 13.8, 3.4, 5)} transform="rotate(-12 26.8 13.8)" {...dot} />
-      <path d="M11.4 9.4 L13.8 7.8" {...detail} />
+      <Stem x={9} top={22} bottom={56.4} w={7.8} cap />
+      <path d="M12.9 31 V37" {...detail} />
+      <Body d="M7.8 21.4 C4.6 15.6 6.4 7.6 12.6 4.2 C18.8 0.8 27.4 2.4 31 8.4 C33.6 12.8 32.8 18.4 29 21.8 C25.4 25 20.2 27.2 15.6 27.4 C12.2 27.6 9.4 24.8 7.8 21.4 Z" />
+      <path d={ellipse(27.6, 17.6, 2.8, 5.2)} transform="rotate(40 27.6 17.6)" {...dot} />
+      <path d="M12.8 8.4 L15.6 6.8" {...detail} />
     </Svg>
   );
 }
 
-/** AirPods Pro: compact head with a silicone tip, short stem with a press sensor. */
+/** AirPods Pro: compact head, silicone ear tip angled inward, short stem. */
 function ProBud({ mirror }: { mirror?: boolean }) {
   return (
-    <Svg w={40} h={58} mirror={mirror} label={budLabel(mirror)}>
-      <Stem x={10.4} top={25} bottom={56.6} w={8} cap />
-      <path d="M14.4 31.5 V38.5" {...detail} />
-      <Body d="M6.4 16.6 C6.4 8.6 12.6 3.4 20.4 3.4 C27.8 3.4 32.4 8.4 32.4 15.2 C32.4 22.8 26.4 29 18.8 29 C11.4 29 6.4 24.4 6.4 16.6 Z" />
-      <Body d={ellipse(30.2, 14.4, 6.2, 7.8)} transform="rotate(-14 30.2 14.4)" />
-      <path d={ellipse(30.8, 14.3, 2.3, 3.4)} transform="rotate(-14 30.8 14.3)" {...dot} />
-      <path d="M12.4 11.2 L15.4 9.4" {...detail} />
+    <Svg w={42} h={56} mirror={mirror} label={budLabel(mirror)}>
+      <Stem x={8.8} top={22} bottom={54.6} w={8} cap />
+      <path d="M12.8 29.5 V36.5" {...detail} />
+      <g transform="translate(25.4 17.6) rotate(32)">
+        <Body d="M-1 -6.6 C2.8 -7.2 7.6 -6.2 9.6 -4.2 C11.4 -2.4 11.4 2.4 9.6 4.2 C7.6 6.2 2.8 7.2 -1 6.6 Z" />
+        <path d={ellipse(9.4, 0, 1.6, 3.8)} {...dot} />
+        <path d="M5.4 -6 C6.4 -2 6.4 2 5.4 6" {...detail} />
+      </g>
+      <Body d="M7.6 20.6 C4.8 15 6.6 7.4 12.6 4.4 C18.6 1.4 26.2 3.2 29 8.6 C31 12.6 29.8 17.4 26.4 20.2 C23.2 22.8 18.6 25 14.4 25.2 C11.4 25.4 9 23.6 7.6 20.6 Z" />
+      <path d="M12.4 8.2 L15.4 6.6" {...detail} />
     </Svg>
   );
 }
