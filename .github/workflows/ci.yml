@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-daemon:
+    name: Rust Daemon (test + clippy + release)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: daemon-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daemon-rs
+      - name: Run unit tests
+        run: cargo test --verbose
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Build release binary
+        run: cargo build --release
+
+  python-ui-and-hygiene:
+    name: Python UI & Packaging Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Syntax check Python modules
+        run: python3 -m py_compile aap.py system.py widgets.py app.py
+      - name: Shell syntax check
+        run: bash -n run.sh install.sh
+      - name: Verify no hardcoded personal paths
+        run: |
+          ! grep -rnE '/home/[a-zA-Z0-9_-]+/' run.sh install.sh app.py system.py widgets.py aap.py daemon-rs/src/
