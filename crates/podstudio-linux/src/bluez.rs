@@ -149,7 +149,10 @@ async fn find_device_path(conn: &Connection, mac: &str) -> Option<OwnedObjectPat
     None
 }
 
-async fn call_device(mac: &str, method: &str) -> Result<(), Failure> {
+async fn call_device<B>(mac: &str, method: &str, body: &B) -> Result<(), Failure>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
     let conn = Connection::system()
         .await
         .map_err(|_| Failure::BluetoothOff)?;
@@ -159,7 +162,7 @@ async fn call_device(mac: &str, method: &str) -> Result<(), Failure> {
     let proxy = Proxy::new(&conn, "org.bluez", path, "org.bluez.Device1")
         .await
         .map_err(|_| Failure::BluetoothOff)?;
-    proxy.call::<_, _, ()>(method, &()).await.map_err(|e| {
+    proxy.call::<_, _, ()>(method, body).await.map_err(|e| {
         if e.to_string().contains("org.bluez.Error.NotReady") {
             Failure::BluetoothOff
         } else {
@@ -169,11 +172,16 @@ async fn call_device(mac: &str, method: &str) -> Result<(), Failure> {
 }
 
 pub async fn connect_device(mac: &str) -> Result<(), Failure> {
-    call_device(mac, "Connect").await
+    call_device(mac, "Connect", &()).await
+}
+
+/// Asks for the stereo (A2DP) channel alone, on a device that's already connected.
+pub async fn connect_stereo(mac: &str) -> Result<(), Failure> {
+    call_device(mac, "ConnectProfile", &"0000110b-0000-1000-8000-00805f9b34fb").await
 }
 
 pub async fn disconnect_device(mac: &str) -> Result<(), Failure> {
-    call_device(mac, "Disconnect").await
+    call_device(mac, "Disconnect", &()).await
 }
 
 #[derive(Debug, Clone)]

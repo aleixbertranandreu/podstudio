@@ -211,6 +211,44 @@ pub fn toggle_source_mute(source_name: &str) -> bool {
     run_cmd("pactl", &["set-source-mute", source_name, "toggle"]).0 == 0
 }
 
+/// Headphones send their own, older volume just after a new stream opens. Set ours
+/// and correct it if it moves during the first second.
+fn hold_volume(sink_name: &str, pct: u8) {
+    let want = format!(" {pct}% ");
+    for _ in 0..8 {
+        if !run_cmd("pactl", &["get-sink-volume", sink_name]).1.contains(&want) {
+            set_sink_volume(sink_name, pct);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+}
+
+/// Changes the stereo codec. The system builds a new output for it, with whatever
+/// volume it remembers, so put back the volume and the default output.
+pub fn change_codec(mac: &str, profile: &str) -> bool {
+    let before = get_audio_status(mac);
+    if before.active_profile == profile {
+        return true;
+    }
+    if !set_card_profile(&before.card_name, profile) {
+        return false;
+    }
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let now = get_audio_status(mac);
+        if now.active_profile == profile && !now.sink_name.is_empty() {
+            if before.is_default_sink {
+                set_default_sink(&now.sink_name);
+            }
+            if !before.in_mic_profile() && !before.sink_name.is_empty() {
+                hold_volume(&now.sink_name, before.volume_pct);
+            }
+            return true;
+        }
+    }
+    false
+}
+
 /// Switches to call mode, the only one where Bluetooth headphones have a microphone.
 pub fn use_headphone_mic(mac: &str) -> Result<(), Failure> {
     let au = get_audio_status(mac);
