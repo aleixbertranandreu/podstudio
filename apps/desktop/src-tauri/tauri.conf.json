@@ -16,22 +16,22 @@
         "label": "main",
         "title": "PodStudio",
         "url": "index.html",
-        "width": 364,
-        "height": 544,
+        "width": 360,
+        "height": 440,
         "resizable": false,
         "decorations": false,
         "transparent": true,
         "shadow": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
-        "visible": true
+        "visible": false
       },
       {
         "label": "popup",
         "title": "PodStudio Proximity",
         "url": "popup.html",
-        "width": 304,
-        "height": 340,
+        "width": 300,
+        "height": 260,
         "resizable": false,
         "decorations": false,
         "transparent": true,
@@ -43,13 +43,17 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:",
+      "devCsp": null
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
     "category": "Utility",
     "shortDescription": "Apple AirPods & Beats Control Center for Linux and Windows",
     "longDescription": "Reverse-engineered Apple Accessory Protocol (AAP) and BLE Continuity 0x004C companion for AirPods 1-4, AirPods Pro 1-3, AirPods Max, and Beats."
