@@ -4,6 +4,7 @@
 
 #[cfg(target_os = "linux")]
 pub mod appearance;
+#[cfg(target_os = "linux")]
 pub mod audio;
 #[cfg(target_os = "linux")]
 pub mod bluez;
