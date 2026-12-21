@@ -320,6 +320,8 @@ pub struct CodecOption {
 pub struct AudioStatus {
     pub card_name: String,
     pub active_profile: String,
+    /// Which microphone is chosen. Changes at once, before the system has finished.
+    pub mic_on_headphones: bool,
     pub available_profiles: Vec<String>,
     #[serde(default)]
     pub codecs: Vec<CodecOption>,
@@ -472,6 +474,9 @@ pub struct BleProximityEvent {
     pub left_in_ear: bool,
     pub right_in_ear: bool,
     pub is_pairing_mode: bool,
+    /// Already playing here: nothing to connect.
+    #[serde(default)]
+    pub connected: bool,
     pub timestamp: f64,
 }
 
@@ -672,6 +677,7 @@ mod tests {
             left_in_ear: false,
             right_in_ear: false,
             is_pairing_mode: false,
+            connected: false,
             timestamp: 0.0,
         }
     }

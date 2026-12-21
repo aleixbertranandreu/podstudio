@@ -303,6 +303,7 @@ mod tests {
             left_in_ear: true,
             right_in_ear: true,
             is_pairing_mode: false,
+            connected: false,
             timestamp: 100.0,
         }
     }

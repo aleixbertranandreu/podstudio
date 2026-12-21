@@ -22,7 +22,7 @@ pub const CONTINUITY_PROXIMITY_PAIRING: u8 = 0x07;
 /// - `data[5]`: status flags (bit 5 = flip primary bud; bits 1 & 3 = in-ear flags)
 /// - `data[6]`: earbuds battery nibbles (`high` & `low` 0..=10 -> 0..=100%, `0x0F` = unavailable)
 /// - `data[7]`: low nibble = case battery (0..=10), bit 4 = left charging, bit 5 = right charging, bit 6 = case charging
-/// - `data[8]`: lid open state & rolling open counter (bit 3 = lid open / lower bits counter)
+/// - `data[8]`: lid open state & rolling open counter (bit 3 = closed, bits 0-2 = times opened)
 pub fn parse_apple_continuity(
     address: &str,
     rssi: i16,
@@ -88,7 +88,9 @@ fn parse_proximity_body(
     };
 
     let lid_byte = body[6];
-    let lid_open = (lid_byte & 0x08) == 0 && (lid_byte & 0x07) != 0 || (lid_byte & 0x08) != 0 && case_nib <= 10;
+    // Bit 3 is set while the lid is closed. The case only reports its battery through
+    // an earbud that's inside it, so without a level there's no lid to speak of.
+    let lid_open = (lid_byte & 0x08) == 0 && case_nib <= 10;
     let lid_counter = lid_byte & 0x07;
 
     let (left, right, case_bat) = if spec.capabilities.single_battery {
@@ -117,6 +119,7 @@ fn parse_proximity_body(
         left_in_ear,
         right_in_ear,
         is_pairing_mode,
+        connected: false,
         timestamp: now_ts,
     })
 }
@@ -126,7 +129,7 @@ fn parse_proximity_body(
 #[derive(Debug, Default)]
 pub struct OpenLidDetector {
     last_counter: Option<u8>,
-    last_trigger_ts: f64,
+    pub last_trigger_ts: f64,
     pub rssi_threshold: i16,
     pub cooldown_secs: f64,
 }
@@ -142,16 +145,25 @@ impl OpenLidDetector {
     }
 
     pub fn observe(&mut self, ev: &BleProximityEvent) -> bool {
-        if ev.rssi < self.rssi_threshold || !ev.lid_open {
+        if ev.rssi < self.rssi_threshold {
+            return false;
+        }
+        if !ev.lid_open {
+            self.last_counter = None;
             return false;
         }
         let changed = self.last_counter.is_none_or(|prev| prev != ev.lid_counter);
         self.last_counter = Some(ev.lid_counter);
-        if changed && (ev.timestamp - self.last_trigger_ts) >= self.cooldown_secs {
-            self.last_trigger_ts = ev.timestamp;
-            return true;
+        changed && self.trigger(ev.timestamp)
+    }
+
+    /// Something else noticed the lid opening. False if it was shown a moment ago.
+    pub fn trigger(&mut self, now: f64) -> bool {
+        let due = now - self.last_trigger_ts >= self.cooldown_secs;
+        if due {
+            self.last_trigger_ts = now;
         }
-        false
+        due
     }
 }
 
@@ -179,5 +191,19 @@ mod tests {
         assert!(det.observe(&ev));
         // Duplicate frame with same lid counter should not re-trigger
         assert!(!det.observe(&ev));
+
+        // Closed: no pop-up. Opened again later: one more.
+        payload[8] = 0x0B;
+        let closed = parse_apple_continuity("AA:BB:CC:DD:EE:03", -48, &payload, 110.0).unwrap();
+        assert!(!closed.lid_open);
+        assert!(!det.observe(&closed));
+        payload[8] = 0x04;
+        let again = parse_apple_continuity("AA:BB:CC:DD:EE:03", -48, &payload, 120.0).unwrap();
+        assert!(det.observe(&again));
+
+        // Earbuds away from the case: no level, so no lid.
+        payload[7] = 0x0F;
+        let away = parse_apple_continuity("AA:BB:CC:DD:EE:03", -48, &payload, 140.0).unwrap();
+        assert!(!away.lid_open);
     }
 }

@@ -25,6 +25,7 @@ export function OpenLidPopup({
   const [event, setEvent] = useState<BleProximityEvent | null>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [hover, setHover] = useState(false);
 
   useEffect(() => {
     if (!IS_TAURI || onClose) return;
@@ -58,6 +59,13 @@ export function OpenLidPopup({
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
+  // It tells you and leaves, unless you're using it.
+  useEffect(() => {
+    if (!IS_TAURI || !event || hover || busy) return;
+    const timer = window.setTimeout(close, event.connected ? 5000 : 12000);
+    return () => window.clearTimeout(timer);
+  }, [event, hover, busy, error]);
+
   const connect = async () => {
     if (IS_TAURI && event) {
       setBusy(true);
@@ -76,6 +84,9 @@ export function OpenLidPopup({
 
   return (
     <motion.div
+      key={event.timestamp}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
@@ -84,7 +95,7 @@ export function OpenLidPopup({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h1 className="m-0 truncate text-title font-semibold text-fg">{event.model_name}</h1>
-          <p className="m-0 text-small text-fg-2">{t.nearby}</p>
+          <p className="m-0 text-small text-fg-2">{event.connected ? t.connected : t.nearby}</p>
         </div>
         <IconButton label={t.close} onClick={close} className="-mr-2 -mt-0.5">
           <X size={16} />
@@ -104,7 +115,7 @@ export function OpenLidPopup({
           {error}
         </p>
       )}
-      {canConnect && (
+      {canConnect && !event.connected && (
         <Button variant="primary" size="lg" disabled={busy} onClick={connect}>
           {busy ? t.connecting : t.connect}
         </Button>

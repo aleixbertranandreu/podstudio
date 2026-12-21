@@ -21,6 +21,7 @@ windowrule = rounding 12, title:^(PodStudio)$
 windowrule = float, title:^(PodStudio Proximity)$
 windowrule = center, title:^(PodStudio Proximity)$
 windowrule = noborder, title:^(PodStudio Proximity)$
+windowrule = noinitialfocus, title:^(PodStudio Proximity)$
 ```
 
 Change `52` to the height of your bar plus a small gap. For a bar at the

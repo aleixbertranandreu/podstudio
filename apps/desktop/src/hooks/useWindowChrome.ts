@@ -117,6 +117,7 @@ export function proximityFromSnapshot(s: StateSnapshot): BleProximityEvent | nul
     left_in_ear: false,
     right_in_ear: false,
     is_pairing_mode: false,
+    connected: d.connected,
     timestamp: Date.now() / 1000,
   };
 }

@@ -5,7 +5,7 @@
 //! auto-pause/resume, Unix socket IPC (for `podstudio-cli` / Waybar), and live broadcast events.
 
 use crate::audio;
-use crate::bluez::{self, BluezSignal};
+use crate::bluez::{self, BluezSignal, Scanner};
 use crate::config;
 use crate::eq::{self, Equalizer};
 use crate::l2cap::{L2capAapClient, PacketLog};
@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -66,6 +66,15 @@ struct SharedState {
     last_battery: HashMap<String, [BatteryInfo; 3]>,
     /// Last stereo profile per card, to return to after using the microphone.
     last_a2dp: HashMap<String, String>,
+    /// The computer microphone in use before switching to the headphones'.
+    last_mic: Option<String>,
+    /// Microphone being switched to. The audio reported stays as it was until it's done,
+    /// so nothing flickers through the steps in between.
+    pending_mic: Option<bool>,
+    /// Same, for the stereo codec.
+    pending_codec: Option<String>,
+    /// The user connected from the app: they're looking at it, no pop-up needed.
+    popup_quiet_until: f64,
 }
 
 impl SharedState {
@@ -80,6 +89,13 @@ impl SharedState {
     }
 
     fn set_audio(&mut self, audio: AudioStatus) {
+        if self.pending_mic.is_some() || self.pending_codec.is_some() {
+            return;
+        }
+        let from_headphones = audio.default_source.starts_with("bluez");
+        if !audio.default_source.is_empty() && !from_headphones {
+            self.last_mic = Some(audio.default_source.clone());
+        }
         if audio.active_profile.starts_with("a2dp") {
             self.last_a2dp
                 .insert(audio.card_name.clone(), audio.active_profile.clone());
@@ -96,24 +112,80 @@ pub struct LinuxPodStudioService {
     packet_log: PacketLog,
     eq: Equalizer,
     mic_test_running: AtomicBool,
+    /// Held while changing profile, output or microphone: two changes at once get mixed up.
+    audio_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Counts microphone choices, so that only the last of several quick ones runs.
+    mic_choice: AtomicU64,
+    connecting: AtomicBool,
     events: broadcast::Sender<PodStudioEvent>,
     stop: Arc<AtomicBool>,
     rt_handle: tokio::runtime::Handle,
 }
 
+/// Headphones need a moment between two changes of channel. Without it they can stop
+/// answering, and the system falls back to call quality.
+fn settle(busy: tokio::sync::OwnedMutexGuard<()>) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        drop(busy);
+    });
+}
+
+/// Runs a change that rebuilds the headphones' output. Players pause when their output
+/// goes away, even for an instant: whatever was playing goes on afterwards.
+async fn keep_playing<T>(change: impl std::future::Future<Output = T>) -> T {
+    let playing = mpris::get_playing_players().await;
+    let result = change.await;
+    if !playing.is_empty() {
+        tokio::spawn(async move {
+            // Some players take a moment to notice.
+            for wait in [250, 600] {
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+                let still = mpris::get_playing_players().await;
+                let stopped: Vec<String> =
+                    playing.iter().filter(|p| !still.contains(p)).cloned().collect();
+                mpris::resume_players(&stopped).await;
+            }
+        });
+    }
+    result
+}
+
+fn opened_case(dev: &BTDevice, st: &AAPState, now: f64) -> BleProximityEvent {
+    BleProximityEvent {
+        address: dev.mac.clone(),
+        product_id: u16::from_str_radix(dev.product_id.trim_start_matches("0x"), 16).unwrap_or(0),
+        model_name: dev.model_name.clone(),
+        asset_key: dev.asset_key.clone(),
+        form_factor: dev.form_factor,
+        rssi: 0,
+        left: st.left.clone(),
+        right: st.right.clone(),
+        case_bat: st.case.clone(),
+        lid_open: true,
+        lid_counter: 0,
+        left_in_ear: false,
+        right_in_ear: false,
+        is_pairing_mode: false,
+        connected: true,
+        timestamp: now,
+    }
+}
+
 /// Right after connecting, AirPods sometimes refuse the stereo channel and BlueZ
 /// doesn't try again, which leaves them with call quality sound. Ask for it again.
-async fn restore_stereo(mac: String, last_a2dp: Option<String>) {
+async fn restore_stereo(mac: String, last_a2dp: Option<String>, audio_lock: Arc<tokio::sync::Mutex<()>>) {
     for wait in [2, 3, 5] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
+        let _busy = audio_lock.lock().await;
         if !lacks_stereo(&audio_status(&mac).await) || bluez::connect_stereo(&mac).await.is_err() {
             continue;
         }
         tokio::time::sleep(Duration::from_millis(1500)).await;
         if !lacks_stereo(&audio_status(&mac).await) {
-            let _ = tokio::task::spawn_blocking(move || {
-                audio::use_computer_mic(&mac, last_a2dp.as_deref())
-            })
+            let _ = keep_playing(tokio::task::spawn_blocking(move || {
+                audio::use_computer_mic(&mac, last_a2dp.as_deref(), None)
+            }))
             .await;
             return;
         }
@@ -152,6 +224,10 @@ impl LinuxPodStudioService {
             warned_low_bat: false,
             last_battery: HashMap::new(),
             last_a2dp: HashMap::new(),
+            last_mic: None,
+            pending_mic: None,
+            pending_codec: None,
+            popup_quiet_until: 0.0,
         }));
 
         let svc = Arc::new(Self {
@@ -160,6 +236,9 @@ impl LinuxPodStudioService {
             packet_log: PacketLog::default(),
             eq: Equalizer::new(config::runtime_dir().join("eq.conf")),
             mic_test_running: AtomicBool::new(false),
+            audio_lock: Arc::default(),
+            mic_choice: AtomicU64::new(0),
+            connecting: AtomicBool::new(false),
             events,
             stop: Arc::new(AtomicBool::new(false)),
             rt_handle,
@@ -209,6 +288,26 @@ impl LinuxPodStudioService {
                     svc_hb.refresh_audio_only().await;
                 }
             }
+        });
+
+        // Look for the case being opened while the headphones aren't connected. In short
+        // turns, to go easy on the battery and on other Bluetooth and Wi-Fi traffic.
+        let svc_scan = svc.clone();
+        rt_handle.spawn(async move {
+            let mut scanner = Scanner::default();
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut second = 0u8;
+            while !svc_scan.stop.load(Ordering::Relaxed) {
+                interval.tick().await;
+                second = (second + 1) % 9;
+                if svc_scan.wants_scan() && second < 6 {
+                    scanner.start().await;
+                } else {
+                    scanner.stop().await;
+                }
+            }
+            scanner.stop().await;
         });
 
         // Unix IPC socket listener for `podstudio-cli` and Waybar
@@ -299,7 +398,14 @@ impl LinuxPodStudioService {
             active_mac: dev.as_ref().map(|d| d.mac.clone()).unwrap_or_default(),
             device: dev,
             devices: s.devices.clone(),
-            audio: s.audio.clone(),
+            audio: AudioStatus {
+                mic_on_headphones: s.pending_mic.unwrap_or(s.audio.mic_on_headphones),
+                active_profile: s
+                    .pending_codec
+                    .clone()
+                    .unwrap_or_else(|| s.audio.active_profile.clone()),
+                ..s.audio.clone()
+            },
             aap: aap_st,
             ble_proximity: s.ble_proximity.clone(),
             packet_log: self.packet_log.last(40),
@@ -321,6 +427,24 @@ impl LinuxPodStudioService {
         let _ = self
             .events
             .send(PodStudioEvent::StateUpdated(Box::new(snap)));
+    }
+
+    /// Shows the battery pop-up on request.
+    fn show_popup(&self) -> Result<(), Failure> {
+        let snap = self.snapshot();
+        let dev = snap.device.ok_or(Failure::NoDevice)?;
+        let mut ev = opened_case(&dev, &snap.aap, now_ts());
+        ev.connected = dev.connected;
+        let _ = self.events.send(PodStudioEvent::OpenLidPopup(ev));
+        Ok(())
+    }
+
+    fn wants_scan(&self) -> bool {
+        let s = self.shared.lock().unwrap();
+        s.cfg.ble_open_lid_popup
+            && !self.connecting.load(Ordering::Relaxed)
+            && !s.devices.is_empty()
+            && !s.devices.iter().any(|d| d.connected)
     }
 
     /// Handles a nearby broadcast. Only this user's own models count: anyone's
@@ -369,8 +493,10 @@ impl LinuxPodStudioService {
 
     fn on_aap_state(&self, st: AAPState) {
         let mut to_pause = false;
+        let mut before_pause = 0u8;
         let mut to_resume: Vec<String> = Vec::new();
         let mut notify_low: Option<(String, u8)> = None;
+        let mut popup = None;
 
         {
             let mut s = self.shared.lock().unwrap();
@@ -394,6 +520,7 @@ impl LinuxPodStudioService {
                 if let Some(prev) = prev_count {
                     if now_count < prev {
                         to_pause = true;
+                        before_pause = prev;
                     } else if now_count > prev && !s.paused_players.is_empty() {
                         to_resume = std::mem::take(&mut s.paused_players);
                     }
@@ -420,7 +547,21 @@ impl LinuxPodStudioService {
                 }
             }
 
+            // The case reports its battery only while it's open.
+            if let Some(dev) = active_dev.filter(|_| st.case.available && !s.aap_state.case.available) {
+                let now = now_ts();
+                if s.cfg.ble_open_lid_popup
+                    && now >= s.popup_quiet_until
+                    && s.lid_detector.trigger(now)
+                {
+                    popup = Some(opened_case(&dev, &st, now));
+                }
+            }
+
             s.aap_state = st;
+        }
+        if let Some(ev) = popup {
+            let _ = self.events.send(PodStudioEvent::OpenLidPopup(ev));
         }
 
         if to_pause {
@@ -429,7 +570,18 @@ impl LinuxPodStudioService {
                 let playing = mpris::get_playing_players().await;
                 if !playing.is_empty() {
                     mpris::pause_players(&playing).await;
-                    shared.lock().unwrap().paused_players = playing;
+                    // Put back in while we were pausing: carry on right away.
+                    let back = {
+                        let mut s = shared.lock().unwrap();
+                        let back = s.prev_in_ear_count.is_some_and(|now| now >= before_pause);
+                        if !back {
+                            s.paused_players = playing.clone();
+                        }
+                        back
+                    };
+                    if back {
+                        mpris::resume_players(&playing).await;
+                    }
                 }
             });
         }
@@ -473,7 +625,11 @@ impl LinuxPodStudioService {
                     (newly, newly && s.cfg.notifications, last_a2dp)
                 };
                 if newly {
-                    self.rt_handle.spawn(restore_stereo(dev.mac.clone(), last_a2dp));
+                    self.rt_handle.spawn(restore_stereo(
+                        dev.mac.clone(),
+                        last_a2dp,
+                        self.audio_lock.clone(),
+                    ));
                 }
 
                 {
@@ -542,9 +698,9 @@ impl LinuxPodStudioService {
             .unwrap_or_default();
         let changed = {
             let mut s = self.shared.lock().unwrap();
-            let diff = s.audio != au;
+            let before = s.audio.clone();
             s.set_audio(au);
-            diff
+            s.audio != before
         };
         if changed {
             self.sync_eq().await;
@@ -593,6 +749,7 @@ impl LinuxPodStudioService {
         failure: Failure,
         run: impl FnOnce() -> bool + Send + 'static,
     ) -> Value {
+        let _busy = self.audio_lock.lock().await;
         let ok = tokio::task::spawn_blocking(run).await.unwrap_or(false);
         self.refresh_audio_only().await;
         self.reply(ok.then_some(()).ok_or(failure))
@@ -645,7 +802,11 @@ impl LinuxPodStudioService {
                 let Some(target) = mac.or(dev_opt.map(|d| d.mac)) else {
                     return self.reply(Err(Failure::NoDevice));
                 };
-                if let Err(failure) = bluez::connect_device(&target).await {
+                self.shared.lock().unwrap().popup_quiet_until = now_ts() + 20.0;
+                self.connecting.store(true, Ordering::Relaxed);
+                let connected = bluez::connect_device(&target).await;
+                self.connecting.store(false, Ordering::Relaxed);
+                if let Err(failure) = connected {
                     return self.reply(Err(failure));
                 }
                 {
@@ -788,10 +949,18 @@ impl LinuxPodStudioService {
                 let Some(dev) = dev_opt else {
                     return self.reply(Err(Failure::NoDevice));
                 };
-                self.audio_command(Failure::AudioFailed, move || {
+                self.shared.lock().unwrap().pending_codec = Some(profile.clone());
+                self.publish_state();
+                let busy = self.audio_lock.clone().lock_owned().await;
+                let ok = keep_playing(tokio::task::spawn_blocking(move || {
                     audio::change_codec(&dev.mac, &profile)
-                })
+                }))
                 .await
+                .unwrap_or(false);
+                settle(busy);
+                self.shared.lock().unwrap().pending_codec = None;
+                self.refresh_audio_only().await;
+                self.reply(ok.then_some(()).ok_or(Failure::AudioFailed))
             }
             DaemonCommand::SetDefaultSink => {
                 self.audio_command(Failure::AudioFailed, move || audio::set_default_sink(&sink))
@@ -815,16 +984,42 @@ impl LinuxPodStudioService {
                 let Some(dev) = dev_opt else {
                     return self.reply(Err(Failure::NoDevice));
                 };
-                let a2dp = self.shared.lock().unwrap().last_a2dp.get(&audio_now.card_name).cloned();
-                let result = tokio::task::spawn_blocking(move || {
-                    if target == "airpods" {
+                let headphones = target == "airpods";
+                let choice = self.mic_choice.fetch_add(1, Ordering::SeqCst) + 1;
+                let is_last = || self.mic_choice.load(Ordering::SeqCst) == choice;
+                self.shared.lock().unwrap().pending_mic = Some(headphones);
+                self.publish_state();
+
+                let busy = self.audio_lock.clone().lock_owned().await;
+                // Several quick clicks become one change, or none.
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                if !is_last() {
+                    return self.reply(Ok(()));
+                }
+                let (a2dp, mic) = {
+                    let s = self.shared.lock().unwrap();
+                    let a2dp = s.last_a2dp.get(&s.audio.card_name).cloned();
+                    (a2dp, s.last_mic.clone())
+                };
+                if audio_status(&dev.mac).await.in_mic_profile() == headphones {
+                    self.shared.lock().unwrap().pending_mic = None;
+                    self.refresh_audio_only().await;
+                    self.publish_state();
+                    return self.reply(Ok(()));
+                }
+                let result = keep_playing(tokio::task::spawn_blocking(move || {
+                    if headphones {
                         audio::use_headphone_mic(&dev.mac)
                     } else {
-                        audio::use_computer_mic(&dev.mac, a2dp.as_deref())
+                        audio::use_computer_mic(&dev.mac, a2dp.as_deref(), mic.as_deref())
                     }
-                })
+                }))
                 .await
                 .unwrap_or(Err(Failure::MicFailed));
+                settle(busy);
+                if is_last() {
+                    self.shared.lock().unwrap().pending_mic = None;
+                }
                 self.refresh_audio_only().await;
                 self.reply(result)
             }
@@ -874,15 +1069,19 @@ impl LinuxPodStudioService {
         let tmp_wav = config::runtime_dir().join("mic_test.wav");
         let _ = fs::create_dir_all(config::runtime_dir());
         let events = self.events.clone();
+        let _busy = self.audio_lock.lock().await;
+        let source = {
+            let s = self.shared.lock().unwrap();
+            s.audio.default_source.clone()
+        };
 
         let rec_res = tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
             use std::io::Read;
             use std::process::{Command, Stdio};
 
             let mut child = Command::new("pw-record")
-                .args([
-                    "--rate", "16000", "--channels", "1", "--format", "s16", "-",
-                ])
+                .args(["--target", if source.is_empty() { "auto" } else { &source }])
+                .args(["--rate", "16000", "--channels", "1", "--format", "s16", "-"])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
@@ -1003,6 +1202,8 @@ impl LinuxPodStudioService {
                         let resp = if trimmed.contains("\"toggle_popover\"") {
                             let _ = me.events.send(PodStudioEvent::TogglePopover);
                             json!({ "ok": true })
+                        } else if trimmed.contains("\"show_popup\"") {
+                            me.reply(me.show_popup())
                         } else {
                             match serde_json::from_str::<DaemonCommand>(trimmed) {
                                 Ok(cmd) => me.execute(cmd).await,
@@ -1089,6 +1290,7 @@ mod tests {
             left_in_ear: false,
             right_in_ear: false,
             is_pairing_mode: false,
+            connected: false,
             timestamp: 100.0,
         }
     }
@@ -1142,6 +1344,58 @@ mod tests {
         assert_eq!(r["ok"], false);
         assert_eq!(r["code"], "not_ready");
         assert!(r["error"].is_string());
+    }
+
+    #[test]
+    fn opening_the_case_while_connected_shows_the_popup_once() {
+        let (_rt, svc) = service(true);
+        let mut rx = svc.events.subscribe();
+        let mut popups = move || {
+            let mut n = 0;
+            while let Ok(ev) = rx.try_recv() {
+                if let PodStudioEvent::OpenLidPopup(ev) = ev {
+                    assert!(ev.connected);
+                    n += 1;
+                }
+            }
+            n
+        };
+        let closed = AAPState::default();
+        let open = AAPState {
+            case: BatteryInfo::from_ble_nibble(6, false),
+            ..Default::default()
+        };
+
+        svc.on_aap_state(open.clone());
+        assert_eq!(popups(), 1);
+        // More reports with the lid still open, and a quick close and open.
+        svc.on_aap_state(open.clone());
+        svc.on_aap_state(closed.clone());
+        svc.on_aap_state(open.clone());
+        assert_eq!(popups(), 0);
+
+        // Right after connecting from the app there's no need for it.
+        svc.on_aap_state(closed);
+        {
+            let mut s = svc.shared.lock().unwrap();
+            s.lid_detector.last_trigger_ts = 0.0;
+            s.popup_quiet_until = now_ts() + 20.0;
+        }
+        svc.on_aap_state(open);
+        assert_eq!(popups(), 0);
+    }
+
+    #[test]
+    fn microphone_choice_holds_while_the_system_changes() {
+        let (_rt, svc) = service(true);
+        svc.shared.lock().unwrap().audio.volume_pct = 60;
+        svc.shared.lock().unwrap().pending_mic = Some(true);
+        // Half-way: the old output is gone and there's no volume to read.
+        svc.shared.lock().unwrap().set_audio(AudioStatus::default());
+        svc.on_aap_state(AAPState::default());
+        let audio = svc.snapshot().audio;
+        assert!(audio.mic_on_headphones);
+        assert_eq!(audio.volume_pct, 60);
     }
 
     #[test]

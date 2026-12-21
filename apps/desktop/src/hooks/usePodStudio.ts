@@ -383,6 +383,7 @@ export function makeDemoSnapshot(
     audio: {
       card_name: "bluez_card.AA_BB_CC_DD_EE_03",
       active_profile: "a2dp-sink",
+      mic_on_headphones: false,
       available_profiles: ["a2dp-sink", "a2dp-sink-sbc", "a2dp-sink-sbc_xq", "headset-head-unit"],
       codecs: [
         { profile: "a2dp-sink", label: "AAC" },
@@ -524,7 +525,7 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
     };
     snap.aap = { ...snap.aap, aap_connected: false };
   }
-  if (params.get("mic") === "headphones") snap.audio.active_profile = "headset-head-unit";
+  if (params.get("mic") === "headphones") snap.audio.mic_on_headphones = true;
   if (params.get("mode")) snap.aap.listening_mode = Number(params.get("mode"));
   if (params.get("other_output") === "1") {
     snap.audio = { ...snap.audio, is_default_sink: false };
@@ -662,8 +663,7 @@ export function usePodStudio() {
           next.audio.muted = !next.audio.muted;
           break;
         case "set_mic_target":
-          next.audio.active_profile =
-            cmd.target === "airpods" ? "headset-head-unit" : "a2dp-sink";
+          next.audio.mic_on_headphones = cmd.target === "airpods";
           break;
         case "toggle_mic_mute":
           next.audio.mic_muted = !next.audio.mic_muted;
