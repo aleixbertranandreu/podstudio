@@ -172,6 +172,12 @@
   color: var(--c-fg);
 }
 
+.popup-card {
+  border-radius: calc(var(--r-shell) + 6px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+  will-change: transform, opacity;
+}
+
 .card {
   background: var(--c-raised);
   border: 1px solid var(--c-line);

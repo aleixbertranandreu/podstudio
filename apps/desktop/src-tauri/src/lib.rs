@@ -78,11 +78,8 @@ async fn run_mic_test(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn show_open_lid_popup(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("popup") {
-        let _ = win.show();
-        let _ = win.set_focus();
-    }
+fn show_open_lid_popup(app: AppHandle, event: podstudio_core::BleProximityEvent) {
+    show_popup(&app, event);
 }
 
 /// When the popover last hid itself because it lost focus.
@@ -230,6 +227,44 @@ fn open_bluetooth_settings(app: AppHandle) -> bool {
 
 /// Sizes a window to its content (the UI measures it). See `hyprland.rs`
 /// for why Hyprland needs its own path.
+#[cfg(target_os = "linux")]
+const POPUP_TITLE: &str = "PodStudio Proximity";
+
+/// Shows the case pop-up at the bottom of the screen. The window is transparent and
+/// comes up empty: only once it's in place is the card told to appear, so nobody sees
+/// it being mapped and moved.
+fn show_popup(app: &AppHandle, ble: podstudio_core::BleProximityEvent) {
+    let Some(win) = app.get_webview_window("popup") else {
+        return;
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if !win.is_visible().unwrap_or(false) {
+            // Where windows can place themselves (Windows, X11).
+            if let (Ok(Some(m)), Ok(size)) = (win.primary_monitor(), win.outer_size()) {
+                let area = m.work_area();
+                let _ = win.set_position(tauri::PhysicalPosition::new(
+                    area.position.x + (area.size.width as i32 - size.width as i32) / 2,
+                    area.position.y + area.size.height as i32 - size.height as i32,
+                ));
+            }
+            // No focus: it may appear while you type.
+            let _ = win.show();
+            #[cfg(target_os = "linux")]
+            if hyprland::is_running() {
+                for _ in 0..25 {
+                    if hyprland::place_at_bottom(POPUP_TITLE) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let _ = app.emit("podstudio://open-lid", &ble);
+    });
+}
+
 #[tauri::command]
 fn fit_window(window: WebviewWindow, width: f64, height: f64) {
     if window.label() == "main" {
@@ -317,12 +352,11 @@ pub fn run() {
 
             #[cfg(target_os = "linux")]
             if hyprland::is_running() {
-                for label in ["main", "popup"] {
-                    if let Some(win) = app.get_webview_window(label) {
-                        let _ = win.set_resizable(true);
-                        let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
-                        let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
-                    }
+                hyprland::leave_alone(POPUP_TITLE);
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_resizable(true);
+                    let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
+                    let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
                 }
             }
 
@@ -358,11 +392,7 @@ pub fn run() {
                                 let _ = app_ev.emit("podstudio://state", &snap);
                             }
                             podstudio_linux::PodStudioEvent::OpenLidPopup(ble) => {
-                                let _ = app_ev.emit("podstudio://open-lid", &ble);
-                                if let Some(w) = app_ev.get_webview_window("popup") {
-                                    // No focus: it may appear while you type.
-                                    let _ = w.show();
-                                }
+                                show_popup(&app_ev, ble);
                             }
                             podstudio_linux::PodStudioEvent::MicTest(prog) => {
                                 let _ = app_ev.emit("podstudio://mic-test", &prog);
@@ -378,12 +408,11 @@ pub fn run() {
 
             #[cfg(target_os = "linux")]
             if hyprland::is_running() {
-                for label in ["main", "popup"] {
-                    if let Some(win) = app.get_webview_window(label) {
-                        let _ = win.set_resizable(true);
-                        let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
-                        let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
-                    }
+                hyprland::leave_alone(POPUP_TITLE);
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_resizable(true);
+                    let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
+                    let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
                 }
             }
 
@@ -409,11 +438,7 @@ pub fn run() {
                                 let _ = app_ev.emit("podstudio://state", &snap);
                             }
                             podstudio_windows::PodStudioWinEvent::OpenLidPopup(ble) => {
-                                let _ = app_ev.emit("podstudio://open-lid", &ble);
-                                if let Some(w) = app_ev.get_webview_window("popup") {
-                                    // No focus: it may appear while you type.
-                                    let _ = w.show();
-                                }
+                                show_popup(&app_ev, ble);
                             }
                         }
                     }

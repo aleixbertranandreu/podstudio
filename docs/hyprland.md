@@ -17,11 +17,15 @@ windowrule = noborder, title:^(PodStudio)$
 windowrule = noshadow, title:^(PodStudio)$
 windowrule = rounding 12, title:^(PodStudio)$
 
-# Open-lid pop-up: floating and centred
+# Case pop-up: it draws and animates itself at the bottom of the screen
 windowrule = float, title:^(PodStudio Proximity)$
-windowrule = center, title:^(PodStudio Proximity)$
+windowrule = pin, title:^(PodStudio Proximity)$
+windowrule = noanim, title:^(PodStudio Proximity)$
 windowrule = noborder, title:^(PodStudio Proximity)$
+windowrule = noshadow, title:^(PodStudio Proximity)$
+windowrule = noblur, title:^(PodStudio Proximity)$
 windowrule = noinitialfocus, title:^(PodStudio Proximity)$
+windowrule = opacity 1 override 1 override, title:^(PodStudio Proximity)$
 ```
 
 Change `52` to the height of your bar plus a small gap. For a bar at the

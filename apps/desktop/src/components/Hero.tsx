@@ -1,3 +1,4 @@
+import { Variants, motion } from "framer-motion";
 import { Zap } from "lucide-react";
 import { BatteryInfo } from "../types/podstudio";
 import { ArtFamily, DeviceArt, Part, isSingle } from "./DeviceArt";
@@ -69,17 +70,49 @@ function BatteryCapsule({ info, live }: { info: BatteryInfo; live: boolean }) {
   );
 }
 
+/** The case comes up first, then the buds come out from behind it to each side. */
+const from = (x: number, delay: number): Variants => ({
+  hidden: { opacity: 0, x, y: 22, rotate: x / 5, scale: 0.72 },
+  shown: {
+    opacity: 1,
+    x: 0,
+    y: 0,
+    rotate: 0,
+    scale: 1,
+    transition: {
+      type: "spring",
+      stiffness: 210,
+      damping: 19,
+      delay,
+      opacity: { duration: 0.16, delay },
+    },
+  },
+});
+const ART: Record<Part, Variants> = {
+  left: from(78, 0.2),
+  right: from(-78, 0.2),
+  case: from(0, 0.06),
+  single: from(0, 0.06),
+};
+const READING: Variants = {
+  hidden: { opacity: 0, y: 6 },
+  shown: { opacity: 1, y: 0, transition: { duration: 0.28, delay: 0.42, ease: [0.2, 0, 0, 1] } },
+};
+
 /** Hardware picture and per-part battery readout. */
 export function Hero({
   family,
   live,
   pieces,
   className,
+  scale = 1,
 }: {
   family: ArtFamily;
   live: boolean;
   pieces: HeroPiece[];
   className?: string;
+  /** Picture size. The entrance plays inside a parent that goes "hidden" to "shown". */
+  scale?: number;
 }) {
   const single = isSingle(family);
   const shown = single ? pieces.slice(0, 1) : pieces;
@@ -96,23 +129,29 @@ export function Hero({
         const present = live && (p.info.available || p.info.level !== null);
         return (
           <figure key={p.part} className="m-0 flex flex-col items-center gap-2">
-            <div
-              className={cx(
-                "flex items-end justify-center transition-opacity duration-200",
-                single ? "h-[92px]" : "h-[74px]",
-                present ? "opacity-100" : "opacity-45"
-              )}
+            <motion.div
+              variants={ART[single ? "single" : p.part]}
+              className={cx("relative", p.part === "case" && "z-10")}
             >
-              <DeviceArt
-                family={family}
-                part={single ? "single" : p.part}
-                led={live && p.part === "case" && p.info.charging}
-              />
-            </div>
-            <figcaption className="flex flex-col items-center gap-0.5">
+              <div
+                className={cx(
+                  "flex items-end justify-center transition-opacity duration-200",
+                  present ? "opacity-100" : "opacity-45"
+                )}
+                style={{ height: (single ? 92 : 74) * scale }}
+              >
+                <DeviceArt
+                  family={family}
+                  part={single ? "single" : p.part}
+                  led={live && p.part === "case" && p.info.charging}
+                  scale={scale}
+                />
+              </div>
+            </motion.div>
+            <motion.figcaption variants={READING} className="flex flex-col items-center gap-0.5">
               <BatteryCapsule info={p.info} live={live} />
               {!single && <span className="text-small text-fg-3">{p.label}</span>}
-            </figcaption>
+            </motion.figcaption>
           </figure>
         );
       })}

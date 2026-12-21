@@ -56,12 +56,8 @@ export function App() {
     const payload = proximityFromSnapshot(snapshot);
     if (!payload) return;
     if (!IS_TAURI) return setPreview(true);
-    const [{ emitTo }, { invoke }] = await Promise.all([
-      import("@tauri-apps/api/event"),
-      import("@tauri-apps/api/core"),
-    ]);
-    await emitTo("popup", "podstudio://open-lid", payload);
-    await invoke("show_open_lid_popup");
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("show_open_lid_popup", { event: payload });
   }, [snapshot]);
 
   useEffect(() => {
