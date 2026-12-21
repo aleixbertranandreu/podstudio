@@ -51,7 +51,7 @@ function Page({ title, back, children }: { title: string; back: () => void; chil
         </IconButton>
         <h2 className="m-0 text-title font-semibold text-fg">{title}</h2>
       </header>
-      <div className="scroll flex max-h-[500px] flex-col gap-5 overflow-y-auto px-4 pb-4 pt-1">
+      <div className="scroll flex max-h-[540px] flex-col gap-5 overflow-y-auto px-4 pb-4 pt-1">
         {children}
       </div>
     </div>

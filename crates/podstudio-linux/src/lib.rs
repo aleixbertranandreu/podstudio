@@ -3,6 +3,7 @@
 //! MPRIS2 media orchestration, and PipeWire audio control.
 
 #[cfg(target_os = "linux")]
+pub mod appearance;
 pub mod audio;
 #[cfg(target_os = "linux")]
 pub mod bluez;

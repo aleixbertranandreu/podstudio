@@ -20,6 +20,8 @@ windows = { version = "0.58", features = [
     "Foundation_Collections",
     "Media_Control",
     "Storage_Streams",
+    "UI",
+    "UI_ViewManagement",
     "Win32_Foundation",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",

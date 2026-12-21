@@ -26,7 +26,9 @@ windowrule = noborder, title:^(PodStudio Proximity)$
 Change `52` to the height of your bar plus a small gap. For a bar at the
 bottom, use `move 100%-w-12 100%-h-52`.
 
-The popover hides itself when it loses focus, like a menu.
+The popover hides itself when it loses focus, like a menu. It also sizes
+itself to each page through Hyprland's IPC, keeping the edge nearest the bar
+in place, so don't add a `size` rule.
 
 ## Waybar
 
