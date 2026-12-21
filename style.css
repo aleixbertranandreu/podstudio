@@ -1,0 +1,394 @@
+/* PodStudio — Ultra-minimal macOS Control Center graphite (#1F1F21) */
+
+window.mac-popover {
+    background: transparent;
+    color: rgba(255, 255, 255, 0.94);
+    font-family: "Inter", "Adwaita Sans", sans-serif;
+    font-feature-settings: "tnum" 1;
+}
+
+.popover-surface {
+    background-color: #1F1F21;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.0) 14%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 20px;
+    padding: 14px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62);
+}
+
+/* Subtle Apple Control Center inner module tiles */
+.mac-module {
+    background-color: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.065);
+    border-radius: 14px;
+    padding: 11px 12px;
+}
+
+separator.mac-sep {
+    background: rgba(255, 255, 255, 0.08);
+    min-height: 1px;
+    margin: 7px 0;
+}
+
+/* Header */
+.mac-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.96);
+    letter-spacing: -0.012em;
+}
+
+.mac-subtitle {
+    font-size: 11px;
+    font-weight: 400;
+    color: rgba(235, 235, 245, 0.56);
+}
+
+.mac-action-btn {
+    background: rgba(255, 255, 255, 0.11);
+    border: none;
+    border-radius: 999px;
+    padding: 4px 12px;
+    min-height: 24px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.94);
+    transition: background 120ms ease;
+}
+
+.mac-action-btn:hover {
+    background: rgba(255, 255, 255, 0.19);
+}
+
+.mac-action-btn.primary {
+    background: #0A84FF;
+    color: #FFFFFF;
+}
+
+.mac-action-btn.primary:hover {
+    background: #2390FF;
+}
+
+.mac-action-btn.recording {
+    background: rgba(255, 69, 58, 0.28);
+    color: #FF827B;
+}
+
+.mac-action-btn.playing {
+    background: rgba(48, 209, 88, 0.24);
+    color: #6CEB92;
+}
+
+.mac-action-btn:disabled {
+    opacity: 0.40;
+}
+
+.mac-icon-circle {
+    background: rgba(255, 255, 255, 0.10);
+    border: none;
+    border-radius: 999px;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    color: rgba(235, 235, 245, 0.88);
+}
+
+.mac-icon-circle:hover {
+    background: rgba(255, 255, 255, 0.18);
+    color: #FFFFFF;
+}
+
+.mac-icon-circle.muted {
+    background: rgba(255, 69, 58, 0.24);
+    color: #FF6961;
+}
+
+/* Battery strip */
+.mac-bat-key {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: rgba(235, 235, 245, 0.56);
+}
+
+.mac-bat-val {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.mac-bat-val.cached {
+    color: rgba(235, 235, 245, 0.46);
+    font-weight: 500;
+}
+
+/* Section headers */
+.mac-section {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(235, 235, 245, 0.60);
+    letter-spacing: -0.005em;
+}
+
+.mac-section-value {
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(235, 235, 245, 0.50);
+}
+
+/* Noise Control circles */
+button.mac-mode-circle {
+    background: rgba(255, 255, 255, 0.10);
+    border: none;
+    border-radius: 999px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    transition: background 130ms ease;
+}
+
+button.mac-mode-circle:hover {
+    background: rgba(255, 255, 255, 0.18);
+}
+
+button.mac-mode-circle.active {
+    background: #0A84FF;
+}
+
+button.mac-mode-circle.active:hover {
+    background: #2390FF;
+}
+
+button.mac-mode-circle:disabled {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.mac-mode-label {
+    font-size: 10px;
+    font-weight: 500;
+    color: rgba(235, 235, 245, 0.76);
+}
+
+.mac-mode-label.active {
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+.mac-mode-label.dim {
+    color: rgba(235, 235, 245, 0.34);
+}
+
+/* Iconic macOS white capsule volume slider */
+scale.mac-volume {
+    padding: 0;
+    margin: 0;
+}
+
+scale.mac-volume trough {
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 999px;
+    min-height: 24px;
+}
+
+scale.mac-volume highlight {
+    background: rgba(255, 255, 255, 0.95);
+    border-radius: 999px;
+    min-height: 24px;
+}
+
+scale.mac-volume slider {
+    background: #FFFFFF;
+    border-radius: 999px;
+    min-width: 22px;
+    min-height: 22px;
+    margin: 0;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.30);
+}
+
+scale.mac-volume:disabled slider {
+    background: transparent;
+    box-shadow: none;
+}
+
+/* Thin Apple Blue slider */
+scale.mac-thin trough {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    min-height: 4px;
+}
+
+scale.mac-thin highlight {
+    background: #0A84FF;
+    border-radius: 999px;
+    min-height: 4px;
+}
+
+scale.mac-thin slider {
+    background: #FFFFFF;
+    border-radius: 999px;
+    min-width: 14px;
+    min-height: 14px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* Segmented control */
+.mac-seg {
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 2px;
+}
+
+button.mac-seg-btn {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 2px 9px;
+    min-height: 20px;
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(235, 235, 245, 0.62);
+}
+
+button.mac-seg-btn.active {
+    background: rgba(255, 255, 255, 0.22);
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+button.mac-seg-btn:disabled {
+    opacity: 0.36;
+}
+
+/* Rows & switches */
+.mac-row {
+    min-height: 26px;
+}
+
+.mac-row-label {
+    font-size: 12px;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.90);
+}
+
+.mac-row-label.dim {
+    color: rgba(235, 235, 245, 0.38);
+}
+
+switch.mac-switch {
+    background: rgba(255, 255, 255, 0.18);
+    border: none;
+    border-radius: 999px;
+    min-width: 34px;
+    min-height: 19px;
+    padding: 0;
+}
+
+switch.mac-switch:checked {
+    background: #0A84FF;
+}
+
+switch.mac-switch:disabled {
+    opacity: 0.38;
+}
+
+switch.mac-switch slider {
+    background: #FFFFFF;
+    border-radius: 999px;
+    min-width: 15px;
+    min-height: 15px;
+    margin: 2px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+
+/* Cycle chips */
+button.mac-chip-toggle {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 7px;
+    padding: 3px 5px;
+    min-height: 22px;
+    font-size: 10px;
+    font-weight: 500;
+    color: rgba(235, 235, 245, 0.62);
+}
+
+button.mac-chip-toggle.active {
+    background: rgba(10, 132, 255, 0.25);
+    border-color: rgba(10, 132, 255, 0.62);
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+button.mac-chip-toggle:disabled {
+    opacity: 0.36;
+}
+
+/* Footer nav button */
+button.mac-nav-btn {
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 4px 6px;
+    min-height: 24px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(235, 235, 245, 0.68);
+}
+
+button.mac-nav-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #FFFFFF;
+}
+
+.mac-meta-key {
+    font-size: 11px;
+    color: rgba(235, 235, 245, 0.48);
+}
+
+.mac-meta-val {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.85);
+    font-family: "JetBrains Mono", "Adwaita Mono", monospace;
+}
+
+.mac-notice {
+    font-size: 10.5px;
+    color: #FFD60A;
+}
+
+.mac-log {
+    background: rgba(0, 0, 0, 0.32);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-family: "JetBrains Mono", "Adwaita Mono", monospace;
+    font-size: 9.5px;
+    color: rgba(235, 235, 245, 0.68);
+}
+
+.mac-switcher > button {
+    background: transparent;
+    border: none;
+    padding: 0 2px;
+    min-height: 0;
+    color: rgba(235, 235, 245, 0.55);
+}
+
+.mac-switcher > button:hover {
+    color: #FFFFFF;
+}
+
+popover.background > contents {
+    background: rgba(34, 34, 36, 0.98);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    color: #FFFFFF;
+}
+
+.vol-overlay-icon {
+    color: rgba(31, 31, 33, 0.85);
+}
+
+.vol-overlay-icon.dim {
+    color: rgba(255, 255, 255, 0.55);
+}

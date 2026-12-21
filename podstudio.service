@@ -1,0 +1,12 @@
+[Unit]
+Description=PodStudio Rust AAP & PipeWire background daemon
+After=bluetooth.target pipewire.service wireplumber.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/podstudio-daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
