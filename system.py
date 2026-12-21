@@ -58,7 +58,9 @@ def load_config() -> dict:
     defaults = {
         "preferred_mac": "",
         "auto_pause": True,
+        "auto_popup": True,
         "notifications": True,
+        "theme": "dark",
         "low_battery_warn": 20,
     }
     try:

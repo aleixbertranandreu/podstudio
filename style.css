@@ -1,22 +1,27 @@
-/* PodStudio — Ultra-minimal macOS Control Center graphite (#1F1F21) */
+/* PodStudio — Apple Control Center Design System (Dark #1F1F21 + Light #F5F5F7) */
+
+@keyframes podstudio-fade {
+    from { opacity: 0.0; }
+    to   { opacity: 1.0; }
+}
 
 window.mac-popover {
     background: transparent;
     color: rgba(255, 255, 255, 0.94);
-    font-family: "Inter", "Adwaita Sans", sans-serif;
+    font-family: "Inter", "SF Pro Text", "Adwaita Sans", sans-serif;
     font-feature-settings: "tnum" 1;
 }
 
 .popover-surface {
     background-color: #1F1F21;
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.0) 14%);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.13);
     border-radius: 20px;
     padding: 14px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62);
+    animation: podstudio-fade 140ms ease-out;
 }
 
-/* Subtle Apple Control Center inner module tiles */
+/* Inner Apple Control Center tiles */
 .mac-module {
     background-color: rgba(255, 255, 255, 0.055);
     border: 1px solid rgba(255, 255, 255, 0.065);
@@ -35,7 +40,7 @@ separator.mac-sep {
     font-size: 13.5px;
     font-weight: 600;
     color: rgba(255, 255, 255, 0.96);
-    letter-spacing: -0.012em;
+    letter-spacing: -0.014em;
 }
 
 .mac-subtitle {
@@ -91,6 +96,7 @@ separator.mac-sep {
     min-height: 24px;
     padding: 0;
     color: rgba(235, 235, 245, 0.88);
+    transition: background 120ms ease;
 }
 
 .mac-icon-circle:hover {
@@ -143,7 +149,7 @@ button.mac-mode-circle {
     min-width: 44px;
     min-height: 44px;
     padding: 0;
-    transition: background 130ms ease;
+    transition: background 150ms ease;
 }
 
 button.mac-mode-circle:hover {
@@ -191,7 +197,7 @@ scale.mac-volume trough {
 }
 
 scale.mac-volume highlight {
-    background: rgba(255, 255, 255, 0.95);
+    background: rgba(255, 255, 255, 0.96);
     border-radius: 999px;
     min-height: 24px;
 }
@@ -202,7 +208,7 @@ scale.mac-volume slider {
     min-width: 22px;
     min-height: 22px;
     margin: 0;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.30);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
 }
 
 scale.mac-volume:disabled slider {
@@ -210,17 +216,41 @@ scale.mac-volume:disabled slider {
     box-shadow: none;
 }
 
+button.vol-mute-btn {
+    background: transparent;
+    border: none;
+    border-radius: 999px;
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    margin-left: 2px;
+    color: rgba(31, 31, 33, 0.85);
+}
+
+button.vol-mute-btn:hover {
+    background: rgba(0, 0, 0, 0.08);
+}
+
+button.vol-mute-btn.dim {
+    color: rgba(255, 255, 255, 0.56);
+}
+
 /* Thin Apple Blue slider */
+scale.mac-thin {
+    padding: 5px 0;
+    margin: 0;
+}
+
 scale.mac-thin trough {
     background: rgba(255, 255, 255, 0.14);
     border-radius: 999px;
-    min-height: 4px;
+    min-height: 6px;
 }
 
 scale.mac-thin highlight {
     background: #0A84FF;
     border-radius: 999px;
-    min-height: 4px;
+    min-height: 6px;
 }
 
 scale.mac-thin slider {
@@ -228,6 +258,7 @@ scale.mac-thin slider {
     border-radius: 999px;
     min-width: 14px;
     min-height: 14px;
+    margin: -4px 0;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 
@@ -247,6 +278,7 @@ button.mac-seg-btn {
     font-size: 11px;
     font-weight: 500;
     color: rgba(235, 235, 245, 0.62);
+    transition: background 110ms ease, color 110ms ease;
 }
 
 button.mac-seg-btn.active {
@@ -385,10 +417,217 @@ popover.background > contents {
     color: #FFFFFF;
 }
 
-.vol-overlay-icon {
-    color: rgba(31, 31, 33, 0.85);
+/* ═══════════════════════════════════════════════════════════
+   APPLE LIGHT MODE (.popover-surface.light) — Sequoia Porcelain
+   ═══════════════════════════════════════════════════════════ */
+
+.popover-surface.light {
+    background-color: #F2F2F7;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0.0) 18%);
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    color: #1D1D1F;
 }
 
-.vol-overlay-icon.dim {
-    color: rgba(255, 255, 255, 0.55);
+.popover-surface.light .mac-module {
+    background-color: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.popover-surface.light separator.mac-sep {
+    background: rgba(0, 0, 0, 0.075);
+}
+
+.popover-surface.light .mac-title {
+    color: #1D1D1F;
+}
+
+.popover-surface.light .mac-subtitle,
+.popover-surface.light .mac-section-value,
+.popover-surface.light .mac-meta-key {
+    color: rgba(60, 60, 67, 0.60);
+}
+
+.popover-surface.light .mac-section {
+    color: rgba(60, 60, 67, 0.72);
+}
+
+.popover-surface.light .mac-bat-key {
+    color: rgba(60, 60, 67, 0.58);
+}
+
+.popover-surface.light .mac-bat-val {
+    color: #1D1D1F;
+}
+
+.popover-surface.light .mac-bat-val.cached {
+    color: rgba(60, 60, 67, 0.44);
+}
+
+.popover-surface.light .mac-action-btn {
+    background: rgba(0, 0, 0, 0.07);
+    color: #1D1D1F;
+}
+
+.popover-surface.light .mac-action-btn:hover {
+    background: rgba(0, 0, 0, 0.12);
+}
+
+.popover-surface.light .mac-action-btn.primary {
+    background: #007AFF;
+    color: #FFFFFF;
+}
+
+.popover-surface.light .mac-action-btn.primary:hover {
+    background: #006CE0;
+}
+
+.popover-surface.light .mac-icon-circle {
+    background: rgba(0, 0, 0, 0.07);
+    color: #1D1D1F;
+}
+
+.popover-surface.light .mac-icon-circle:hover {
+    background: rgba(0, 0, 0, 0.12);
+}
+
+.popover-surface.light .mac-icon-circle.muted {
+    background: rgba(255, 59, 48, 0.16);
+    color: #D70015;
+}
+
+.popover-surface.light button.mac-mode-circle {
+    background: rgba(0, 0, 0, 0.065);
+}
+
+.popover-surface.light button.mac-mode-circle:hover {
+    background: rgba(0, 0, 0, 0.11);
+}
+
+.popover-surface.light button.mac-mode-circle.active {
+    background: #007AFF;
+}
+
+.popover-surface.light button.mac-mode-circle:disabled {
+    background: rgba(0, 0, 0, 0.035);
+}
+
+.popover-surface.light .mac-mode-label {
+    color: rgba(29, 29, 31, 0.76);
+}
+
+.popover-surface.light .mac-mode-label.active {
+    color: #007AFF;
+}
+
+.popover-surface.light .mac-mode-label.dim {
+    color: rgba(60, 60, 67, 0.34);
+}
+
+.popover-surface.light scale.mac-volume trough {
+    background: rgba(0, 0, 0, 0.08);
+    border-color: rgba(0, 0, 0, 0.05);
+}
+
+.popover-surface.light scale.mac-volume highlight {
+    background: #FFFFFF;
+}
+
+.popover-surface.light scale.mac-volume slider {
+    background: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+}
+
+.popover-surface.light button.vol-mute-btn {
+    color: rgba(29, 29, 31, 0.78);
+}
+
+.popover-surface.light button.vol-mute-btn.dim {
+    color: rgba(60, 60, 67, 0.45);
+}
+
+.popover-surface.light scale.mac-thin trough {
+    background: rgba(0, 0, 0, 0.10);
+}
+
+.popover-surface.light scale.mac-thin highlight {
+    background: #007AFF;
+}
+
+.popover-surface.light .mac-seg {
+    background: rgba(0, 0, 0, 0.065);
+}
+
+.popover-surface.light button.mac-seg-btn {
+    color: rgba(60, 60, 67, 0.68);
+}
+
+.popover-surface.light button.mac-seg-btn.active {
+    background: #FFFFFF;
+    color: #1D1D1F;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
+}
+
+.popover-surface.light .mac-row-label {
+    color: #1D1D1F;
+}
+
+.popover-surface.light .mac-row-label.dim {
+    color: rgba(60, 60, 67, 0.38);
+}
+
+.popover-surface.light switch.mac-switch {
+    background: rgba(0, 0, 0, 0.14);
+}
+
+.popover-surface.light switch.mac-switch:checked {
+    background: #007AFF;
+}
+
+.popover-surface.light button.mac-chip-toggle {
+    background: rgba(0, 0, 0, 0.06);
+    border-color: rgba(0, 0, 0, 0.05);
+    color: rgba(60, 60, 67, 0.72);
+}
+
+.popover-surface.light button.mac-chip-toggle.active {
+    background: rgba(0, 122, 255, 0.14);
+    border-color: rgba(0, 122, 255, 0.45);
+    color: #006CE0;
+}
+
+.popover-surface.light button.mac-nav-btn {
+    color: rgba(60, 60, 67, 0.74);
+}
+
+.popover-surface.light button.mac-nav-btn:hover {
+    background: rgba(0, 0, 0, 0.06);
+    color: #1D1D1F;
+}
+
+.popover-surface.light .mac-meta-val {
+    color: #1D1D1F;
+}
+
+.popover-surface.light .mac-notice {
+    color: #B25000;
+}
+
+.popover-surface.light .mac-log {
+    background: rgba(0, 0, 0, 0.05);
+    color: rgba(29, 29, 31, 0.78);
+}
+
+.popover-surface.light .mac-switcher > button {
+    color: rgba(60, 60, 67, 0.62);
+}
+
+.popover-surface.light .mac-switcher > button:hover {
+    color: #1D1D1F;
+}
+
+scrollbar slider {
+    background: rgba(128, 128, 134, 0.28);
+    border-radius: 999px;
+    min-width: 4px;
 }

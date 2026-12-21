@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""PodStudio — Minimal macOS Control Center-style AirPods popover for Linux."""
+"""PodStudio — Apple Control Center-style AirPods Pro companion for Linux.
+
+Talks to the lightweight Rust AAP daemon (`podstudio-daemon`) over Unix IPC,
+falling back seamlessly to direct BlueZ/PipeWire queries if the daemon isn't
+running. Supports Wayland layer-shell popovers (Hyprland, Sway, Niri, River)
+and automatic floating-window fallback on GNOME, KDE, and X11.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import wave
 from pathlib import Path
 from typing import Optional
 
@@ -43,6 +50,16 @@ MODE_OPTIONS = [
     (MODE_ADAPTIVE, "Adaptive"),
 ]
 
+MODE_CLI_MAP = {
+    "off": MODE_OFF,
+    "anc": MODE_ANC,
+    "nc": MODE_ANC,
+    "noise-cancellation": MODE_ANC,
+    "transparency": MODE_TRANSPARENCY,
+    "trans": MODE_TRANSPARENCY,
+    "adaptive": MODE_ADAPTIVE,
+}
+
 
 def _read_live_state() -> Optional[dict]:
     try:
@@ -63,8 +80,7 @@ def _fmt_ago(ts: float) -> str:
         return "just now"
     if mins < 60:
         return f"{mins}m ago"
-    hrs = mins // 60
-    return f"{hrs}h ago"
+    return f"{mins // 60}h ago"
 
 
 def _read_running_pid() -> Optional[int]:
@@ -80,7 +96,7 @@ def _read_running_pid() -> Optional[int]:
         return None
 
 
-def cli_toggle() -> int:
+def cli_toggle(extra_args: Optional[list[str]] = None) -> int:
     pid = _read_running_pid()
     if pid is not None:
         try:
@@ -88,8 +104,9 @@ def cli_toggle() -> int:
             return 0
         except OSError:
             pass
+    cmd = [str(APP_DIR / "run.sh")] + (extra_args or [])
     subprocess.Popen(
-        [str(APP_DIR / "run.sh")],
+        cmd,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         stdin=subprocess.DEVNULL,
@@ -98,24 +115,34 @@ def cli_toggle() -> int:
     return 0
 
 
-def cli_quick_connect(target_mac: Optional[str]) -> int:
+def cli_set_mode(mode_id: int) -> int:
+    resp = send_ipc({"action": "set_mode", "mode": mode_id}, timeout=3.0)
+    if resp and resp.get("ok"):
+        print(f"Noise Control -> {LISTENING_MODE_NAMES.get(mode_id, mode_id)}")
+        return 0
+    print("Could not switch mode (are AirPods connected with podstudio-daemon running?)", file=sys.stderr)
+    return 1
+
+
+def cli_quick_connect(target_mac: Optional[str], force_action: Optional[str] = None) -> int:
     live = _read_live_state()
     if live and live.get("device"):
         dev = sysmod.BTDevice.from_dict(live["device"])
-        action = "disconnect" if dev.connected else "connect"
+        action = force_action or ("disconnect" if dev.connected else "connect")
         resp = send_ipc({"action": action, "mac": target_mac or dev.mac}, timeout=16.0)
         if resp is not None:
-            sysmod.notify(
-                dev.display_name,
-                "Disconnected" if action == "disconnect" else ("Connected" if resp.get("ok") else resp.get("error", "Failed")),
-            )
+            if not resp.get("ok"):
+                sysmod.notify(dev.display_name, resp.get("error", "Connection failed"))
+            elif action == "disconnect":
+                sysmod.notify(dev.display_name, "Disconnected")
             return 0 if resp.get("ok") else 1
 
     dev = sysmod.pick_device(sysmod.list_paired_devices(), target_mac)
     if dev is None:
         sysmod.notify("PodStudio", "No paired AirPods found.")
         return 1
-    if dev.connected:
+    do_disconnect = (force_action == "disconnect") if force_action else dev.connected
+    if do_disconnect:
         sysmod.disconnect_device(dev.mac)
         sysmod.notify(dev.display_name, "Disconnected")
     else:
@@ -185,10 +212,117 @@ def cli_status(target_mac: Optional[str]) -> int:
     return 0
 
 
-def run_gui(initial_mac: Optional[str] = None) -> int:
+def _make_demo_snapshot(theme: str = "dark") -> dict:
+    """Generic realistic AirPods Pro 3 snapshot for --demo mode & README captures (zero personal data)."""
+    return {
+        "timestamp": time.time(),
+        "backend": "rust",
+        "config": {
+            "preferred_mac": "AA:BB:CC:DD:EE:03",
+            "auto_pause": True,
+            "auto_popup": True,
+            "notifications": True,
+            "theme": theme,
+            "low_battery_warn": 20,
+            "case_battery_cache": {},
+        },
+        "active_mac": "AA:BB:CC:DD:EE:03",
+        "devices": [
+            {
+                "mac": "AA:BB:CC:DD:EE:03",
+                "name": "AirPods Pro",
+                "connected": True,
+                "paired": True,
+                "trusted": True,
+                "product_id": "0x2027",
+                "vendor_id": "004c",
+            },
+            {
+                "mac": "AA:BB:CC:DD:EE:02",
+                "name": "AirPods",
+                "connected": False,
+                "paired": True,
+                "trusted": True,
+                "product_id": "0x2013",
+                "vendor_id": "004c",
+            },
+        ],
+        "device": {
+            "mac": "AA:BB:CC:DD:EE:03",
+            "name": "AirPods Pro",
+            "connected": True,
+            "paired": True,
+            "trusted": True,
+            "product_id": "0x2027",
+            "vendor_id": "004c",
+        },
+        "audio": {
+            "card_name": "bluez_card.AA_BB_CC_DD_EE_03",
+            "active_profile": "a2dp-sink",
+            "available_profiles": ["a2dp-sink", "a2dp-sink-sbc_xq", "headset-head-unit"],
+            "sink_name": "bluez_output.AA_BB_CC_DD_EE_03.1",
+            "is_default_sink": True,
+            "volume_pct": 68,
+            "muted": False,
+            "source_name": "",
+            "default_source": "internal_mic",
+            "is_default_source": False,
+            "mic_volume_pct": 85,
+            "mic_muted": False,
+            "laptop_source_name": "internal_mic",
+            "autoswitch_headset": False,
+        },
+        "aap": {
+            "aap_connected": True,
+            "last_error": "",
+            "left": {"level": 94, "status": 2, "charging": False, "available": True},
+            "right": {"level": 96, "status": 2, "charging": False, "available": True},
+            "case": {"level": 82, "status": 1, "charging": True, "available": True},
+            "primary_ear": 0,
+            "secondary_ear": 0,
+            "ear_data_received": True,
+            "listening_mode": MODE_ANC,
+            "listening_mode_configs": 0x0E,
+            "auto_anc_strength": 62,
+            "chime_volume": 80,
+            "conversation_detect": False,
+            "adaptive_volume": True,
+            "one_bud_anc": False,
+            "mic_mode": MIC_AUTO,
+            "speaking_detected": False,
+            "firmware": "8A356",
+            "model_number": "A3064",
+            "serial": "H00X0Y0ZAA",
+            "device_name": "AirPods Pro",
+            "last_update_ts": time.time(),
+        },
+        "packet_log": [
+            "TX 00 00 04 00 01 00 02 00 00 00 00 00 00 00 00 00",
+            "TX 04 00 04 00 4d 00 ff 00 00 00 00 00 00 00",
+            "TX 04 00 04 00 0f 00 ff ff ff ff",
+            "TX 04 00 04 00 09 00 34 01 00 00 00",
+            "RX 04 00 04 00 04 00 03 04 01 5e 02 01 02 01 60 02 01 08 01 52 01 01",
+            "RX 04 00 04 00 06 00 00 00",
+            "RX 04 00 04 00 09 00 0d 02 00 00 00",
+        ],
+    }
+
+
+def run_gui(
+    initial_mac: Optional[str] = None,
+    popup_mode: bool = False,
+    demo_mode: bool = False,
+    demo_tour: bool = False,
+    theme_override: Optional[str] = None,
+    start_settings: bool = False,
+    start_mode: Optional[int] = None,
+) -> int:
     sysmod.RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     old_pid = _read_running_pid()
     if old_pid is not None and old_pid != os.getpid():
+        if popup_mode:
+            # Popover is already open; don't disturb user
+            return 0
         try:
             os.kill(old_pid, signal.SIGTERM)
         except OSError:
@@ -220,7 +354,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             super().__init__(application=app, title="PodStudio")
             self.add_css_class("mac-popover")
             self.set_resizable(False)
-            self.set_default_size(340, -1)
+            self.set_default_size(344, -1)
 
             if use_layer_shell:
                 Gtk4LayerShell.init_for_window(self)
@@ -232,38 +366,77 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
                 Gtk4LayerShell.set_margin(self, Gtk4LayerShell.Edge.RIGHT, 10)
                 Gtk4LayerShell.set_keyboard_mode(self, Gtk4LayerShell.KeyboardMode.ON_DEMAND)
 
+            self._demo = demo_mode or demo_tour
+            self._popup_mode = popup_mode
+            self._theme_override = theme_override
             self._cfg = sysmod.load_config()
+            self._theme = (theme_override or self._cfg.get("theme", "dark")).lower()
             self._devices: list[sysmod.BTDevice] = []
             self._selected_mac: Optional[str] = initial_mac.upper() if initial_mac else None
             self._audio = sysmod.AudioStatus()
             self._aap = AAPState()
+            self._backend = "rust"
             self._packet_log: list[str] = []
             self._updating_ui = False
             self._busy = False
-            self._backend = "rust"
             self._show_diag = False
             self._daemon_available = False
             self._vol_timer: Optional[int] = None
             self._mic_timer: Optional[int] = None
             self._anc_timer: Optional[int] = None
             self._chime_timer: Optional[int] = None
-
-            # Live mic level meter state
-            self._meter_proc: Optional[subprocess.Popen] = None
-            self._meter_stop = threading.Event()
-            self._meter_source: str = ""
-            self._meter_level: float = 0.0
+            self._auto_dismiss_id: Optional[int] = None
+            self._user_interacted = False
             self._testing_mic = False
+            self._demo_snap: Optional[dict] = None
 
             key_ctrl = Gtk.EventControllerKey()
             key_ctrl.connect("key-pressed", self._on_key_pressed)
             self.add_controller(key_ctrl)
 
+            motion_ctrl = Gtk.EventControllerMotion()
+            motion_ctrl.connect("enter", self._on_pointer_enter)
+            self.add_controller(motion_ctrl)
+
             self._build_ui()
-            self._refresh_from_daemon()
-            self._poll_timer = GLib.timeout_add(1500, self._poll_tick)
+            self._apply_theme(self._theme)
+
+            if self._demo:
+                self._demo_snap = _make_demo_snapshot(self._theme)
+                if start_mode is not None:
+                    self._demo_snap["aap"]["listening_mode"] = start_mode
+                self._daemon_available = True
+                self._apply_snapshot(self._demo_snap)
+                if start_settings:
+                    self._stack.set_visible_child_name("settings")
+                if demo_tour:
+                    self._start_demo_tour()
+            else:
+                self._refresh_from_daemon()
+                self._poll_timer = GLib.timeout_add(1500, self._poll_tick)
+                if start_settings:
+                    self._stack.set_visible_child_name("settings")
+
+            if self._popup_mode:
+                self._auto_dismiss_id = GLib.timeout_add(5000, self._on_auto_dismiss)
+
+        def _cancel_auto_dismiss(self) -> None:
+            self._user_interacted = True
+            if self._auto_dismiss_id is not None:
+                GLib.source_remove(self._auto_dismiss_id)
+                self._auto_dismiss_id = None
+
+        def _on_pointer_enter(self, _ctrl, _x: float, _y: float) -> None:
+            self._cancel_auto_dismiss()
+
+        def _on_auto_dismiss(self) -> bool:
+            self._auto_dismiss_id = None
+            if not self._user_interacted:
+                self._quit_clean()
+            return False
 
         def _on_key_pressed(self, _ctrl, keyval: int, _keycode: int, _state) -> bool:
+            self._cancel_auto_dismiss()
             if keyval == Gdk.KEY_Escape:
                 if self._stack.get_visible_child_name() == "settings":
                     self._stack.set_visible_child_name("main")
@@ -278,21 +451,17 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             return s
 
         def _build_ui(self) -> None:
-            clamp = Adw.Clamp()
-            clamp.set_maximum_size(348)
-            clamp.set_tightening_threshold(348)
-            surface = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            surface.add_css_class("popover-surface")
-            surface.set_size_request(332, -1)
-            clamp.set_child(surface)
-            self.set_content(clamp)
+            self._surface = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            self._surface.add_css_class("popover-surface")
+            self._surface.set_size_request(348, -1)
+            self.set_content(self._surface)
 
             self._stack = Gtk.Stack()
             self._stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
             self._stack.set_transition_duration(180)
             self._stack.set_hhomogeneous(True)
             self._stack.set_vhomogeneous(False)
-            surface.append(self._stack)
+            self._surface.append(self._stack)
 
             self._stack.add_named(self._build_main_view(), "main")
             self._stack.add_named(self._build_settings_view(), "settings")
@@ -301,9 +470,8 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
         def _build_main_view(self) -> Gtk.Box:
             root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
 
-            # 1. Clean header + animated AirPods Pro showcase + battery strip
+            # 1. Header
             hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-
             tcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
             tcol.set_hexpand(True)
             tcol.set_valign(Gtk.Align.CENTER)
@@ -317,6 +485,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
 
             self._switcher_btn = Gtk.MenuButton()
             self._switcher_btn.set_icon_name("pan-down-symbolic")
+            self._switcher_btn.set_can_focus(False)
             self._switcher_btn.add_css_class("mac-switcher")
             self._switcher_btn.set_tooltip_text("Switch device")
             self._switcher_pop = Gtk.Popover()
@@ -343,14 +512,13 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             hdr.append(self._action_btn)
             root.append(hdr)
 
-            # Animated porcelain AirPods Pro + Case visual
+            # Studio-rendered AirPods Pro + Case strip
             self._hero = AirPodsHeroStrip()
             root.append(self._hero)
 
-            # Inline battery strip (L · Case · R — centered under each piece!)
+            # Inline battery strip aligned under L / Case / R
             bat_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             bat_row.set_homogeneous(True)
-            bat_row.set_margin_top(0)
             self._cap_left, self._val_left, box_l = self._make_bat_item("L")
             self._cap_case, self._val_case, box_c = self._make_bat_item("Case")
             self._cap_right, self._val_right, box_r = self._make_bat_item("R")
@@ -426,7 +594,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             nc_mod.append(self._adapt_box)
             root.append(nc_mod)
 
-            # 3. Sound module (white capsule slider)
+            # 3. Sound module (macOS white capsule + interactive mute icon)
             snd_mod = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
             snd_mod.add_css_class("mac-module")
             vh = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
@@ -448,14 +616,13 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             self._vol_scale.connect("value-changed", self._on_volume_changed)
             vol_overlay.set_child(self._vol_scale)
 
-            self._vol_icon = Gtk.Image.new_from_icon_name("audio-volume-medium-symbolic")
-            self._vol_icon.set_pixel_size(13)
-            self._vol_icon.set_halign(Gtk.Align.START)
-            self._vol_icon.set_valign(Gtk.Align.CENTER)
-            self._vol_icon.set_margin_start(8)
-            self._vol_icon.set_can_target(False)
-            self._vol_icon.add_css_class("vol-overlay-icon")
-            vol_overlay.add_overlay(self._vol_icon)
+            self._vol_mute_btn = Gtk.Button(icon_name="audio-volume-medium-symbolic")
+            self._vol_mute_btn.add_css_class("vol-mute-btn")
+            self._vol_mute_btn.set_halign(Gtk.Align.START)
+            self._vol_mute_btn.set_valign(Gtk.Align.CENTER)
+            self._vol_mute_btn.set_tooltip_text("Mute / unmute")
+            self._vol_mute_btn.connect("clicked", self._on_vol_mute)
+            vol_overlay.add_overlay(self._vol_mute_btn)
             snd_mod.append(vol_overlay)
 
             self._default_btn = Gtk.Button(label="Use as Audio Output")
@@ -465,7 +632,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             snd_mod.append(self._default_btn)
             root.append(snd_mod)
 
-            # 4. Microphone + Live Test module
+            # 4. Microphone module + Test 3s
             mic_mod = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             mic_mod.add_css_class("mac-module")
 
@@ -495,7 +662,6 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             mic_top.append(self._mic_mute_btn)
             mic_mod.append(mic_top)
 
-            # Live input level meter + Test 3s button
             meter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             self._mic_meter = MicLevelBar()
             self._mic_meter.set_valign(Gtk.Align.CENTER)
@@ -517,9 +683,8 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             mic_mod.append(self._mic_hint)
             root.append(mic_mod)
 
-            # 5. Clean minimal footer row
+            # 5. Footer
             ftr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            ftr.set_margin_top(1)
             self._footer_info = Gtk.Label(label="AirPods")
             self._footer_info.add_css_class("mac-subtitle")
             self._footer_info.set_hexpand(True)
@@ -528,16 +693,14 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
 
             gear_btn = Gtk.Button(label="Settings ›")
             gear_btn.add_css_class("mac-nav-btn")
-            gear_btn.connect("clicked", lambda _: self._stack.set_visible_child_name("settings"))
+            gear_btn.connect("clicked", lambda _: (self._cancel_auto_dismiss(), self._stack.set_visible_child_name("settings")))
             ftr.append(gear_btn)
             root.append(ftr)
-
             return root
 
         def _build_settings_view(self) -> Gtk.Box:
-            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 
-            # Sub-view header
             shdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             back_btn = Gtk.Button(label="‹ Back")
             back_btn.add_css_class("mac-nav-btn")
@@ -551,12 +714,43 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             spacer = Gtk.Box()
             spacer.set_size_request(52, 1)
             shdr.append(spacer)
-            root.append(shdr)
+            outer.append(shdr)
 
-            # Audio group
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.set_propagate_natural_height(True)
+            scroll.set_max_content_height(468)
+            outer.append(scroll)
+
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+            scroll.set_child(root)
+
+            # Audio & Appearance group
             aud_grp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             aud_grp.add_css_class("mac-module")
 
+            # Appearance Dark | Light
+            th_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            th_row.add_css_class("mac-row")
+            thl = Gtk.Label(label="Appearance")
+            thl.add_css_class("mac-row-label")
+            thl.set_hexpand(True)
+            thl.set_xalign(0)
+            th_row.append(thl)
+            th_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            th_seg.add_css_class("mac-seg")
+            self._btn_dark = Gtk.Button(label="Dark")
+            self._btn_dark.add_css_class("mac-seg-btn")
+            self._btn_dark.connect("clicked", lambda _: self._on_theme_clicked("dark"))
+            self._btn_light = Gtk.Button(label="Light")
+            self._btn_light.add_css_class("mac-seg-btn")
+            self._btn_light.connect("clicked", lambda _: self._on_theme_clicked("light"))
+            th_seg.append(self._btn_dark)
+            th_seg.append(self._btn_light)
+            th_row.append(th_seg)
+            aud_grp.append(th_row)
+
+            # Codec
             codec_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             codec_row.add_css_class("mac-row")
             cl = Gtk.Label(label="Codec")
@@ -634,11 +828,12 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             # Features group
             feat_grp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
             feat_grp.add_css_class("mac-module")
+            self._sw_autopopup, _ = self._make_switch_row(feat_grp, "Auto-Popup on Connect", True, self._on_autopopup_toggled)
             self._sw_autopause, _ = self._make_switch_row(feat_grp, "Auto-Pause", True, self._on_autopause_toggled)
             self._sw_conv, self._lbl_conv = self._make_switch_row(feat_grp, "Conversation Awareness", False, self._on_conv_toggled)
             self._sw_adaptvol, self._lbl_adaptvol = self._make_switch_row(feat_grp, "Personalized Volume", False, self._on_adaptvol_toggled)
             self._sw_onebud, self._lbl_onebud = self._make_switch_row(feat_grp, "One-Bud ANC", False, self._on_onebud_toggled)
-            self._sw_notif, _ = self._make_switch_row(feat_grp, "Notifications", True, self._on_notif_toggled)
+            self._sw_notif, _ = self._make_switch_row(feat_grp, "Low-Battery Alerts", True, self._on_notif_toggled)
 
             feat_grp.append(self._make_sep())
             pt = Gtk.Label(label="Press & Hold Cycle")
@@ -657,7 +852,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             feat_grp.append(chips_row)
             root.append(feat_grp)
 
-            # Info group + collapsible AAP log
+            # Device info + AAP packet monitor
             info_grp = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             info_grp.add_css_class("mac-module")
             self._meta_labels: dict[str, Gtk.Label] = {}
@@ -696,7 +891,28 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             info_grp.append(self._diag_scroll)
             root.append(info_grp)
 
-            return root
+            return outer
+
+        def _apply_theme(self, theme: str) -> None:
+            light = theme.lower() == "light"
+            self._theme = "light" if light else "dark"
+            if light:
+                self._surface.add_css_class("light")
+            else:
+                self._surface.remove_css_class("light")
+            self._hero.set_light(light)
+            self._cap_left.set_light(light)
+            self._cap_case.set_light(light)
+            self._cap_right.set_light(light)
+            self._mic_meter.set_light(light)
+            for g in self._mode_glyphs.values():
+                g.set_light(light)
+            if light:
+                self._btn_light.add_css_class("active")
+                self._btn_dark.remove_css_class("active")
+            else:
+                self._btn_dark.add_css_class("active")
+                self._btn_light.remove_css_class("active")
 
         def _make_bat_item(self, label: str) -> tuple[BatteryCapsule, Gtk.Label, Gtk.Box]:
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
@@ -729,85 +945,40 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             parent.append(row)
             return sw, lbl
 
-        # ── Live microphone level meter (pw-record -> pure Python RMS) ──
         def _active_mic_source(self) -> str:
             au = self._audio
             return au.source_name if (au.in_mic_profile and au.source_name) else au.default_source
-
-        def _ensure_meter(self, source: str) -> None:
-            if not source or self._audio.mic_muted or self._testing_mic:
-                self._stop_meter()
-                return
-            if self._meter_proc is not None and self._meter_source == source and self._meter_proc.poll() is None:
-                return
-            self._stop_meter()
-            self._meter_source = source
-            self._meter_stop = threading.Event()
-            stop_ev = self._meter_stop
-
-            def reader() -> None:
-                proc = None
-                try:
-                    proc = subprocess.Popen(
-                        ["pw-record", "--target", source, "--format=s16", "--rate=16000", "--channels=1", "-"],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL,
-                    )
-                    self._meter_proc = proc
-                    smooth = 0.0
-                    chunk_bytes = 3200  # 100ms at 16kHz s16 (low CPU, smooth meter)
-                    while not stop_ev.is_set() and proc.stdout is not None:
-                        data = proc.stdout.read(chunk_bytes)
-                        if not data:
-                            break
-                        if len(data) % 2:
-                            data = data[:-1]
-                        samples = array.array("h")
-                        samples.frombytes(data)
-                        if not samples:
-                            continue
-                        sq = sum(s * s for s in samples) / len(samples)
-                        rms = math.sqrt(sq) / 32768.0
-                        # Logarithmic perceptual mapping for clean vocal meter response
-                        lvl = min(1.0, math.pow(rms * 5.2, 0.72)) if rms > 0.002 else 0.0
-                        smooth = smooth * 0.55 + lvl * 0.45
-                        GLib.idle_add(self._update_meter_ui, smooth)
-                except Exception:
-                    pass
-                finally:
-                    if proc is not None:
-                        try:
-                            proc.terminate()
-                            proc.wait(timeout=0.4)
-                        except Exception:
-                            try:
-                                proc.kill()
-                            except Exception:
-                                pass
-                    if self._meter_proc is proc:
-                        self._meter_proc = None
-                    GLib.idle_add(self._update_meter_ui, 0.0)
-
-            threading.Thread(target=reader, daemon=True).start()
-
-        def _stop_meter(self) -> None:
-            self._meter_stop.set()
-            proc = self._meter_proc
-            self._meter_proc = None
-            if proc is not None:
-                try:
-                    proc.terminate()
-                except Exception:
-                    pass
-            self._mic_meter.set_level(0.0, active=False, muted=self._audio.mic_muted)
 
         def _update_meter_ui(self, level: float) -> bool:
             self._mic_meter.set_level(level, active=True, muted=self._audio.mic_muted)
             return False
 
         def _on_mic_test_clicked(self, _btn) -> None:
+            self._cancel_auto_dismiss()
             if self._testing_mic:
                 return
+            if self._demo:
+                # Simulated level bounce in demo mode
+                self._testing_mic = True
+                self._mic_test_btn.set_sensitive(False)
+                self._mic_test_btn.add_css_class("recording")
+                self._mic_test_btn.set_label("Recording…")
+                step = [0]
+                def tick_demo() -> bool:
+                    step[0] += 1
+                    if step[0] <= 24:
+                        lvl = 0.25 + 0.55 * abs(math.sin(step[0] * 0.45))
+                        self._mic_meter.set_level(lvl, active=True, muted=False)
+                        return True
+                    self._mic_meter.set_level(0.0, active=False, muted=False)
+                    self._mic_test_btn.remove_css_class("recording")
+                    self._mic_test_btn.set_label("Test 3s")
+                    self._mic_test_btn.set_sensitive(True)
+                    self._testing_mic = False
+                    return False
+                GLib.timeout_add(80, tick_demo)
+                return
+
             source = self._active_mic_source()
             if not source:
                 self._notice_lbl.set_text("No active microphone found")
@@ -823,7 +994,6 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
                 paused_bg: list[str] = []
                 rec = None
                 try:
-                    # Pause any background media (Spotify, browser, etc.) during recording & playback
                     paused_bg = sysmod.get_playing_players()
                     if paused_bg:
                         sysmod.pause_players(paused_bg)
@@ -831,8 +1001,6 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
 
                     fd, tmp_path = tempfile.mkstemp(prefix="podstudio-test-", suffix=".wav")
                     os.close(fd)
-                    # Record raw PCM s16 16kHz mono to both feed live meter AND write WAV cleanly
-                    import wave
                     rec = subprocess.Popen(
                         ["pw-record", "--target", source, "--format=s16", "--rate=16000", "--channels=1", "-"],
                         stdout=subprocess.PIPE,
@@ -880,7 +1048,9 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
                     play_cmd.append(tmp_path)
                     subprocess.run(play_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6.0)
                 except Exception as exc:
-                    GLib.idle_add(lambda e=str(exc): (self._notice_lbl.set_text(f"Mic test error: {e}"), self._notice_lbl.set_visible(True), False)[-1])
+                    GLib.idle_add(
+                        lambda e=str(exc): (self._notice_lbl.set_text(f"Mic test error: {e}"), self._notice_lbl.set_visible(True), False)[-1]
+                    )
                 finally:
                     if rec is not None:
                         try:
@@ -909,14 +1079,83 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
 
             threading.Thread(target=worker, daemon=True).start()
 
+        # ── Demo tour (for real automated GIF recording) ──
+        def _start_demo_tour(self) -> None:
+            def step(ms: int, fn) -> None:
+                GLib.timeout_add(ms, lambda: (fn(), False)[-1])
+
+            step(1100, lambda: self._demo_set_mode(MODE_TRANSPARENCY))
+            step(2200, lambda: self._demo_set_mode(MODE_ADAPTIVE))
+            step(3300, lambda: self._demo_set_vol(82))
+            step(4100, lambda: self._demo_set_mode(MODE_ANC))
+            step(5000, lambda: self._stack.set_visible_child_name("settings"))
+            step(6600, lambda: self._apply_theme("light"))
+            step(7800, lambda: self._stack.set_visible_child_name("main"))
+            step(9400, lambda: self._apply_theme("dark"))
+
+        def _demo_set_mode(self, mode_id: int) -> None:
+            if self._demo_snap:
+                self._demo_snap["aap"]["listening_mode"] = mode_id
+                self._apply_snapshot(self._demo_snap)
+
+        def _demo_set_vol(self, val: int) -> None:
+            if self._demo_snap:
+                self._demo_snap["audio"]["volume_pct"] = val
+                self._apply_snapshot(self._demo_snap)
+
         # ── Daemon sync ──
         def _send_async(self, cmd: dict, on_done=None) -> None:
+            self._cancel_auto_dismiss()
+            if self._demo and self._demo_snap is not None:
+                act = cmd.get("action", "")
+                if act == "set_mode":
+                    self._demo_snap["aap"]["listening_mode"] = cmd["mode"]
+                elif act == "set_adaptive_strength":
+                    self._demo_snap["aap"]["auto_anc_strength"] = cmd["value"]
+                elif act == "set_volume":
+                    self._demo_snap["audio"]["volume_pct"] = cmd["value"]
+                elif act == "toggle_mute":
+                    self._demo_snap["audio"]["muted"] = not self._demo_snap["audio"]["muted"]
+                elif act == "toggle_mic_mute":
+                    self._demo_snap["audio"]["mic_muted"] = not self._demo_snap["audio"]["mic_muted"]
+                elif act == "set_mic_target":
+                    self._demo_snap["audio"]["active_profile"] = (
+                        "headset-head-unit" if cmd.get("target") == "airpods" else "a2dp-sink"
+                    )
+                elif act == "set_codec":
+                    self._demo_snap["audio"]["active_profile"] = cmd["profile"]
+                elif act == "set_theme":
+                    self._demo_snap["config"]["theme"] = cmd["theme"]
+                elif act == "set_auto_popup":
+                    self._demo_snap["config"]["auto_popup"] = cmd["enabled"]
+                elif act == "set_auto_pause":
+                    self._demo_snap["config"]["auto_pause"] = cmd["enabled"]
+                elif act == "set_conversation":
+                    self._demo_snap["aap"]["conversation_detect"] = cmd["enabled"]
+                elif act == "set_adaptive_volume":
+                    self._demo_snap["aap"]["adaptive_volume"] = cmd["enabled"]
+                elif act == "set_one_bud_anc":
+                    self._demo_snap["aap"]["one_bud_anc"] = cmd["enabled"]
+                elif act == "set_mode_configs":
+                    self._demo_snap["aap"]["listening_mode_configs"] = cmd["mask"]
+                elif act == "set_mic_mode":
+                    self._demo_snap["aap"]["mic_mode"] = cmd["mode"]
+                elif act == "set_chime_volume":
+                    self._demo_snap["aap"]["chime_volume"] = cmd["value"]
+                elif act == "set_antihfp":
+                    self._demo_snap["audio"]["autoswitch_headset"] = not cmd["enabled"]
+                self._apply_snapshot(self._demo_snap)
+                if on_done:
+                    on_done({"ok": True, "state": self._demo_snap})
+                return
+
             def worker() -> None:
                 resp = send_ipc(cmd, timeout=14.0)
                 if resp and resp.get("state"):
                     GLib.idle_add(self._apply_snapshot, resp["state"])
                 if on_done:
                     GLib.idle_add(on_done, resp)
+
             threading.Thread(target=worker, daemon=True).start()
 
         def _refresh_from_daemon(self) -> None:
@@ -929,10 +1168,13 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
                     self._daemon_available = False
                     devs = sysmod.list_paired_devices()
                     dev = sysmod.pick_device(devs, self._selected_mac)
-                    au = sysmod.get_audio_status(dev.mac) if (dev and dev.connected) else sysmod.AudioStatus(
-                        autoswitch_headset=sysmod.get_autoswitch_headset()
+                    au = (
+                        sysmod.get_audio_status(dev.mac)
+                        if (dev and dev.connected)
+                        else sysmod.AudioStatus(autoswitch_headset=sysmod.get_autoswitch_headset())
                     )
                     snap = {
+                        "backend": "direct",
                         "config": sysmod.load_config(),
                         "devices": [d.to_dict() for d in devs],
                         "active_mac": dev.mac if dev else "",
@@ -942,6 +1184,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
                         "packet_log": [],
                     }
                     GLib.idle_add(self._apply_snapshot, snap)
+
             threading.Thread(target=worker, daemon=True).start()
 
         def _poll_tick(self) -> bool:
@@ -968,6 +1211,10 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
 
         def _apply_snapshot(self, snap: dict) -> bool:
             self._cfg = snap.get("config", self._cfg)
+            if not self._theme_override:
+                cfg_theme = str(self._cfg.get("theme", "dark")).lower()
+                if cfg_theme != self._theme:
+                    self._apply_theme(cfg_theme)
             self._devices = [sysmod.BTDevice.from_dict(d) for d in snap.get("devices", [])]
             self._selected_mac = snap.get("active_mac") or self._selected_mac
             self._audio = sysmod.AudioStatus.from_dict(snap.get("audio", {}))
@@ -993,7 +1240,6 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
                 self._sub_lbl.set_text("Pair in Bluetooth settings")
                 self._hero.update_state(False, "pro")
                 self._action_btn.set_sensitive(False)
-                self._stop_meter()
                 return
 
             self._title_lbl.set_text(dev.display_name)
@@ -1048,7 +1294,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             else:
                 self._notice_lbl.set_visible(False)
 
-            # Batteries (with cached case fallback when lid is closed!)
+            # Batteries
             self._cap_left.set_value(st.left.level if st.left.available else None, st.left.charging, connected)
             self._val_left.set_text(f"{st.left.level}%" if (connected and st.left.available) else "—")
             self._cap_right.set_value(st.right.level if st.right.available else None, st.right.charging, connected)
@@ -1066,7 +1312,9 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
                     self._cap_case.set_value(lvl, False, True, cached=True)
                     self._val_case.set_text(f"{lvl}%")
                     self._val_case.add_css_class("cached")
-                    self._case_box.set_tooltip_text(f"Last seen {_fmt_ago(float(cached.get('ts', 0)))} (open lid to refresh)")
+                    self._case_box.set_tooltip_text(
+                        f"Last seen {_fmt_ago(float(cached.get('ts', 0)))} (open lid to refresh)"
+                    )
                 else:
                     self._cap_case.set_value(None, False, False, cached=False)
                     self._val_case.set_text("—")
@@ -1099,21 +1347,26 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
 
             has_sink = connected and bool(au.sink_name)
             self._vol_scale.set_sensitive(has_sink)
-            self._vol_icon.remove_css_class("dim")
+            self._vol_mute_btn.set_sensitive(has_sink)
+            self._vol_mute_btn.remove_css_class("dim")
             if has_sink:
                 self._vol_scale.set_value(min(100, au.volume_pct))
                 self._vol_val.set_text("Muted" if au.muted else f"{au.volume_pct}%")
                 if au.volume_pct < 18 or au.muted:
-                    self._vol_icon.add_css_class("dim")
-                self._vol_icon.set_from_icon_name(
-                    "audio-volume-muted-symbolic" if au.muted else "audio-volume-medium-symbolic"
+                    self._vol_mute_btn.add_css_class("dim")
+                self._vol_mute_btn.set_icon_name(
+                    "audio-volume-muted-symbolic"
+                    if au.muted or au.volume_pct == 0
+                    else "audio-volume-medium-symbolic"
+                    if au.volume_pct < 60
+                    else "audio-volume-high-symbolic"
                 )
             else:
                 self._vol_scale.set_value(0)
                 self._vol_val.set_text("—")
-                self._vol_icon.add_css_class("dim")
+                self._vol_mute_btn.add_css_class("dim")
 
-            # Microphone section
+            # Microphone
             self._mic_laptop_btn.set_sensitive(connected)
             self._mic_pods_btn.set_sensitive(connected)
             self._mic_laptop_btn.remove_css_class("active")
@@ -1130,11 +1383,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             self._mic_vol_val.set_text("Muted" if au.mic_muted else f"{au.mic_volume_pct}%")
             self._mic_hint.set_visible(connected and au.in_mic_profile)
 
-            # Start/keep live meter active ONLY during active recording test (zero idle HFP/CPU impact)
-            if not self._testing_mic:
-                self._stop_meter()
-
-            # Settings tab controls
+            # Settings controls
             self._seg_aac.set_sensitive(connected and bool(au.card_name))
             self._seg_sbcxq.set_sensitive(connected and bool(au.card_name))
             self._seg_aac.remove_css_class("active")
@@ -1156,6 +1405,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             self._chime_val.set_text(f"{st.chime_volume}%")
 
             self._sw_antihfp.set_active(not au.autoswitch_headset)
+            self._sw_autopopup.set_active(bool(self._cfg.get("auto_popup", True)))
             self._sw_autopause.set_active(bool(self._cfg.get("auto_pause", True)))
             self._sw_notif.set_active(bool(self._cfg.get("notifications", True)))
             for sw, lbl in (
@@ -1184,7 +1434,6 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
 
             self._default_btn.set_visible(connected and bool(au.sink_name) and not au.is_default_sink)
 
-            # Metadata
             self._meta_labels["model"].set_text(st.model_number or dev.model_label)
             self._meta_labels["serial"].set_text(st.serial or "—")
             self._meta_labels["firmware"].set_text(st.firmware or "—")
@@ -1203,9 +1452,18 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
 
         # ── Actions ──
         def _on_connect_clicked(self, _btn) -> None:
+            self._cancel_auto_dismiss()
             dev = self._current_device()
             if not dev or self._busy:
                 return
+            if self._demo and self._demo_snap:
+                cur = self._demo_snap["device"]["connected"]
+                self._demo_snap["device"]["connected"] = not cur
+                self._demo_snap["devices"][0]["connected"] = not cur
+                self._demo_snap["aap"]["aap_connected"] = not cur
+                self._apply_snapshot(self._demo_snap)
+                return
+
             self._busy = True
             self._render()
             action = "disconnect" if dev.connected else "connect"
@@ -1234,8 +1492,16 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
                         GLib.idle_add(done, {"ok": ok, "error": msg})
                 threading.Thread(target=worker, daemon=True).start()
 
+        def _on_theme_clicked(self, theme: str) -> None:
+            self._theme_override = None
+            self._apply_theme(theme)
+            self._send_async({"action": "set_theme", "theme": theme})
+
         def _on_mode_clicked(self, _btn, mode_id: int) -> None:
             self._send_async({"action": "set_mode", "mode": mode_id})
+
+        def _on_vol_mute(self, _btn) -> None:
+            self._send_async({"action": "toggle_mute"})
 
         def _on_adaptive_changed(self, scale: Gtk.Scale) -> None:
             if self._updating_ui:
@@ -1271,9 +1537,9 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             val = int(scale.get_value())
             self._vol_val.set_text(f"{val}%")
             if val < 18:
-                self._vol_icon.add_css_class("dim")
+                self._vol_mute_btn.add_css_class("dim")
             else:
-                self._vol_icon.remove_css_class("dim")
+                self._vol_mute_btn.remove_css_class("dim")
             if self._vol_timer is not None:
                 GLib.source_remove(self._vol_timer)
             self._vol_timer = GLib.timeout_add(45, self._flush_volume, val)
@@ -1298,6 +1564,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             return False
 
         def _on_mic_target(self, target: str) -> None:
+            self._cancel_auto_dismiss()
             if self._busy:
                 return
             self._busy = True
@@ -1308,7 +1575,8 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
                 if resp and not resp.get("ok") and resp.get("message"):
                     self._notice_lbl.set_text(resp["message"])
                     self._notice_lbl.set_visible(True)
-                self._refresh_from_daemon()
+                if not self._demo:
+                    self._refresh_from_daemon()
                 return False
 
             self._send_async({"action": "set_mic_target", "target": target}, on_done=done)
@@ -1323,6 +1591,11 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             if self._updating_ui:
                 return
             self._send_async({"action": "set_antihfp", "enabled": sw.get_active()})
+
+        def _on_autopopup_toggled(self, sw: Gtk.Switch, _pspec) -> None:
+            if self._updating_ui:
+                return
+            self._send_async({"action": "set_auto_popup", "enabled": sw.get_active()})
 
         def _on_autopause_toggled(self, sw: Gtk.Switch, _pspec) -> None:
             if self._updating_ui:
@@ -1363,7 +1636,6 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             self._diag_btn.set_label("AAP Log ⌄" if self._show_diag else "AAP Log ›")
 
         def _quit_clean(self) -> None:
-            self._stop_meter()
             try:
                 if sysmod.POPOVER_PID_FILE.exists() and sysmod.POPOVER_PID_FILE.read_text().strip() == str(os.getpid()):
                     sysmod.POPOVER_PID_FILE.unlink(missing_ok=True)
@@ -1399,6 +1671,7 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
             if self._win is None:
                 self._win = MacPodsPopover(self)
             self._win.present()
+            self._win.set_focus(None)
 
     def _sig_exit(_s, _f) -> None:
         try:
@@ -1421,22 +1694,51 @@ def run_gui(initial_mac: Optional[str] = None) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="PodStudio — AirPods Control Center for Linux")
+    parser = argparse.ArgumentParser(
+        prog="podstudio",
+        description="PodStudio — Apple Control Center-inspired AirPods Pro companion for Linux",
+    )
+    parser.add_argument(
+        "command",
+        nargs="?",
+        choices=["toggle", "status", "anc", "transparency", "adaptive", "off", "cycle", "connect", "disconnect"],
+        help="Optional quick CLI command (for keybinds, scripts, or Waybar)",
+    )
     parser.add_argument("--status", action="store_true", help="Output Waybar JSON status")
     parser.add_argument("--toggle", action="store_true", help="Toggle popover open/closed")
     parser.add_argument("--quick-connect", action="store_true", help="Connect/disconnect active AirPods")
     parser.add_argument("--cycle-mode", action="store_true", help="Cycle Noise Control mode via daemon")
+    parser.add_argument("--popup", action="store_true", help="Open auto-dismissing connect popup (5s)")
+    parser.add_argument("--demo", action="store_true", help="Launch interactive AirPods Pro 3 demo (no hardware needed)")
+    parser.add_argument("--demo-tour", action="store_true", help="Run scripted UI tour in demo mode")
+    parser.add_argument("--theme", choices=["dark", "light"], default=None, help="Override appearance theme")
+    parser.add_argument("--mode", choices=["off", "anc", "transparency", "adaptive"], default=None, help="Initial demo mode")
+    parser.add_argument("--settings", action="store_true", help="Start directly on Settings sub-view")
     parser.add_argument("--device", default=None, help="Preferred Bluetooth MAC address")
     args = parser.parse_args()
-    if args.status:
+
+    if args.status or args.command == "status":
         return cli_status(args.device)
-    if args.toggle:
+    if args.toggle or args.command == "toggle":
         return cli_toggle()
     if args.quick_connect:
         return cli_quick_connect(args.device)
-    if args.cycle_mode:
+    if args.command in ("connect", "disconnect"):
+        return cli_quick_connect(args.device, force_action=args.command)
+    if args.cycle_mode or args.command == "cycle":
         return cli_cycle_mode()
-    return run_gui(args.device)
+    if args.command in MODE_CLI_MAP:
+        return cli_set_mode(MODE_CLI_MAP[args.command])
+
+    return run_gui(
+        initial_mac=args.device,
+        popup_mode=args.popup,
+        demo_mode=args.demo,
+        demo_tour=args.demo_tour,
+        theme_override=args.theme,
+        start_settings=args.settings,
+        start_mode=MODE_CLI_MAP.get(args.mode) if args.mode else None,
+    )
 
 
 if __name__ == "__main__":
