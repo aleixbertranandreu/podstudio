@@ -88,6 +88,13 @@ fn show_open_lid_popup(app: AppHandle) {
 
 /// When the popover last hid itself because it lost focus.
 static LAST_BLUR_HIDE_MS: AtomicU64 = AtomicU64::new(0);
+/// Ignore transient Hyprland blur events during window show / IPC resize.
+static FOCUS_GRACE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+fn extend_focus_grace(ms: u64) {
+    let until = now_ms().saturating_add(ms);
+    FOCUS_GRACE_UNTIL_MS.fetch_max(until, Ordering::Relaxed);
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -111,6 +118,7 @@ fn toggle_main_popover(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>) {
         if let Some(click) = anchor {
             place_near_tray(&win, click);
         }
+        extend_focus_grace(450);
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -147,6 +155,7 @@ fn place_near_tray(win: &WebviewWindow, click: PhysicalPosition<f64>) {
 /// Brings the popover up (never hides it): second launches and deep links.
 fn show_main_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
+        extend_focus_grace(450);
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
@@ -165,6 +174,7 @@ fn fit_window(window: WebviewWindow, width: f64, height: f64) {
     let size = tauri::LogicalSize::new(width, height);
     #[cfg(target_os = "linux")]
     if hyprland::is_running() && window.is_visible().unwrap_or(false) {
+        extend_focus_grace(450);
         // A fixed-size GTK window pins its minimum to its first size, which
         // Hyprland enforces; lift it (there are no decorations to drag).
         let _ = window.set_resizable(true);
@@ -437,9 +447,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Behave like a popover: dismiss when focus moves elsewhere.
+            // Behave like a popover: dismiss when focus moves elsewhere,
+            // ignoring transient blur pulses triggered by show/Hyprland IPC resize.
             if window.label() == "main" {
                 if let WindowEvent::Focused(false) = event {
+                    if now_ms() < FOCUS_GRACE_UNTIL_MS.load(Ordering::Relaxed) {
+                        return;
+                    }
                     if window.is_visible().unwrap_or(false) {
                         LAST_BLUR_HIDE_MS.store(now_ms(), Ordering::Relaxed);
                         let _ = window.hide();
