@@ -173,6 +173,169 @@ const DEMO_DEVICES: BTDevice[] = [
   },
 ];
 
+const DEMO_BY_FAMILY: Record<string, BTDevice> = {
+  airpods: {
+    mac: "AA:BB:CC:DD:EE:01",
+    name: "AirPods",
+    connected: false,
+    paired: true,
+    trusted: true,
+    product_id: "0x200f",
+    vendor_id: "004c",
+    model_name: "AirPods (2nd generation)",
+    asset_key: "airpods",
+    form_factor: "open_buds",
+    capabilities: {
+      has_anc: false,
+      has_transparency: false,
+      has_adaptive: false,
+      has_conversation_awareness: false,
+      has_adaptive_volume: false,
+      has_one_bud_anc: false,
+      has_ear_detection: true,
+      has_case_battery: true,
+      single_battery: false,
+      has_head_tracking: false,
+      has_head_gestures: false,
+      has_digital_crown: false,
+      has_stem_controls: false,
+      has_double_tap: true,
+      has_custom_transparency: false,
+      has_loud_sound_reduction: false,
+      requires_off_mode_unlock: false,
+    },
+  },
+  beats_buds: {
+    mac: "AA:BB:CC:DD:EE:08",
+    name: "Beats Studio Buds +",
+    connected: false,
+    paired: true,
+    trusted: true,
+    product_id: "0x2016",
+    vendor_id: "004c",
+    model_name: "Beats Studio Buds +",
+    asset_key: "beats_buds",
+    form_factor: "beats_in_ear",
+    capabilities: {
+      has_anc: true,
+      has_transparency: true,
+      has_adaptive: false,
+      has_conversation_awareness: false,
+      has_adaptive_volume: false,
+      has_one_bud_anc: false,
+      has_ear_detection: false,
+      has_case_battery: true,
+      single_battery: false,
+      has_head_tracking: false,
+      has_head_gestures: false,
+      has_digital_crown: false,
+      has_stem_controls: false,
+      has_double_tap: false,
+      has_custom_transparency: false,
+      has_loud_sound_reduction: false,
+      requires_off_mode_unlock: false,
+    },
+  },
+  powerbeats_pro: {
+    mac: "AA:BB:CC:DD:EE:09",
+    name: "Powerbeats Pro 2",
+    connected: false,
+    paired: true,
+    trusted: true,
+    product_id: "0x2028",
+    vendor_id: "004c",
+    model_name: "Powerbeats Pro 2",
+    asset_key: "powerbeats_pro",
+    form_factor: "beats_in_ear",
+    capabilities: {
+      has_anc: true,
+      has_transparency: true,
+      has_adaptive: true,
+      has_conversation_awareness: false,
+      has_adaptive_volume: false,
+      has_one_bud_anc: true,
+      has_ear_detection: true,
+      has_case_battery: true,
+      single_battery: false,
+      has_head_tracking: true,
+      has_head_gestures: false,
+      has_digital_crown: false,
+      has_stem_controls: true,
+      has_double_tap: false,
+      has_custom_transparency: false,
+      has_loud_sound_reduction: false,
+      requires_off_mode_unlock: false,
+    },
+  },
+  beats_wired: {
+    mac: "AA:BB:CC:DD:EE:0A",
+    name: "Beats Flex",
+    connected: false,
+    paired: true,
+    trusted: true,
+    product_id: "0x2010",
+    vendor_id: "004c",
+    model_name: "Beats Flex",
+    asset_key: "beats_wired",
+    form_factor: "beats_in_ear",
+    capabilities: {
+      has_anc: false,
+      has_transparency: false,
+      has_adaptive: false,
+      has_conversation_awareness: false,
+      has_adaptive_volume: false,
+      has_one_bud_anc: false,
+      has_ear_detection: false,
+      has_case_battery: false,
+      single_battery: true,
+      has_head_tracking: false,
+      has_head_gestures: false,
+      has_digital_crown: false,
+      has_stem_controls: false,
+      has_double_tap: false,
+      has_custom_transparency: false,
+      has_loud_sound_reduction: false,
+      requires_off_mode_unlock: false,
+    },
+  },
+  beats_solo: {
+    mac: "AA:BB:CC:DD:EE:0B",
+    name: "Beats Solo 4",
+    connected: false,
+    paired: true,
+    trusted: true,
+    product_id: "0x2025",
+    vendor_id: "004c",
+    model_name: "Beats Solo 4",
+    asset_key: "beats_solo",
+    form_factor: "beats_over_ear",
+    capabilities: {
+      has_anc: false,
+      has_transparency: false,
+      has_adaptive: false,
+      has_conversation_awareness: false,
+      has_adaptive_volume: false,
+      has_one_bud_anc: false,
+      has_ear_detection: false,
+      has_case_battery: false,
+      single_battery: true,
+      has_head_tracking: true,
+      has_head_gestures: false,
+      has_digital_crown: false,
+      has_stem_controls: false,
+      has_double_tap: false,
+      has_custom_transparency: false,
+      has_loud_sound_reduction: false,
+      requires_off_mode_unlock: false,
+    },
+  },
+};
+
+const FAMILY_ALIASES: Record<string, string> = {
+  beats_fit: "beats_inear",
+  beats_studio: "beats_overear",
+};
+
 const PRO_FEATURE_IDS = [
   "windows_kmdf_aap_driver",
   "head_tracking_imu",
@@ -186,9 +349,12 @@ export function makeDemoSnapshot(
   theme: "dark" | "light" | "auto" = "dark",
   assetKey?: string | null
 ): StateSnapshot {
+  const lookup = (assetKey && FAMILY_ALIASES[assetKey]) || assetKey;
+  const extra = lookup ? DEMO_BY_FAMILY[lookup] : undefined;
+  const pool = extra ? [...DEMO_DEVICES, extra] : DEMO_DEVICES;
   const activeBase =
-    (assetKey && DEMO_DEVICES.find((d) => d.asset_key === assetKey)) || DEMO_DEVICES[0];
-  const devices = DEMO_DEVICES.map((d) => ({ ...d, connected: d.mac === activeBase.mac }));
+    (lookup && pool.find((d) => d.asset_key === lookup)) || DEMO_DEVICES[0];
+  const devices = pool.map((d) => ({ ...d, connected: d.mac === activeBase.mac }));
   const active = devices.find((d) => d.mac === activeBase.mac) || devices[0];
   return {
     timestamp: Date.now() / 1000,
@@ -329,6 +495,9 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
   if (params.get("platform") === "windows") {
     snap.platform = "windows";
     snap.driver_status = params.get("driver") === "ble" ? "windows_ble_only" : "windows_kmdf_active";
+  }
+  if (params.get("other_output") === "1") {
+    snap.audio = { ...snap.audio, is_default_sink: false };
   }
   return snap;
 }

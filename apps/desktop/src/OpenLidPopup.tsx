@@ -79,7 +79,6 @@ export function OpenLidPopup({
       <Hero
         family={artFamily(event.product_id, event.asset_key)}
         live
-        mode={2}
         pieces={[
           { part: "left", label: "Left", info: event.left },
           { part: "case", label: "Case", info: event.case_bat },

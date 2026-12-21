@@ -1,6 +1,4 @@
-//! PodStudio v2 Tauri desktop shell: persistent warm Control Center popover (<16ms toggle),
-//! iOS Open-Lid BLE Proximity sheet, native cross-platform System Tray, and direct Rust
-//! `podstudio-linux` / `podstudio-windows` service integration.
+//! PodStudio desktop shell: tray popover, open-lid proximity sheet, and platform backend bridge.
 
 #[cfg(target_os = "linux")]
 mod hyprland;
