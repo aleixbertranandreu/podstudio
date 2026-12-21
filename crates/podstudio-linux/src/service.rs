@@ -7,16 +7,17 @@
 use crate::audio;
 use crate::bluez::{self, BluezSignal};
 use crate::config;
-use crate::l2cap::L2capAapClient;
+use crate::eq::{self, Equalizer};
+use crate::l2cap::{L2capAapClient, PacketLog};
 use crate::mpris;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::{
-    listening_mode_name, AAPState, AppConfig, AudioStatus, BTDevice, BleProximityEvent,
-    resolve_trial_start, unix_now, verify_license, CachedBattery, DaemonCommand, DriverStatus,
-    Entitlements, FeatureGate, StateSnapshot,
+    AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo, BleProximityEvent, CachedBattery,
+    DaemonCommand, DriverStatus, Failure, Lang, PlatformFeatures, StateSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,7 +39,6 @@ pub struct MicTestProgress {
     pub phase: String, // "recording" | "playing" | "done" | "error"
     pub level: f32,
     pub progress: f32,
-    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,24 +62,48 @@ struct SharedState {
     paused_players: Vec<String>,
     prev_connected: bool,
     warned_low_bat: bool,
+    /// Last battery seen per device this session: left, right, case.
+    last_battery: HashMap<String, [BatteryInfo; 3]>,
+    /// Last stereo profile per card, to return to after using the microphone.
+    last_a2dp: HashMap<String, String>,
+}
+
+impl SharedState {
+    /// Keeps the case level for next time, writing to disk only when it moves.
+    fn remember_case(&mut self, mac: &str, level: u8) {
+        if self.cfg.case_battery_cache.get(mac).is_some_and(|c| c.level == level) {
+            return;
+        }
+        let cached = CachedBattery { level, ts: now_ts() };
+        self.cfg.case_battery_cache.insert(mac.to_string(), cached);
+        config::save_config(&self.cfg);
+    }
+
+    fn set_audio(&mut self, audio: AudioStatus) {
+        if audio.active_profile.starts_with("a2dp") {
+            self.last_a2dp
+                .insert(audio.card_name.clone(), audio.active_profile.clone());
+        }
+        self.audio = audio;
+    }
 }
 
 pub struct LinuxPodStudioService {
     shared: Arc<Mutex<SharedState>>,
+    /// Never lock this from `on_aap_state`, `snapshot` or anything they call:
+    /// the client reports changes while its caller still holds the lock.
     aap: Mutex<L2capAapClient>,
+    packet_log: PacketLog,
+    eq: Equalizer,
+    mic_test_running: AtomicBool,
     events: broadcast::Sender<PodStudioEvent>,
     stop: Arc<AtomicBool>,
     rt_handle: tokio::runtime::Handle,
 }
 
 impl LinuxPodStudioService {
-    pub fn start(rt_handle: tokio::runtime::Handle) -> Arc<Self> {
-        let mut cfg = config::load_config();
-        let trial_start = resolve_trial_start(cfg.trial_started, &config::trial_marker_file(), unix_now());
-        if cfg.trial_started != Some(trial_start) {
-            cfg.trial_started = Some(trial_start);
-            config::save_config(&cfg);
-        }
+    /// The service's state, without any background task.
+    fn build(cfg: AppConfig, rt_handle: tokio::runtime::Handle) -> Arc<Self> {
         let active_mac = cfg.preferred_mac.clone();
         let (events, _) = broadcast::channel(128);
 
@@ -95,24 +119,27 @@ impl LinuxPodStudioService {
             paused_players: Vec::new(),
             prev_connected: false,
             warned_low_bat: false,
+            last_battery: HashMap::new(),
+            last_a2dp: HashMap::new(),
         }));
 
-        let dummy = Arc::new(|_| {});
         let svc = Arc::new(Self {
             shared,
-            aap: Mutex::new(L2capAapClient::new(dummy)),
+            aap: Mutex::new(L2capAapClient::new(Arc::new(|_| {}), PacketLog::default())),
+            packet_log: PacketLog::default(),
+            eq: Equalizer::new(config::runtime_dir().join("eq.conf")),
+            mic_test_running: AtomicBool::new(false),
             events,
             stop: Arc::new(AtomicBool::new(false)),
-            rt_handle: rt_handle.clone(),
+            rt_handle,
         });
 
-        let weak = Arc::downgrade(&svc);
-        let on_change = Arc::new(move |st: AAPState| {
-            if let Some(s) = weak.upgrade() {
-                s.on_aap_state(st);
-            }
-        });
-        *svc.aap.lock().unwrap() = L2capAapClient::new(on_change);
+        svc.attach_client();
+        svc
+    }
+
+    pub fn start(rt_handle: tokio::runtime::Handle) -> Arc<Self> {
+        let svc = Self::build(config::load_config(), rt_handle.clone());
 
         // Spawn BlueZ 0ms D-Bus signal watcher (Connected/Paired + BLE 0x004C)
         let svc_sig = svc.clone();
@@ -155,6 +182,17 @@ impl LinuxPodStudioService {
         svc
     }
 
+    /// Creates the AAP client, reporting to this service.
+    fn attach_client(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let on_change = Arc::new(move |st: AAPState| {
+            if let Some(s) = weak.upgrade() {
+                s.on_aap_state(st);
+            }
+        });
+        *self.aap.lock().unwrap() = L2capAapClient::new(on_change, self.packet_log.clone());
+    }
+
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::Relaxed);
         self.aap.lock().unwrap().stop();
@@ -176,26 +214,29 @@ impl LinuxPodStudioService {
         }
         devices
             .iter()
-            .find(|d| d.connected && d.is_apple())
-            .or_else(|| devices.iter().find(|d| d.is_apple()))
+            .find(|d| d.connected)
             .or_else(|| devices.first())
     }
 
-    fn entitlements(&self) -> Entitlements {
-        let s = self.shared.lock().unwrap();
-        Entitlements::evaluate(&s.cfg.license_key, s.cfg.trial_started, unix_now())
-    }
-
     pub fn snapshot(&self) -> StateSnapshot {
-        let log = self.aap.lock().unwrap().packet_log();
         let s = self.shared.lock().unwrap();
         let dev = Self::pick_device(&s.devices, &s.active_mac).cloned();
-        let entitlements = Entitlements::evaluate(&s.cfg.license_key, s.cfg.trial_started, unix_now());
 
         let mut aap_st = s.aap_state.clone();
-        // Hydrate cached case battery transparently when lid is closed
+        // Fill gaps (disconnected, closed case) with the last known levels.
         if let Some(ref d) = dev {
-            if !aap_st.case.available {
+            let known = s.last_battery.get(&d.mac);
+            for (i, bat) in [&mut aap_st.left, &mut aap_st.right, &mut aap_st.case]
+                .into_iter()
+                .enumerate()
+            {
+                if !bat.available {
+                    if let Some(last) = known.map(|k| &k[i]).filter(|b| b.level.is_some()) {
+                        *bat = last.as_cached();
+                    }
+                }
+            }
+            if aap_st.case.level.is_none() {
                 if let Some(cached) = s.cfg.case_battery_cache.get(&d.mac) {
                     aap_st.case.level = Some(cached.level);
                     aap_st.case.cached = true;
@@ -207,7 +248,15 @@ impl LinuxPodStudioService {
             timestamp: now_ts(),
             platform: "linux".into(),
             driver_status: DriverStatus::NativeLinuxL2cap,
-            entitlements,
+            features: PlatformFeatures {
+                controls: true,
+                connect: true,
+                microphone: true,
+                codec: true,
+                equalizer: eq::is_available(),
+                notifications: true,
+                beta: false,
+            },
             config: s.cfg.clone(),
             active_mac: dev.as_ref().map(|d| d.mac.clone()).unwrap_or_default(),
             device: dev,
@@ -215,7 +264,7 @@ impl LinuxPodStudioService {
             audio: s.audio.clone(),
             aap: aap_st,
             ble_proximity: s.ble_proximity.clone(),
-            packet_log: log.into_iter().rev().take(35).rev().collect(),
+            packet_log: self.packet_log.last(40),
         }
     }
 
@@ -236,32 +285,48 @@ impl LinuxPodStudioService {
             .send(PodStudioEvent::StateUpdated(Box::new(snap)));
     }
 
-    fn on_ble_proximity(&self, ev: BleProximityEvent) {
-        let should_popup = {
+    /// Handles a nearby broadcast. Only this user's own models count: anyone's
+    /// headphones broadcast the same way.
+    fn on_ble_proximity(&self, mut ev: BleProximityEvent) {
+        let (popup, changed) = {
             let mut s = self.shared.lock().unwrap();
-            // Cache BLE case battery for matching paired device
-            if let Some(case_lvl) = ev.case_bat.level {
-                let target_mac = Self::pick_device(&s.devices, &s.active_mac)
-                    .map(|d| d.mac.clone())
-                    .unwrap_or_else(|| ev.address.clone());
-                s.cfg.case_battery_cache.insert(
-                    target_mac,
-                    CachedBattery {
-                        level: case_lvl,
-                        ts: ev.timestamp,
-                    },
-                );
-                config::save_config(&s.cfg);
+            let owner = Self::pick_device(&s.devices, &s.active_mac)
+                .filter(|d| d.matches_broadcast(&ev))
+                .or_else(|| s.devices.iter().find(|d| d.matches_broadcast(&ev)))
+                .cloned();
+            let Some(dev) = owner else { return };
+
+            let mut changed = false;
+            // While connected, the headphones report exact levels themselves.
+            if !dev.connected {
+                let known = s.last_battery.entry(dev.mac.clone()).or_default();
+                for (slot, new) in known.iter_mut().zip([&ev.left, &ev.right, &ev.case_bat]) {
+                    if new.available && slot != new {
+                        *slot = new.clone();
+                        changed = true;
+                    }
+                }
+                if let Some(level) = ev.case_bat.level {
+                    s.remember_case(&dev.mac, level);
+                }
             }
-            let trigger = s.cfg.ble_open_lid_popup && s.lid_detector.observe(&ev);
+
+            // The broadcast address is random: connecting needs the paired one.
+            ev.address = dev.mac.clone();
+            let opened = s.lid_detector.observe(&ev);
             s.ble_proximity = Some(ev.clone());
-            trigger
+            (
+                opened && s.cfg.ble_open_lid_popup && !dev.connected,
+                changed,
+            )
         };
 
-        if should_popup {
+        if popup {
             let _ = self.events.send(PodStudioEvent::OpenLidPopup(ev));
         }
-        self.publish_state();
+        if changed {
+            self.publish_state();
+        }
     }
 
     fn on_aap_state(&self, st: AAPState) {
@@ -273,17 +338,15 @@ impl LinuxPodStudioService {
             let mut s = self.shared.lock().unwrap();
             let active_dev = Self::pick_device(&s.devices, &s.active_mac).cloned();
 
-            if let (Some(dev), true, Some(lvl)) = (&active_dev, st.case.available, st.case.level) {
-                let ts = now_ts();
-                let need_save = match s.cfg.case_battery_cache.get(&dev.mac) {
-                    Some(prev) => prev.level != lvl || (ts - prev.ts) > 60.0,
-                    None => true,
-                };
-                if need_save {
-                    s.cfg
-                        .case_battery_cache
-                        .insert(dev.mac.clone(), CachedBattery { level: lvl, ts });
-                    config::save_config(&s.cfg);
+            if let Some(dev) = &active_dev {
+                let known = s.last_battery.entry(dev.mac.clone()).or_default();
+                for (slot, new) in known.iter_mut().zip([&st.left, &st.right, &st.case]) {
+                    if new.available {
+                        *slot = new.clone();
+                    }
+                }
+                if let (true, Some(level)) = (st.case.available, st.case.level) {
+                    s.remember_case(&dev.mac, level);
                 }
             }
 
@@ -339,7 +402,7 @@ impl LinuxPodStudioService {
         }
         if let Some((name, min_b)) = notify_low {
             self.rt_handle.spawn(async move {
-                mpris::notify(&name, &format!("Low battery: {min_b}% remaining")).await;
+                mpris::notify(&name, &Lang::system().low_battery(min_b)).await;
             });
         }
 
@@ -367,7 +430,7 @@ impl LinuxPodStudioService {
                     if newly {
                         s.warned_low_bat = false;
                     }
-                    s.audio = au.clone();
+                    s.set_audio(au.clone());
                     newly && s.cfg.notifications
                 };
 
@@ -377,10 +440,11 @@ impl LinuxPodStudioService {
                         aap.start(&dev.mac, dev.capabilities.requires_off_mode_unlock);
                     }
                 }
+                self.sync_eq().await;
                 self.publish_state();
                 if want_notify {
                     let title = dev.display_name();
-                    let body = format!("Connected · {}", au.codec_label());
+                    let body = format!("{} · {}", Lang::system().connected(), au.codec_label());
                     self.rt_handle.spawn(async move {
                         mpris::notify(&title, &body).await;
                     });
@@ -410,6 +474,7 @@ impl LinuxPodStudioService {
             };
             s.aap_state = AAPState::default();
         }
+        self.sync_eq().await;
         self.publish_state();
     }
 
@@ -428,17 +493,60 @@ impl LinuxPodStudioService {
             .unwrap_or_default();
         let changed = {
             let mut s = self.shared.lock().unwrap();
-            let diff = s.audio.volume_pct != au.volume_pct
-                || s.audio.muted != au.muted
-                || s.audio.active_profile != au.active_profile
-                || s.audio.is_default_sink != au.is_default_sink
-                || s.audio.mic_muted != au.mic_muted;
-            s.audio = au;
+            let diff = s.audio != au;
+            s.set_audio(au);
             diff
         };
         if changed {
+            self.sync_eq().await;
             self.publish_state();
         }
+    }
+
+    /// Runs the equalizer on the headphones' output while they play in stereo.
+    async fn sync_eq(&self) -> bool {
+        let (sink, cfg) = {
+            let s = self.shared.lock().unwrap();
+            let sink = (!s.audio.in_mic_profile()).then(|| s.audio.sink_name.clone());
+            (sink, s.cfg.eq.clone())
+        };
+        tokio::task::block_in_place(|| self.eq.apply(sink.as_deref(), &cfg))
+    }
+
+    /// Changes the settings, saves them and reports the new state.
+    fn update_config(&self, change: impl FnOnce(&mut AppConfig)) -> Value {
+        {
+            let mut s = self.shared.lock().unwrap();
+            change(&mut s.cfg);
+            config::save_config(&s.cfg);
+        }
+        self.publish_state();
+        self.reply(Ok(()))
+    }
+
+    fn reply(&self, result: Result<(), Failure>) -> Value {
+        let mut out = match result {
+            Ok(()) => json!({ "ok": true }),
+            Err(f) => f.to_json(),
+        };
+        out["state"] = json!(self.snapshot());
+        out
+    }
+
+    /// Replies to a command sent to the headphones.
+    fn sent(&self, ok: bool) -> Value {
+        self.reply(ok.then_some(()).ok_or(Failure::NotReady))
+    }
+
+    /// Runs a blocking sound command, then re-reads the sound state.
+    async fn audio_command(
+        &self,
+        failure: Failure,
+        run: impl FnOnce() -> bool + Send + 'static,
+    ) -> Value {
+        let ok = tokio::task::spawn_blocking(run).await.unwrap_or(false);
+        self.refresh_audio_only().await;
+        self.reply(ok.then_some(()).ok_or(failure))
     }
 
     pub async fn execute(&self, cmd: DaemonCommand) -> Value {
@@ -450,349 +558,263 @@ impl LinuxPodStudioService {
             )
         };
 
+        let aap = || self.aap.lock().unwrap();
+        let mic = if audio_now.in_mic_profile() && !audio_now.source_name.is_empty() {
+            audio_now.source_name.clone()
+        } else {
+            audio_now.default_source.clone()
+        };
+        let sink = audio_now.sink_name.clone();
+
         match cmd {
-            DaemonCommand::GetState => json!({ "ok": true, "state": self.snapshot() }),
+            DaemonCommand::GetState => self.reply(Ok(())),
             DaemonCommand::Refresh => {
+                // "Try again": restart a control channel that isn't open.
+                if !aap().state().aap_connected {
+                    aap().stop();
+                }
                 self.refresh().await;
-                json!({ "ok": true, "state": self.snapshot() })
+                self.reply(Ok(()))
             }
             DaemonCommand::SelectDevice { mac } => {
-                let up = mac.to_ascii_uppercase();
+                let mac = mac.to_ascii_uppercase();
                 {
                     let mut s = self.shared.lock().unwrap();
-                    s.active_mac = up.clone();
-                    s.cfg.preferred_mac = up;
+                    s.active_mac = mac.clone();
+                    s.cfg.preferred_mac = mac;
                     s.prev_in_ear_count = None;
+                    s.prev_connected = false;
                     s.paused_players.clear();
+                    s.aap_state = AAPState::default();
                     config::save_config(&s.cfg);
                 }
-                self.aap.lock().unwrap().stop();
+                aap().stop();
                 self.refresh().await;
-                json!({ "ok": true, "state": self.snapshot() })
+                self.reply(Ok(()))
             }
             DaemonCommand::Connect { mac } => {
-                let target = mac
-                    .or_else(|| dev_opt.as_ref().map(|d| d.mac.clone()))
-                    .unwrap_or_default();
-                if target.is_empty() {
-                    return json!({ "ok": false, "error": "No Bluetooth device available" });
+                let Some(target) = mac.or(dev_opt.map(|d| d.mac)) else {
+                    return self.reply(Err(Failure::NoDevice));
+                };
+                if let Err(failure) = bluez::connect_device(&target).await {
+                    return self.reply(Err(failure));
                 }
-                match bluez::connect_device(&target).await {
-                    Ok(()) => {
-                        let m = target.clone();
-                        let _ = tokio::task::spawn_blocking(move || {
-                            let au = audio::get_audio_status(&m);
-                            if !au.sink_name.is_empty() {
-                                audio::set_default_sink(&au.sink_name);
-                            }
-                        })
-                        .await;
-                        self.refresh().await;
-                        json!({ "ok": true, "state": self.snapshot() })
+                {
+                    // The pop-up may connect headphones other than the selected ones.
+                    let mut s = self.shared.lock().unwrap();
+                    if s.active_mac != target {
+                        s.active_mac = target.clone();
+                        s.cfg.preferred_mac = target.clone();
+                        config::save_config(&s.cfg);
                     }
-                    Err(e) => json!({ "ok": false, "error": e }),
                 }
+                let _ = tokio::task::spawn_blocking(move || {
+                    audio::set_default_sink(&audio::get_audio_status(&target).sink_name)
+                })
+                .await;
+                self.refresh().await;
+                self.reply(Ok(()))
             }
             DaemonCommand::Disconnect { mac } => {
-                let target = mac
-                    .or_else(|| dev_opt.as_ref().map(|d| d.mac.clone()))
-                    .unwrap_or_default();
-                if !target.is_empty() {
-                    self.aap.lock().unwrap().stop();
-                    let _ = bluez::disconnect_device(&target).await;
-                    self.refresh().await;
-                }
-                json!({ "ok": true, "state": self.snapshot() })
+                let Some(target) = mac.or(dev_opt.map(|d| d.mac)) else {
+                    return self.reply(Err(Failure::NoDevice));
+                };
+                let result = bluez::disconnect_device(&target).await;
+                self.refresh().await;
+                self.reply(result)
             }
             DaemonCommand::SetMode { mode } => {
-                let ok = self.aap.lock().unwrap().set_listening_mode(mode);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_listening_mode(mode);
+                self.sent(ok)
             }
             DaemonCommand::CycleMode => {
-                let nxt = self.aap.lock().unwrap().cycle_listening_mode();
-                if let (Some(m), Some(dev)) = (nxt, &dev_opt) {
-                    let notif = self.shared.lock().unwrap().cfg.notifications;
-                    if notif {
-                        let title = dev.display_name();
-                        let mode_name = listening_mode_name(m).to_string();
+                let next = aap().cycle_listening_mode();
+                if let (Some(mode), Some(dev)) = (next, dev_opt) {
+                    if self.shared.lock().unwrap().cfg.notifications {
                         self.rt_handle.spawn(async move {
-                            mpris::notify(&title, &mode_name).await;
+                            mpris::notify(&dev.display_name(), Lang::system().mode(mode)).await;
                         });
                     }
                 }
-                json!({ "ok": nxt.is_some(), "mode": nxt, "state": self.snapshot() })
+                let mut out = self.sent(next.is_some());
+                out["mode"] = json!(next);
+                out
             }
             DaemonCommand::SetModeConfigs { mask } => {
-                let ok = self.aap.lock().unwrap().set_listening_mode_configs(mask);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_listening_mode_configs(mask);
+                self.sent(ok)
             }
             DaemonCommand::SetAdaptiveStrength { value } => {
-                let ok = self.aap.lock().unwrap().set_auto_anc_strength(value);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_auto_anc_strength(value);
+                self.sent(ok)
             }
             DaemonCommand::SetChimeVolume { value } => {
-                let ok = self.aap.lock().unwrap().set_chime_volume(value);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_chime_volume(value);
+                self.sent(ok)
             }
             DaemonCommand::SetConversation { enabled } => {
-                let ok = self.aap.lock().unwrap().set_conversation_detect(enabled);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_conversation_detect(enabled);
+                self.sent(ok)
             }
             DaemonCommand::SetAdaptiveVolume { enabled } => {
-                let ok = self.aap.lock().unwrap().set_adaptive_volume(enabled);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_adaptive_volume(enabled);
+                self.sent(ok)
             }
             DaemonCommand::SetOneBudAnc { enabled } => {
-                let ok = self.aap.lock().unwrap().set_one_bud_anc(enabled);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_one_bud_anc(enabled);
+                self.sent(ok)
             }
             DaemonCommand::SetLoudSoundReduction { enabled } => {
-                let ok = self.aap.lock().unwrap().set_loud_sound_reduction(enabled);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_loud_sound_reduction(enabled);
+                self.sent(ok)
             }
             DaemonCommand::SetHeadGestures { enabled } => {
-                let ok = self.aap.lock().unwrap().set_head_gestures(enabled);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_head_gestures(enabled);
+                self.sent(ok)
             }
             DaemonCommand::SetMicMode { mode } => {
-                let ok = self.aap.lock().unwrap().set_mic_mode(mode);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_mic_mode(mode);
+                self.sent(ok)
             }
             DaemonCommand::SetStemAction { side, stem_action } => {
-                let ok = self.aap.lock().unwrap().set_stem_action(&side, stem_action);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_stem_action(&side, stem_action);
+                self.sent(ok)
             }
             DaemonCommand::SetCrownDirection { direction } => {
-                let ok = self.aap.lock().unwrap().set_crown_direction(direction);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_crown_direction(direction);
+                self.sent(ok)
             }
             DaemonCommand::RenameDevice { name } => {
-                let ok = self.aap.lock().unwrap().rename_device(&name);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().rename_device(&name);
+                self.sent(ok)
             }
             DaemonCommand::SetHeadTracking { enabled } => {
-                if enabled {
-                    if let Err(e) = self.entitlements().require(FeatureGate::HeadTrackingImu) {
-                        return json!({ "ok": false, "error": e, "state": self.snapshot() });
-                    }
-                }
-                let ok = self.aap.lock().unwrap().set_head_tracking(enabled);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_head_tracking(enabled);
+                self.sent(ok)
             }
             DaemonCommand::SetOpenTrack { enabled, target } => {
-                if enabled {
-                    if let Err(e) = self.entitlements().require(FeatureGate::OpenTrackBridge) {
-                        return json!({ "ok": false, "error": e, "state": self.snapshot() });
-                    }
+                if !aap().set_opentrack(enabled, target.as_deref()) {
+                    return self.reply(Err(Failure::InvalidValue));
                 }
-                if let Some(ref t) = target {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.opentrack_target = t.clone();
-                    config::save_config(&s.cfg);
+                if let Some(target) = target {
+                    return self.update_config(|cfg| cfg.opentrack_target = target);
                 }
-                let ok = self
-                    .aap
-                    .lock()
-                    .unwrap()
-                    .set_opentrack(enabled, target.as_deref());
-                json!({ "ok": ok, "state": self.snapshot() })
+                self.reply(Ok(()))
             }
             DaemonCommand::SetCustomTransparency { config: ct } => {
-                if let Err(e) = self.entitlements().require(FeatureGate::CustomTransparency) {
-                    return json!({ "ok": false, "error": e, "state": self.snapshot() });
-                }
-                let ok = self.aap.lock().unwrap().set_custom_transparency(ct);
-                json!({ "ok": ok, "state": self.snapshot() })
-            }
-            DaemonCommand::SetEq { config: eq } => {
-                if eq.enabled {
-                    if let Err(e) = self.entitlements().require(FeatureGate::CustomEqStudio) {
-                        return json!({ "ok": false, "error": e, "state": self.snapshot() });
-                    }
-                }
-                let eq_clone = eq.clone();
-                let ok = tokio::task::spawn_blocking(move || audio::sync_pipewire_eq(&eq_clone))
-                    .await
-                    .unwrap_or(false);
-                {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.eq = eq;
-                    config::save_config(&s.cfg);
-                }
-                self.publish_state();
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().set_custom_transparency(ct);
+                self.sent(ok)
             }
             DaemonCommand::PlayFindMyChime { side } => {
-                let ok = self.aap.lock().unwrap().play_find_my_chime(&side);
-                json!({ "ok": ok, "state": self.snapshot() })
+                let ok = aap().play_find_my_chime(&side);
+                self.sent(ok)
+            }
+            DaemonCommand::SetEq { config: eq } => {
+                if eq.enabled && !eq::is_available() {
+                    return self.reply(Err(Failure::Unsupported));
+                }
+                self.update_config(|cfg| cfg.eq = eq);
+                let ok = self.sync_eq().await;
+                self.reply(ok.then_some(()).ok_or(Failure::EqFailed))
             }
             DaemonCommand::SetAutoPause { enabled } => {
-                {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.auto_pause = enabled;
-                    config::save_config(&s.cfg);
-                }
-                self.publish_state();
-                json!({ "ok": true, "state": self.snapshot() })
+                self.update_config(|cfg| cfg.auto_pause = enabled)
             }
             DaemonCommand::SetNotifications { enabled } => {
-                {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.notifications = enabled;
-                    config::save_config(&s.cfg);
-                }
-                self.publish_state();
-                json!({ "ok": true, "state": self.snapshot() })
+                self.update_config(|cfg| cfg.notifications = enabled)
             }
             DaemonCommand::SetAutoPopup { enabled } => {
-                {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.auto_popup = enabled;
-                    config::save_config(&s.cfg);
-                }
-                self.publish_state();
-                json!({ "ok": true, "state": self.snapshot() })
+                self.update_config(|cfg| cfg.auto_popup = enabled)
             }
             DaemonCommand::SetBleOpenLidPopup { enabled } => {
-                {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.ble_open_lid_popup = enabled;
-                    config::save_config(&s.cfg);
-                }
-                self.publish_state();
-                json!({ "ok": true, "state": self.snapshot() })
+                self.update_config(|cfg| cfg.ble_open_lid_popup = enabled)
             }
             DaemonCommand::SetTheme { theme } => {
-                let clean = match theme.to_ascii_lowercase().as_str() {
-                    "light" => "light",
-                    "auto" => "auto",
-                    _ => "dark",
-                };
-                {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.theme = clean.to_string();
-                    config::save_config(&s.cfg);
+                if !matches!(theme.as_str(), "light" | "dark" | "auto") {
+                    return self.reply(Err(Failure::InvalidValue));
                 }
-                self.publish_state();
-                json!({ "ok": true, "state": self.snapshot() })
-            }
-            DaemonCommand::SetLicenseKey { key } => {
-                let key: String = key.chars().filter(|c| !c.is_whitespace()).collect();
-                let message = if key.is_empty() {
-                    "License removed".to_string()
-                } else {
-                    match verify_license(&key) {
-                        Ok(lic) => format!("PodStudio Pro is now active. Thanks, {}!", lic.name),
-                        Err(e) => {
-                            return json!({ "ok": false, "error": e.to_string(), "state": self.snapshot() })
-                        }
-                    }
-                };
-                {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.license_key = key;
-                    config::save_config(&s.cfg);
-                }
-                self.publish_state();
-                json!({ "ok": true, "message": message, "state": self.snapshot() })
+                self.update_config(|cfg| cfg.theme = theme)
             }
             DaemonCommand::SetCodec { profile } => {
                 let card = audio_now.card_name.clone();
-                let ok =
-                    tokio::task::spawn_blocking(move || audio::set_card_profile(&card, &profile))
-                        .await
-                        .unwrap_or(false);
-                self.refresh_audio_only().await;
-                json!({ "ok": ok, "state": self.snapshot() })
+                self.audio_command(Failure::AudioFailed, move || {
+                    audio::set_card_profile(&card, &profile)
+                })
+                .await
             }
             DaemonCommand::SetDefaultSink => {
-                let sink = audio_now.sink_name.clone();
-                let ok = tokio::task::spawn_blocking(move || audio::set_default_sink(&sink))
+                self.audio_command(Failure::AudioFailed, move || audio::set_default_sink(&sink))
                     .await
-                    .unwrap_or(false);
-                self.refresh_audio_only().await;
-                json!({ "ok": ok, "state": self.snapshot() })
             }
             DaemonCommand::SetVolume { value } => {
-                let sink = audio_now.sink_name.clone();
-                let ok =
-                    tokio::task::spawn_blocking(move || audio::set_sink_volume(&sink, value))
-                        .await
-                        .unwrap_or(false);
+                let ok = tokio::task::spawn_blocking(move || audio::set_sink_volume(&sink, value))
+                    .await
+                    .unwrap_or(false);
                 if ok {
                     self.shared.lock().unwrap().audio.volume_pct = value.min(100);
                     self.publish_state();
                 }
-                json!({ "ok": ok, "state": self.snapshot() })
+                self.reply(ok.then_some(()).ok_or(Failure::AudioFailed))
             }
             DaemonCommand::ToggleMute => {
-                let sink = audio_now.sink_name.clone();
-                let ok = tokio::task::spawn_blocking(move || audio::toggle_sink_mute(&sink))
+                self.audio_command(Failure::AudioFailed, move || audio::toggle_sink_mute(&sink))
                     .await
-                    .unwrap_or(false);
-                self.refresh_audio_only().await;
-                json!({ "ok": ok, "state": self.snapshot() })
             }
             DaemonCommand::SetMicTarget { target } => {
                 let Some(dev) = dev_opt else {
-                    return json!({ "ok": false, "message": "No active device" });
+                    return self.reply(Err(Failure::NoDevice));
                 };
-                let mac = dev.mac.clone();
-                let res = tokio::task::spawn_blocking(move || {
+                let a2dp = self.shared.lock().unwrap().last_a2dp.get(&audio_now.card_name).cloned();
+                let result = tokio::task::spawn_blocking(move || {
                     if target == "airpods" {
-                        audio::switch_to_airpods_mic(&mac)
+                        audio::use_headphone_mic(&dev.mac)
                     } else {
-                        audio::switch_to_laptop_mic(&mac)
+                        audio::use_computer_mic(&dev.mac, a2dp.as_deref())
                     }
                 })
                 .await
-                .unwrap_or_else(|e| Err(e.to_string()));
+                .unwrap_or(Err(Failure::MicFailed));
                 self.refresh_audio_only().await;
-                match res {
-                    Ok(msg) => json!({ "ok": true, "message": msg, "state": self.snapshot() }),
-                    Err(e) => json!({ "ok": false, "message": e, "state": self.snapshot() }),
-                }
+                self.reply(result)
             }
             DaemonCommand::SetMicVolume { value } => {
-                let src = if audio_now.in_mic_profile() && !audio_now.source_name.is_empty() {
-                    audio_now.source_name.clone()
-                } else {
-                    audio_now.default_source.clone()
-                };
-                let ok =
-                    tokio::task::spawn_blocking(move || audio::set_source_volume(&src, value))
-                        .await
-                        .unwrap_or(false);
-                self.refresh_audio_only().await;
-                json!({ "ok": ok, "state": self.snapshot() })
+                self.audio_command(Failure::MicFailed, move || {
+                    audio::set_source_volume(&mic, value)
+                })
+                .await
             }
             DaemonCommand::ToggleMicMute => {
-                let src = if audio_now.in_mic_profile() && !audio_now.source_name.is_empty() {
-                    audio_now.source_name.clone()
-                } else {
-                    audio_now.default_source.clone()
-                };
-                let ok = tokio::task::spawn_blocking(move || audio::toggle_source_mute(&src))
+                self.audio_command(Failure::MicFailed, move || audio::toggle_source_mute(&mic))
                     .await
-                    .unwrap_or(false);
-                self.refresh_audio_only().await;
-                json!({ "ok": ok, "state": self.snapshot() })
             }
             DaemonCommand::SetAntiHfp { enabled } => {
-                let ok = tokio::task::spawn_blocking(move || {
+                self.audio_command(Failure::AudioFailed, move || {
                     audio::set_autoswitch_headset(!enabled)
                 })
                 .await
-                .unwrap_or(false);
-                self.refresh_audio_only().await;
-                json!({ "ok": ok, "state": self.snapshot() })
             }
         }
     }
 
     /// Run a 3-second microphone test: pauses MPRIS media, records with live RMS events,
     /// plays back through the current output, and resumes exact previously playing players.
-    pub async fn run_mic_test(&self) -> Result<(), String> {
+    pub async fn run_mic_test(&self) -> Result<(), Failure> {
+        if self.mic_test_running.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let result = self.mic_test().await;
+        self.mic_test_running.store(false, Ordering::Release);
+        if result.is_err() {
+            let _ = self.events.send(PodStudioEvent::MicTest(MicTestProgress {
+                phase: "error".into(),
+                level: 0.0,
+                progress: 0.0,
+            }));
+        }
+        result
+    }
+
+    async fn mic_test(&self) -> Result<(), Failure> {
         let playing = mpris::get_playing_players().await;
         if !playing.is_empty() {
             mpris::pause_players(&playing).await;
@@ -842,7 +864,6 @@ impl LinuxPodStudioService {
                             phase: "recording".into(),
                             level,
                             progress,
-                            message: "Recording 3s…".into(),
                         }));
                     }
                     Err(_) => break,
@@ -873,8 +894,11 @@ impl LinuxPodStudioService {
                 phase: "playing".into(),
                 level: 0.0,
                 progress: 1.0,
-                message: "Playing back…".into(),
             }));
+
+            if pcm.is_empty() {
+                return Err("nothing recorded".into());
+            }
 
             let _ = Command::new("pw-play")
                 .arg(&tmp_wav)
@@ -887,7 +911,6 @@ impl LinuxPodStudioService {
                 phase: "done".into(),
                 level: 0.0,
                 progress: 1.0,
-                message: "Done".into(),
             }));
             Ok(tmp_wav)
         })
@@ -899,16 +922,7 @@ impl LinuxPodStudioService {
 
         match rec_res {
             Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) => {
-                let _ = self.events.send(PodStudioEvent::MicTest(MicTestProgress {
-                    phase: "error".into(),
-                    level: 0.0,
-                    progress: 0.0,
-                    message: e.clone(),
-                }));
-                Err(e)
-            }
-            Err(e) => Err(e.to_string()),
+            _ => Err(Failure::MicFailed),
         }
     }
 
@@ -951,5 +965,164 @@ impl LinuxPodStudioService {
             }
         }
         let _ = fs::remove_file(&sock_path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use podstudio_core::{FormFactor, MODE_ANC, MODE_TRANSPARENCY};
+    use std::os::fd::OwnedFd;
+
+    const MAC: &str = "AA:BB:CC:DD:EE:03";
+
+    fn device(mac: &str, connected: bool) -> BTDevice {
+        let mut dev = BTDevice {
+            mac: mac.into(),
+            name: "Test".into(),
+            connected,
+            paired: true,
+            product_id: "0x2027".into(),
+            vendor_id: "004c".into(),
+            ..Default::default()
+        };
+        dev.hydrate_capabilities();
+        dev
+    }
+
+    /// A service without BlueZ, IPC or timers, in throwaway directories.
+    fn service(connected: bool) -> (tokio::runtime::Runtime, Arc<LinuxPodStudioService>) {
+        static ENV: std::sync::Once = std::sync::Once::new();
+        ENV.call_once(|| {
+            let dir = std::env::temp_dir().join(format!("podstudio-test-{}", std::process::id()));
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("config"));
+            std::env::set_var("XDG_RUNTIME_DIR", dir.join("run"));
+        });
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cfg = AppConfig {
+            notifications: false,
+            ..Default::default()
+        };
+        let svc = LinuxPodStudioService::build(cfg, rt.handle().clone());
+        svc.shared.lock().unwrap().devices = vec![device(MAC, connected)];
+        (rt, svc)
+    }
+
+    /// Fails instead of hanging if `f` deadlocks.
+    fn within_5s<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("deadlock: no answer within 5 s")
+    }
+
+    fn link(svc: &LinuxPodStudioService) -> OwnedFd {
+        svc.aap.lock().unwrap().start_over_socketpair(MAC)
+    }
+
+    fn broadcast(model: &str, case: u8) -> BleProximityEvent {
+        BleProximityEvent {
+            address: "5A:11:22:33:44:55".into(),
+            product_id: 0x2027,
+            model_name: model.into(),
+            asset_key: "airpods_pro".into(),
+            form_factor: FormFactor::InEarPro,
+            rssi: -45,
+            left: BatteryInfo::from_ble_nibble(9, false),
+            right: BatteryInfo::from_ble_nibble(9, false),
+            case_bat: BatteryInfo::from_ble_nibble(case, false),
+            lid_open: true,
+            lid_counter: 1,
+            left_in_ear: false,
+            right_in_ear: false,
+            is_pairing_mode: false,
+            timestamp: 100.0,
+        }
+    }
+
+    #[test]
+    fn changing_mode_does_not_deadlock() {
+        let (rt, svc) = service(true);
+        let _peer = link(&svc);
+        let handle = rt.handle().clone();
+        let state = within_5s(move || {
+            for mode in [MODE_TRANSPARENCY, MODE_ANC] {
+                let r = handle.block_on(svc.execute(DaemonCommand::SetMode { mode }));
+                assert_eq!(r["ok"], true);
+            }
+            svc.snapshot()
+        });
+        assert_eq!(state.aap.listening_mode, Some(MODE_ANC));
+        assert!(!state.packet_log.is_empty());
+    }
+
+    #[test]
+    fn stopping_a_live_link_does_not_deadlock() {
+        let (_rt, svc) = service(true);
+        for _ in 0..20 {
+            let _peer = link(&svc);
+            std::thread::sleep(Duration::from_millis(5));
+            let s = svc.clone();
+            within_5s(move || s.aap.lock().unwrap().stop());
+        }
+        assert!(!svc.snapshot().aap.aap_connected);
+    }
+
+    #[test]
+    fn link_lost_while_changing_settings() {
+        let (rt, svc) = service(true);
+        let peer = link(&svc);
+        let handle = rt.handle().clone();
+        within_5s(move || {
+            drop(peer);
+            for i in 0..200 {
+                let enabled = i % 2 == 0;
+                handle.block_on(svc.execute(DaemonCommand::SetConversation { enabled }));
+            }
+        });
+    }
+
+    #[test]
+    fn failures_carry_a_reason() {
+        let (rt, svc) = service(true);
+        let r = rt.block_on(svc.execute(DaemonCommand::SetMode { mode: MODE_ANC }));
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["code"], "not_ready");
+        assert!(r["error"].is_string());
+    }
+
+    #[test]
+    fn strangers_headphones_are_ignored() {
+        let (_rt, svc) = service(false);
+        let mut events = svc.subscribe();
+        svc.on_ble_proximity(broadcast("AirPods Max", 3));
+        assert!(events.try_recv().is_err());
+        assert_eq!(svc.snapshot().aap.case.level, None);
+    }
+
+    #[test]
+    fn own_case_opens_the_popup_and_updates_battery() {
+        let (_rt, svc) = service(false);
+        let mut events = svc.subscribe();
+        svc.on_ble_proximity(broadcast("AirPods Pro 3", 8));
+        let Ok(PodStudioEvent::OpenLidPopup(ev)) = events.try_recv() else {
+            panic!("expected the pop-up");
+        };
+        assert_eq!(ev.address, MAC, "must connect to the paired address");
+        let case = svc.snapshot().aap.case;
+        assert_eq!((case.level, case.cached), (Some(80), true));
+    }
+
+    #[test]
+    fn repeated_broadcasts_do_not_rewrite_config() {
+        let (_rt, svc) = service(false);
+        svc.on_ble_proximity(broadcast("AirPods Pro 3", 8));
+        let mut events = svc.subscribe();
+        for _ in 0..50 {
+            svc.on_ble_proximity(broadcast("AirPods Pro 3", 8));
+        }
+        assert!(events.try_recv().is_err(), "nothing changed, nothing to publish");
     }
 }

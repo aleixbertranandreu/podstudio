@@ -16,7 +16,10 @@ function PopupRoot() {
       <div className={IS_TAURI ? "" : "flex min-h-full items-start justify-center p-6"}>
         <div ref={ref} className="w-fit">
           {/* In the app, the pop-up waits for a real event; the browser demo uses demo data. */}
-          <OpenLidPopup initial={IS_TAURI ? null : proximityFromSnapshot(snapshot)} />
+          <OpenLidPopup
+            initial={IS_TAURI ? null : proximityFromSnapshot(snapshot)}
+            canConnect={snapshot.features.connect}
+          />
         </div>
       </div>
     </MotionConfig>

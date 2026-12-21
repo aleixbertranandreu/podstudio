@@ -1,6 +1,5 @@
 //! Shared domain state, configuration, telemetry snapshots, and IPC commands for PodStudio v2.
 
-use crate::entitlements::Entitlements;
 use crate::models::{
     lookup_by_name, lookup_by_product_id_str, AppleModelSpec, DeviceCapabilities, FormFactor,
 };
@@ -94,8 +93,6 @@ pub enum DriverStatus {
     /// Linux native BlueZ L2CAP PSM 0x1001 socket (zero driver needed).
     #[default]
     NativeLinuxL2cap,
-    /// Windows KMDF L2CAP bridge driver (`\\.\PodStudioAAP`) active & connected.
-    WindowsKmdfActive,
     /// Windows driverless mode: BLE Continuity 0x004C + WASAPI + SMTC active (no L2CAP ANC write).
     WindowsBleOnly,
     /// Bluetooth adapter unavailable or offline.
@@ -218,11 +215,6 @@ pub struct AppConfig {
     pub eq: EqConfig,
     #[serde(default = "default_opentrack_target")]
     pub opentrack_target: String,
-    #[serde(default)]
-    pub license_key: String,
-    /// When this install's Pro trial started (unix seconds).
-    #[serde(default)]
-    pub trial_started: Option<u64>,
 }
 
 fn default_true() -> bool {
@@ -232,7 +224,7 @@ fn default_low_bat() -> u8 {
     20
 }
 fn default_theme() -> String {
-    "dark".to_string()
+    "auto".to_string()
 }
 fn default_opentrack_target() -> String {
     "127.0.0.1:4242".to_string()
@@ -251,11 +243,12 @@ impl Default for AppConfig {
             case_battery_cache: HashMap::new(),
             eq: EqConfig::default(),
             opentrack_target: default_opentrack_target(),
-            license_key: String::new(),
-            trial_started: None,
         }
     }
 }
+
+/// Weakest signal (dBm) accepted as "next to this computer".
+pub const BROADCAST_MIN_RSSI: i16 = -68;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BTDevice {
@@ -287,14 +280,22 @@ impl BTDevice {
         self.capabilities = spec.capabilities;
     }
 
-    pub fn is_apple(&self) -> bool {
-        let vid = self.vendor_id.to_ascii_lowercase();
-        let nl = self.name.to_ascii_lowercase();
-        vid == "004c"
-            || vid == "0x004c"
-            || nl.contains("airpods")
-            || nl.contains("beats")
-            || nl.contains("powerbeats")
+    /// True for AirPods and Beats, including renamed ones. Apple's vendor id
+    /// alone isn't enough: iPhones, keyboards and mice share it.
+    pub fn is_supported(&self) -> bool {
+        let name = self.name.to_ascii_lowercase();
+        lookup_by_product_id_str(&self.product_id).is_some()
+            || name.contains("airpods")
+            || name.contains("beats")
+    }
+
+    /// Whether a nearby broadcast can come from this device.
+    ///
+    /// Broadcasts use a random address, so the owner can't be verified: this
+    /// checks the model and that the signal is close. Someone else's headphones
+    /// of the same model, right next to yours, still match.
+    pub fn matches_broadcast(&self, ev: &BleProximityEvent) -> bool {
+        ev.rssi >= BROADCAST_MIN_RSSI && ev.model_name == self.model_name
     }
 
     pub fn display_name(&self) -> String {
@@ -308,11 +309,20 @@ impl BTDevice {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+/// An A2DP codec the sound card offers for these headphones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodecOption {
+    pub profile: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AudioStatus {
     pub card_name: String,
     pub active_profile: String,
     pub available_profiles: Vec<String>,
+    #[serde(default)]
+    pub codecs: Vec<CodecOption>,
     pub sink_name: String,
     pub is_default_sink: bool,
     pub volume_pct: u8,
@@ -333,6 +343,10 @@ impl AudioStatus {
     }
 
     pub fn codec_label(&self) -> String {
+        // What the sound card reports beats guessing from the profile name.
+        if let Some(c) = self.codecs.iter().find(|c| c.profile == self.active_profile) {
+            return c.label.clone();
+        }
         let p = self.active_profile.to_ascii_lowercase();
         if p == "a2dp-sink" || p == "aac" {
             "AAC".into()
@@ -369,7 +383,7 @@ impl AudioStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BatteryInfo {
     pub level: Option<u8>,
     pub status: u8,
@@ -411,6 +425,15 @@ impl BatteryInfo {
             charging: status == BAT_STATUS_CHARGING,
             available,
             cached: false,
+        }
+    }
+
+    /// The same reading, marked as last known rather than live.
+    pub fn as_cached(&self) -> Self {
+        Self {
+            level: self.level,
+            cached: true,
+            ..Self::default()
         }
     }
 
@@ -552,12 +575,30 @@ impl AAPState {
     }
 }
 
+/// What this platform's backend can really do. The UI hides the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PlatformFeatures {
+    /// Noise control and every setting stored in the headphones.
+    pub controls: bool,
+    /// Connect and disconnect from the app.
+    pub connect: bool,
+    /// Microphone choice, mute and test.
+    pub microphone: bool,
+    /// Codec choice and "keep stereo during calls".
+    pub codec: bool,
+    pub equalizer: bool,
+    /// Low battery notifications.
+    pub notifications: bool,
+    pub beta: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StateSnapshot {
     pub timestamp: f64,
     pub platform: String,
     pub driver_status: DriverStatus,
-    pub entitlements: Entitlements,
+    #[serde(default)]
+    pub features: PlatformFeatures,
     pub config: AppConfig,
     pub devices: Vec<BTDevice>,
     pub active_mac: String,
@@ -601,7 +642,6 @@ pub enum DaemonCommand {
     SetAutoPopup { enabled: bool },
     SetBleOpenLidPopup { enabled: bool },
     SetTheme { theme: String },
-    SetLicenseKey { key: String },
     SetCodec { profile: String },
     SetDefaultSink,
     SetVolume { value: u8 },
@@ -610,4 +650,67 @@ pub enum DaemonCommand {
     SetMicVolume { value: u8 },
     ToggleMicMute,
     SetAntiHfp { enabled: bool },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn broadcast(model: &str, rssi: i16) -> BleProximityEvent {
+        BleProximityEvent {
+            address: "5A:11:22:33:44:55".into(),
+            product_id: 0x2027,
+            model_name: model.into(),
+            asset_key: String::new(),
+            form_factor: FormFactor::default(),
+            rssi,
+            left: BatteryInfo::default(),
+            right: BatteryInfo::default(),
+            case_bat: BatteryInfo::default(),
+            lid_open: true,
+            lid_counter: 1,
+            left_in_ear: false,
+            right_in_ear: false,
+            is_pairing_mode: false,
+            timestamp: 0.0,
+        }
+    }
+
+    fn device(name: &str, vid: &str, pid: &str) -> BTDevice {
+        let mut d = BTDevice {
+            name: name.into(),
+            vendor_id: vid.into(),
+            product_id: pid.into(),
+            ..Default::default()
+        };
+        d.hydrate_capabilities();
+        d
+    }
+
+    #[test]
+    fn ignores_other_peoples_headphones() {
+        let mine = device("My buds", "004c", "0x2027");
+        assert!(mine.matches_broadcast(&broadcast("AirPods Pro 3", -50)));
+        assert!(!mine.matches_broadcast(&broadcast("AirPods Max", -50)));
+        assert!(!mine.matches_broadcast(&broadcast("AirPods Pro 3", -85)));
+    }
+
+    #[test]
+    fn only_headphones_are_supported() {
+        assert!(device("Renamed", "004c", "0x2027").is_supported());
+        assert!(device("AirPods de Marta", "", "").is_supported());
+        assert!(!device("iPhone", "004c", "0x7a10").is_supported());
+        assert!(!device("Magic Keyboard", "004c", "0x0267").is_supported());
+    }
+
+    /// Configs written while PodStudio had licences must still load.
+    #[test]
+    fn loads_config_from_earlier_builds() {
+        let cfg: AppConfig = serde_json::from_str(
+            r#"{"theme":"light","auto_pause":false,"license_key":"PS2-x","trial_started":1766300000}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.theme, "light");
+        assert!(!cfg.auto_pause);
+    }
 }

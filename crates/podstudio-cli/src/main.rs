@@ -156,7 +156,6 @@ fn print_help() {
            connect | disconnect       Connect/disconnect active AirPods/Beats\n  \
            rename <name>              Write new name on-chip via AAP 0x1A\n  \
            chime [left|right|both]    Play locate chime\n  \
-           license [<key> | --remove] Show, activate or remove PodStudio Pro\n  \
            daemon                     Run headless Linux D-Bus/L2CAP service"
     );
 }
@@ -193,14 +192,7 @@ fn main() -> ExitCode {
         "adaptive" => dispatch_mode(MODE_ADAPTIVE),
         "off" => dispatch_mode(MODE_OFF),
         "cycle" | "--cycle-mode" => {
-            if send_ipc(&json!({ "action": "cycle_mode" }))
-                .and_then(|r| r.get("ok").and_then(Value::as_bool))
-                .unwrap_or(false)
-            {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            run(&json!({ "action": "cycle_mode" }))
         }
         "quick-connect" | "--quick-connect" => {
             let connected = read_snapshot()
@@ -208,34 +200,13 @@ fn main() -> ExitCode {
                 .map(|d| d.connected)
                 .unwrap_or(false);
             let action = if connected { "disconnect" } else { "connect" };
-            let ok = send_ipc(&json!({ "action": action, "mac": null }))
-                .and_then(|r| r.get("ok").and_then(Value::as_bool))
-                .unwrap_or(false);
-            if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            run(&json!({ "action": action, "mac": null }))
         }
         "connect" => {
-            let ok = send_ipc(&json!({ "action": "connect", "mac": null }))
-                .and_then(|r| r.get("ok").and_then(Value::as_bool))
-                .unwrap_or(false);
-            if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            run(&json!({ "action": "connect", "mac": null }))
         }
         "disconnect" => {
-            let ok = send_ipc(&json!({ "action": "disconnect", "mac": null }))
-                .and_then(|r| r.get("ok").and_then(Value::as_bool))
-                .unwrap_or(false);
-            if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            run(&json!({ "action": "disconnect", "mac": null }))
         }
         "rename" => {
             let name = args[1..].join(" ");
@@ -243,27 +214,12 @@ fn main() -> ExitCode {
                 eprintln!("Usage: podstudio rename <New Name>");
                 return ExitCode::FAILURE;
             }
-            let ok = send_ipc(&json!({ "action": "rename_device", "name": name }))
-                .and_then(|r| r.get("ok").and_then(Value::as_bool))
-                .unwrap_or(false);
-            if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            run(&json!({ "action": "rename_device", "name": name }))
         }
         "chime" => {
             let side = args.get(1).map(String::as_str).unwrap_or("both");
-            let ok = send_ipc(&json!({ "action": "play_find_my_chime", "side": side }))
-                .and_then(|r| r.get("ok").and_then(Value::as_bool))
-                .unwrap_or(false);
-            if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            run(&json!({ "action": "play_find_my_chime", "side": side }))
         }
-        "license" => license(args.get(1).map(String::as_str)),
         #[cfg(target_os = "linux")]
         "daemon" => {
             let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
@@ -283,50 +239,19 @@ fn main() -> ExitCode {
     }
 }
 
-fn license(arg: Option<&str>) -> ExitCode {
-    let request = match arg {
-        None => json!({ "action": "get_state" }),
-        Some("--remove") => json!({ "action": "set_license_key", "key": "" }),
-        Some(key) => json!({ "action": "set_license_key", "key": key }),
-    };
-    let Some(reply) = send_ipc(&request) else {
-        eprintln!("PodStudio is not running");
+/// Sends a command and prints why it failed, if it did.
+fn run(cmd: &Value) -> ExitCode {
+    let Some(reply) = send_ipc(cmd) else {
+        eprintln!("PodStudio isn't running");
         return ExitCode::FAILURE;
     };
-    if let Some(error) = reply.get("error").and_then(Value::as_str) {
-        eprintln!("{error}");
-        return ExitCode::FAILURE;
+    if reply["ok"] == true {
+        return ExitCode::SUCCESS;
     }
-    if let Some(message) = reply.get("message").and_then(Value::as_str) {
-        println!("{message}");
-    }
-    let e = &reply["state"]["entitlements"];
-    match e["tier"].as_str() {
-        Some("pro") => println!(
-            "PodStudio Pro · licensed to {}",
-            e["licensed_to"].as_str().unwrap_or("you")
-        ),
-        Some("trial") => println!(
-            "Pro trial · {} days left",
-            e["trial_days_left"].as_u64().unwrap_or(0)
-        ),
-        _ if e["trial_expired"].as_bool() == Some(true) => {
-            println!("Free · the Pro trial has ended")
-        }
-        _ => println!("Free"),
-    }
-    ExitCode::SUCCESS
+    eprintln!("{}", reply["error"].as_str().unwrap_or("That didn't work"));
+    ExitCode::FAILURE
 }
 
 fn dispatch_mode(mode: u8) -> ExitCode {
-    let ok = send_ipc(&json!({ "action": "set_mode", "mode": mode }))
-        .and_then(|r| r.get("ok").and_then(Value::as_bool))
-        .unwrap_or(false);
-    if ok {
-        println!("Noise Control -> {}", listening_mode_name(mode));
-        ExitCode::SUCCESS
-    } else {
-        eprintln!("Failed to switch mode (is PodStudio running with AirPods connected?)");
-        ExitCode::FAILURE
-    }
+    run(&json!({ "action": "set_mode", "mode": mode }))
 }

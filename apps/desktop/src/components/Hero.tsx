@@ -1,10 +1,5 @@
 import { Zap } from "lucide-react";
-import {
-  BatteryInfo,
-  MODE_ADAPTIVE,
-  MODE_ANC,
-  MODE_TRANSPARENCY,
-} from "../types/podstudio";
+import { BatteryInfo } from "../types/podstudio";
 import { ArtFamily, DeviceArt, Part, isSingle } from "./DeviceArt";
 import { cx } from "./ui";
 
@@ -74,29 +69,20 @@ function BatteryCapsule({ info, live }: { info: BatteryInfo; live: boolean }) {
   );
 }
 
-const MODE_TINT: Record<number, string> = {
-  [MODE_ANC]: "var(--c-mode-anc)",
-  [MODE_TRANSPARENCY]: "var(--c-mode-trans)",
-  [MODE_ADAPTIVE]: "var(--c-mode-adaptive)",
-};
-
 /** Hardware silhouette and per-part battery readout. */
 export function Hero({
   family,
   live,
-  mode,
   pieces,
   className,
 }: {
   family: ArtFamily;
   live: boolean;
-  mode?: number | null;
   pieces: HeroPiece[];
   className?: string;
 }) {
   const single = isSingle(family);
   const shown = single ? pieces.slice(0, 1) : pieces;
-  const tint = live && mode ? MODE_TINT[mode] : undefined;
 
   return (
     <div
@@ -105,11 +91,6 @@ export function Hero({
         single ? "grid-cols-1" : "grid-cols-3",
         className
       )}
-      style={
-        tint
-          ? { backgroundImage: `radial-gradient(65% 85% at 50% 42%, ${tint}, transparent)` }
-          : undefined
-      }
     >
       {shown.map((p) => {
         const present = live && (p.info.available || p.info.level !== null);

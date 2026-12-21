@@ -13,8 +13,6 @@ pub fn get_default_audio_status() -> AudioStatus {
     };
 
     let mut st = AudioStatus {
-        active_profile: "aac".into(),
-        available_profiles: vec!["aac".into(), "headset-head-unit".into()],
         is_default_sink: true,
         ..Default::default()
     };

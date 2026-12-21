@@ -1,96 +1,73 @@
-import { Check, ChevronLeft } from "lucide-react";
+import { Check, ChevronLeft, Pencil } from "lucide-react";
 import { ReactNode, useEffect, useState } from "react";
 import pkg from "../../package.json";
-import {
-  Button,
-  Group,
-  IconButton,
-  ProTag,
-  Row,
-  Segmented,
-  Slider,
-  Switch,
-  Value,
-} from "../components/ui";
-import { openStorePage } from "../lib/store";
-import { CommandResult, Entitlements, EqPreset, StateSnapshot, StemAction } from "../types/podstudio";
-import { shortName } from "./Main";
+import { Button, Group, IconButton, Row, Segmented, Slider, Switch, Tag, Value } from "../components/ui";
+import { t } from "../lib/i18n";
+import { openProjectPage } from "../lib/system";
+import { CommandResult, EqPreset, StateSnapshot, StemAction } from "../types/podstudio";
 
-export type SettingsPage = "settings" | "press" | "eq" | "license" | "diagnostics";
+export type SettingsPage = "settings" | "press" | "eq" | "diagnostics";
 
 type Dispatch = (cmd: Record<string, unknown>, opts?: { quiet?: boolean }) => Promise<CommandResult>;
 
 interface PageProps {
   snapshot: StateSnapshot;
+  notice: string;
   dispatch: Dispatch;
   go: (page: SettingsPage) => void;
   back: () => void;
   onPreviewPopup: () => void;
-  /** Result of activating from a podstudio:// link, shown on the Pro page. */
-  activation?: CommandResult | null;
-}
-
-function trialLabel(days: number | null) {
-  return days === 1 ? "1 day left" : `${days ?? 0} days left`;
-}
-
-function proStatus(e: Entitlements) {
-  if (e.tier === "pro") return "Active";
-  if (e.tier === "trial") return `Trial · ${trialLabel(e.trial_days_left)}`;
-  return null;
 }
 
 /* ── Shared page chrome ──────────────────────────────── */
 
-function Page({ title, back, children }: { title: string; back: () => void; children: ReactNode }) {
+function Page({
+  title,
+  back,
+  notice,
+  action,
+  children,
+}: {
+  title: string;
+  back: () => void;
+  notice: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="flex flex-col">
       <header className="flex items-center gap-1 px-2.5 pb-2 pt-3">
-        <IconButton label="Back" onClick={back}>
+        <IconButton label={t.back} onClick={back}>
           <ChevronLeft size={18} />
         </IconButton>
-        <h2 className="m-0 text-title font-semibold text-fg">{title}</h2>
+        <h2 className="m-0 flex-1 truncate text-title font-semibold text-fg">{title}</h2>
+        {action}
       </header>
       <div className="scroll flex max-h-[540px] flex-col gap-5 overflow-y-auto px-4 pb-4 pt-1">
         {children}
       </div>
+      {notice && (
+        <p role="alert" className="m-0 border-t border-line px-4 py-2.5 text-small text-bad">
+          {notice}
+        </p>
+      )}
     </div>
   );
 }
 
-const STEM_OPTIONS: { id: StemAction; label: string }[] = [
-  { id: "noise_control", label: "Noise control" },
-  { id: "siri", label: "Voice assistant" },
-  { id: "play_pause", label: "Play / Pause" },
-  { id: "next_track", label: "Next track" },
-  { id: "prev_track", label: "Previous track" },
-  { id: "off", label: "Off" },
-];
+const STEM_ACTIONS = Object.keys(t.stem) as StemAction[];
 
 const EQ_FREQS = ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"];
-const EQ_PRESETS: { id: EqPreset; label: string; bands: [number, number, number, number, number] }[] = [
-  { id: "flat", label: "Flat", bands: [0, 0, 0, 0, 0] },
-  { id: "studio_reference", label: "Studio", bands: [0.5, -0.5, 0.5, 1.0, 0.5] },
-  { id: "bass_boost", label: "Bass", bands: [5.0, 3.0, 0.0, 0.5, 1.0] },
-  { id: "vocal_boost", label: "Vocal", bands: [-1.5, 0.5, 3.5, 2.5, 0.5] },
-  { id: "late_night", label: "Night", bands: [3.0, 1.5, 0.0, -1.5, -2.5] },
-];
+type Bands = [number, number, number, number, number];
+const EQ_PRESETS: Record<keyof typeof t.presets, Bands> = {
+  flat: [0, 0, 0, 0, 0],
+  studio_reference: [0.5, -0.5, 0.5, 1.0, 0.5],
+  bass_boost: [5.0, 3.0, 0.0, 0.5, 1.0],
+  vocal_boost: [-1.5, 0.5, 3.5, 2.5, 0.5],
+  late_night: [3.0, 1.5, 0.0, -1.5, -2.5],
+};
 
-function presetLabel(id: EqPreset) {
-  return EQ_PRESETS.find((p) => p.id === id)?.label ?? "Custom";
-}
-
-function connectionLabel(status: StateSnapshot["driver_status"]) {
-  switch (status) {
-    case "native_linux_l2cap":
-    case "windows_kmdf_active":
-      return "Full control";
-    case "windows_ble_only":
-      return "Battery only";
-    default:
-      return "Unavailable";
-  }
-}
+const presetLabel = (id: EqPreset) => (t.presets as Partial<Record<EqPreset, string>>)[id] ?? t.custom;
 
 /* ── Name row ────────────────────────────────────────── */
 
@@ -109,13 +86,15 @@ function NameRow({ name, enabled, onRename }: { name: string; enabled: boolean; 
 
   if (editing) {
     return (
-      <Row label="Name">
+      <Row label={t.name}>
         <input
           autoFocus
           spellCheck={false}
+          aria-label={t.name}
           value={text}
           maxLength={32}
           onChange={(e) => setText(e.target.value)}
+          onFocus={(e) => e.target.select()}
           onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === "Enter") commit();
@@ -130,22 +109,25 @@ function NameRow({ name, enabled, onRename }: { name: string; enabled: boolean; 
     );
   }
   return (
-    <Row label="Name" onClick={enabled ? () => setEditing(true) : undefined}>
-      <Value>{name}</Value>
+    <Row label={t.name}>
+      <span className="max-w-[190px] truncate text-body text-fg-2">{name}</span>
+      {enabled && (
+        <IconButton label={t.rename} className="-mr-2 h-7 w-7" onClick={() => setEditing(true)}>
+          <Pencil size={13} />
+        </IconButton>
+      )}
     </Row>
   );
 }
 
 /* ── Settings root ───────────────────────────────────── */
 
-export function SettingsRoot({ snapshot, dispatch, go, back, onPreviewPopup }: PageProps) {
-  const { device, aap, audio, config, entitlements, driver_status, platform } = snapshot;
+export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPopup }: PageProps) {
+  const { device, aap, audio, config, features } = snapshot;
   const caps = device?.capabilities;
-  const isPro = entitlements.tier !== "free";
-  const ready = Boolean(device?.connected && aap.aap_connected && driver_status !== "windows_ble_only");
-  const short = shortName(device?.model_name);
-  const linux = platform !== "windows";
+  const ready = Boolean(device?.connected && aap.aap_connected);
 
+  /** A switch for a setting stored in the headphones. */
   const toggle = (action: string, value: boolean | null | undefined, label: string, detail?: string) => (
     <Row label={label} detail={detail} disabled={!ready}>
       <Switch
@@ -157,210 +139,188 @@ export function SettingsRoot({ snapshot, dispatch, go, back, onPreviewPopup }: P
     </Row>
   );
 
-  const proRow = (label: string, detail: string | undefined, control: ReactNode) =>
-    isPro ? (
-      <Row label={label} detail={detail} disabled={!ready}>
-        {control}
-      </Row>
-    ) : (
-      <Row label={label} detail={detail} badge={<ProTag />} onClick={() => go("license")} chevron />
-    );
-
   return (
-    <Page title="Settings" back={back}>
-      {device && (
+    <Page title={t.settings} back={back} notice={notice}>
+      {device && caps && (
         <Group title={device.model_name}>
           <NameRow
             name={device.name}
-            enabled={ready}
+            enabled={ready && features.controls}
             onRename={(name) => dispatch({ action: "rename_device", name })}
           />
-          <Row label="Play sound" disabled={!ready}>
-            {(caps?.single_battery ? ["both"] : ["left", "right", "both"]).map((side) => (
-              <Button
-                key={side}
-                className="h-7 px-2.5 text-small capitalize"
-                disabled={!ready}
-                onClick={() => dispatch({ action: "play_find_my_chime", side })}
-              >
-                {caps?.single_battery ? "Play" : side}
-              </Button>
-            ))}
-          </Row>
-          {caps?.has_conversation_awareness &&
-            toggle("set_conversation", aap.conversation_detect, "Conversation awareness", "Lowers media when you speak")}
-          {caps?.has_adaptive_volume &&
-            toggle("set_adaptive_volume", aap.adaptive_volume, "Personalized volume")}
-          {caps?.has_loud_sound_reduction &&
-            toggle("set_loud_sound_reduction", aap.loud_sound_reduction, "Loud sound reduction")}
-          {caps?.has_one_bud_anc &&
-            toggle("set_one_bud_anc", aap.one_bud_anc, `Noise control with one ${short === "AirPods" ? "AirPod" : "earbud"}`)}
-          {caps?.has_head_gestures &&
-            toggle("set_head_gestures", aap.head_gestures, "Head gestures", "Nod or shake to answer calls")}
-          {caps?.has_ear_detection && (
-            <Row label="Pause when removed">
+          {caps.has_ear_detection && (
+            <Row label={t.autoPause}>
               <Switch
-                label="Pause when removed"
+                label={t.autoPause}
                 checked={config.auto_pause}
                 onChange={(enabled) => dispatch({ action: "set_auto_pause", enabled })}
               />
             </Row>
           )}
-          {caps?.has_stem_controls && (
-            <Row label="Press and hold" onClick={() => go("press")} disabled={!ready} chevron>
-              <Value>
-                {aap.stem_left === aap.stem_right
-                  ? STEM_OPTIONS.find((o) => o.id === aap.stem_left)?.label
-                  : "Custom"}
-              </Value>
+          {features.controls && (
+            <>
+              {caps.has_stem_controls && (
+                <Row label={t.pressAndHold} onClick={() => go("press")} disabled={!ready} chevron>
+                  <Value>{aap.stem_left === aap.stem_right ? t.stem[aap.stem_left] : t.custom}</Value>
+                </Row>
+              )}
+              {caps.has_conversation_awareness &&
+                toggle("set_conversation", aap.conversation_detect, t.conversation, t.conversationDetail)}
+              {caps.has_adaptive_volume &&
+                toggle("set_adaptive_volume", aap.adaptive_volume, t.personalizedVolume)}
+              {caps.has_loud_sound_reduction &&
+                toggle("set_loud_sound_reduction", aap.loud_sound_reduction, t.loudSounds)}
+              {caps.has_one_bud_anc && toggle("set_one_bud_anc", aap.one_bud_anc, t.oneBud)}
+              {caps.has_custom_transparency && (
+                <Row label={t.conversationBoost} detail={t.conversationBoostDetail} disabled={!ready}>
+                  <Switch
+                    label={t.conversationBoost}
+                    checked={aap.custom_transparency.enabled && aap.custom_transparency.conversation_boost}
+                    disabled={!ready}
+                    onChange={(on) =>
+                      dispatch({
+                        action: "set_custom_transparency",
+                        config: { ...aap.custom_transparency, enabled: true, conversation_boost: on },
+                      })
+                    }
+                  />
+                </Row>
+              )}
+              {caps.has_head_gestures &&
+                toggle("set_head_gestures", aap.head_gestures, t.headGestures, t.headGesturesDetail)}
+              {caps.has_head_tracking &&
+                toggle("set_head_tracking", aap.imu.enabled, t.headTracking, t.headTrackingDetail)}
+              {caps.has_head_tracking && aap.imu.enabled && (
+                <Row
+                  label={t.openTrack}
+                  detail={
+                    <span className="tabular-nums">
+                      {[aap.imu.yaw_deg, aap.imu.pitch_deg, aap.imu.roll_deg]
+                        .map((deg) => `${deg.toFixed(0)}°`)
+                        .join("  ·  ")}
+                      {`  →  ${config.opentrack_target}`}
+                    </span>
+                  }
+                >
+                  <Switch
+                    label={t.openTrack}
+                    checked={aap.imu.opentrack_enabled}
+                    onChange={(enabled) =>
+                      dispatch({ action: "set_open_track", enabled, target: config.opentrack_target })
+                    }
+                  />
+                </Row>
+              )}
+              {caps.has_digital_crown && (
+                <Row label={t.reverseCrown} disabled={!ready}>
+                  <Switch
+                    label={t.reverseCrown}
+                    checked={aap.crown_direction === "back_to_front"}
+                    disabled={!ready}
+                    onChange={(on) =>
+                      dispatch({
+                        action: "set_crown_direction",
+                        direction: on ? "back_to_front" : "front_to_back",
+                      })
+                    }
+                  />
+                </Row>
+              )}
+              <Row label={t.playSound} disabled={!ready}>
+                {(caps.single_battery
+                  ? ([["both", t.play]] as const)
+                  : ([["left", t.left], ["right", t.right]] as const)
+                ).map(([side, label]) => (
+                  <Button
+                    key={side}
+                    size="sm"
+                    disabled={!ready}
+                    onClick={() => dispatch({ action: "play_find_my_chime", side })}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </Row>
+            </>
+          )}
+        </Group>
+      )}
+
+      {(features.codec || features.equalizer) && (
+        <Group title={t.sound}>
+          {features.equalizer && (
+            <Row label={t.equalizer} onClick={() => go("eq")} chevron>
+              <Value>{config.eq.enabled ? presetLabel(config.eq.preset) : t.off}</Value>
             </Row>
           )}
-          {caps?.has_digital_crown && (
-            <Row label="Reverse Digital Crown" disabled={!ready}>
+          {features.codec && audio.codecs.length > 1 && (
+            <Row label={t.codec}>
+              <Segmented
+                label={t.codec}
+                className="min-w-[132px]"
+                options={audio.codecs.map((c) => ({ value: c.profile, label: c.label }))}
+                value={audio.active_profile}
+                onChange={(profile) => dispatch({ action: "set_codec", profile })}
+              />
+            </Row>
+          )}
+          {features.codec && (
+            <Row label={t.keepStereo} detail={t.keepStereoDetail}>
               <Switch
-                label="Reverse Digital Crown"
-                checked={aap.crown_direction === "back_to_front"}
-                disabled={!ready}
-                onChange={(v) =>
-                  dispatch({ action: "set_crown_direction", direction: v ? "back_to_front" : "front_to_back" })
-                }
+                label={t.keepStereo}
+                checked={!audio.autoswitch_headset}
+                onChange={(enabled) => dispatch({ action: "set_anti_hfp", enabled })}
               />
             </Row>
           )}
         </Group>
       )}
 
-      <Group title="Sound">
-        {linux && (
-          <Row label="Codec">
-            <Segmented
-              label="Codec"
-              className="w-[132px]"
-              options={[
-                { value: "a2dp-sink", label: "AAC" },
-                { value: "a2dp-sink-sbc_xq", label: "SBC-XQ" },
-              ]}
-              value={audio.active_profile}
-              onChange={(profile) => dispatch({ action: "set_codec", profile })}
-            />
-          </Row>
-        )}
-        {linux && (
-          <Row label="Keep stereo during calls" detail="Stops apps switching to low-quality headset mode">
-            <Switch
-              label="Keep stereo during calls"
-              checked={!audio.autoswitch_headset}
-              onChange={(enabled) => dispatch({ action: "set_anti_hfp", enabled })}
-            />
-          </Row>
-        )}
-        <Row
-          label="Equalizer"
-          badge={isPro ? undefined : <ProTag />}
-          onClick={() => go(isPro ? "eq" : "license")}
-          chevron
-        >
-          {isPro && <Value>{config.eq.enabled ? presetLabel(config.eq.preset) : "Off"}</Value>}
-        </Row>
-        {caps?.has_custom_transparency &&
-          proRow(
-            "Conversation boost",
-            "Focuses transparency on voices in front of you",
-            <Switch
-              label="Conversation boost"
-              checked={aap.custom_transparency.conversation_boost}
-              disabled={!ready}
-              onChange={(v) =>
-                dispatch({
-                  action: "set_custom_transparency",
-                  config: { ...aap.custom_transparency, enabled: true, conversation_boost: v },
-                })
-              }
-            />
-          )}
-      </Group>
-
-      {caps?.has_head_tracking && (
-        <Group>
-          {proRow(
-            "Head tracking",
-            isPro && aap.imu.enabled
-              ? `Yaw ${aap.imu.yaw_deg.toFixed(0)}°  ·  Pitch ${aap.imu.pitch_deg.toFixed(0)}°  ·  Roll ${aap.imu.roll_deg.toFixed(0)}°`
-              : "Use your head as a camera control in games",
-            <Switch
-              label="Head tracking"
-              checked={aap.imu.enabled}
-              disabled={!ready}
-              onChange={(enabled) => dispatch({ action: "set_head_tracking", enabled })}
-            />
-          )}
-          {isPro && aap.imu.enabled && (
-            <Row label="Send to OpenTrack" detail={config.opentrack_target}>
-              <Switch
-                label="Send to OpenTrack"
-                checked={aap.imu.opentrack_enabled}
-                onChange={(enabled) =>
-                  dispatch({ action: "set_open_track", enabled, target: config.opentrack_target })
-                }
-              />
-            </Row>
-          )}
-        </Group>
-      )}
-
-      <Group title="PodStudio">
-        <Row label="Appearance">
+      <Group title={t.app}>
+        <Row label={t.appearance}>
           <Segmented
-            label="Appearance"
+            label={t.appearance}
             className="w-[168px]"
             options={[
-              { value: "auto", label: "Auto" },
-              { value: "light", label: "Light" },
-              { value: "dark", label: "Dark" },
+              { value: "auto", label: t.auto },
+              { value: "light", label: t.light },
+              { value: "dark", label: t.dark },
             ]}
             value={config.theme}
             onChange={(theme) => dispatch({ action: "set_theme", theme })}
           />
         </Row>
-        <Row label="Pop-up when case opens">
-          <Button
-            variant="plain"
-            className="h-7 px-2 text-small"
-            onClick={onPreviewPopup}
-          >
-            Preview
-          </Button>
+        <Row label={t.popup}>
+          {device && (
+            <Button variant="plain" size="sm" onClick={onPreviewPopup}>
+              {t.preview}
+            </Button>
+          )}
           <Switch
-            label="Pop-up when case opens"
+            label={t.popup}
             checked={config.ble_open_lid_popup}
             onChange={(enabled) => dispatch({ action: "set_ble_open_lid_popup", enabled })}
           />
         </Row>
-        <Row label="Low battery alerts">
-          <Switch
-            label="Low battery alerts"
-            checked={config.notifications}
-            onChange={(enabled) => dispatch({ action: "set_notifications", enabled })}
-          />
-        </Row>
-        <Row
-          label={isPro ? "PodStudio Pro" : "Get PodStudio Pro"}
-          detail={entitlements.trial_expired ? "Your trial has ended" : undefined}
-          onClick={() => go("license")}
-          chevron
-        >
-          {isPro && <Value>{proStatus(entitlements)}</Value>}
-        </Row>
+        {features.notifications && (
+          <Row label={t.lowBattery}>
+            <Switch
+              label={t.lowBattery}
+              checked={config.notifications}
+              onChange={(enabled) => dispatch({ action: "set_notifications", enabled })}
+            />
+          </Row>
+        )}
       </Group>
 
-      <Group title="About">
-        <Row label="Connection">
-          <Value>{connectionLabel(driver_status)}</Value>
-        </Row>
-        <Row label="Diagnostics" onClick={() => go("diagnostics")} chevron />
-        <Row label="Version">
+      <Group title={t.about}>
+        <Row label={t.version} badge={features.beta && <Tag>Beta</Tag>}>
           <Value>{pkg.version}</Value>
         </Row>
+        <Row label={t.sourceCode} onClick={() => openProjectPage("home")} chevron>
+          <Value>GitHub</Value>
+        </Row>
+        <Row label={t.diagnostics} onClick={() => go("diagnostics")} chevron />
       </Group>
     </Page>
   );
@@ -368,21 +328,21 @@ export function SettingsRoot({ snapshot, dispatch, go, back, onPreviewPopup }: P
 
 /* ── Press and hold ──────────────────────────────────── */
 
-export function PressHoldPage({ snapshot, dispatch, back }: PageProps) {
+export function PressHoldPage({ snapshot, notice, dispatch, back }: PageProps) {
   const { aap } = snapshot;
   return (
-    <Page title="Press and hold" back={back}>
+    <Page title={t.pressAndHold} back={back} notice={notice}>
       {(["left", "right"] as const).map((side) => {
         const current = side === "left" ? aap.stem_left : aap.stem_right;
         return (
-          <Group key={side} title={side === "left" ? "Left" : "Right"}>
-            {STEM_OPTIONS.map((o) => (
+          <Group key={side} title={side === "left" ? t.left : t.right}>
+            {STEM_ACTIONS.map((id) => (
               <Row
-                key={o.id}
-                label={o.label}
-                onClick={() => dispatch({ action: "set_stem_action", side, stem_action: o.id })}
+                key={id}
+                label={t.stem[id]}
+                onClick={() => dispatch({ action: "set_stem_action", side, stem_action: id })}
               >
-                {current === o.id && <Check size={15} className="text-accent" aria-label="Selected" />}
+                {current === id && <Check size={15} className="text-accent" aria-hidden />}
               </Row>
             ))}
           </Group>
@@ -394,34 +354,50 @@ export function PressHoldPage({ snapshot, dispatch, back }: PageProps) {
 
 /* ── Equalizer ───────────────────────────────────────── */
 
-export function EqPage({ snapshot, dispatch, back }: PageProps) {
+export function EqPage({ snapshot, notice, dispatch, back }: PageProps) {
   const eq = snapshot.config.eq;
   const set = (next: Partial<typeof eq>) => dispatch({ action: "set_eq", config: { ...eq, ...next } });
+  const flat = eq.bands_db.every((db) => db === 0);
   return (
-    <Page title="Equalizer" back={back}>
+    <Page
+      title={t.equalizer}
+      back={back}
+      notice={notice}
+      action={
+        <Button
+          variant="plain"
+          size="sm"
+          className="mr-1"
+          disabled={!eq.enabled || flat}
+          onClick={() => set({ preset: "flat", bands_db: EQ_PRESETS.flat })}
+        >
+          {t.reset}
+        </Button>
+      }
+    >
       <Group>
-        <Row label="Equalizer">
-          <Switch label="Equalizer" checked={eq.enabled} onChange={(enabled) => set({ enabled })} />
+        <Row label={t.equalizer}>
+          <Switch label={t.equalizer} checked={eq.enabled} onChange={(enabled) => set({ enabled })} />
         </Row>
       </Group>
       <Segmented
-        label="Preset"
+        label={t.preset}
         disabled={!eq.enabled}
-        options={EQ_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+        options={(Object.keys(EQ_PRESETS) as (keyof typeof EQ_PRESETS)[]).map((id) => ({
+          value: id as EqPreset,
+          label: presetLabel(id),
+        }))}
         value={eq.preset}
-        onChange={(id) => {
-          const p = EQ_PRESETS.find((x) => x.id === id)!;
-          set({ preset: p.id, bands_db: p.bands });
-        }}
+        onChange={(id) => set({ preset: id, bands_db: EQ_PRESETS[id as keyof typeof EQ_PRESETS] })}
       />
       <Group>
         {EQ_FREQS.map((freq, idx) => {
           const db = eq.bands_db[idx];
           return (
             <div key={freq} className="flex h-10 items-center gap-3 px-3">
-              <span className="w-14 shrink-0 text-small text-fg-2">{freq}</span>
+              <span className="w-12 shrink-0 text-small text-fg-2">{freq}</span>
               <Slider
-                label={`${freq} gain`}
+                label={t.gain(freq)}
                 bipolar
                 min={-8}
                 max={8}
@@ -429,14 +405,14 @@ export function EqPage({ snapshot, dispatch, back }: PageProps) {
                 value={db}
                 disabled={!eq.enabled}
                 onChange={(v) => {
-                  const bands = [...eq.bands_db] as typeof eq.bands_db;
+                  const bands = [...eq.bands_db] as Bands;
                   bands[idx] = v;
                   set({ preset: "custom", bands_db: bands });
                 }}
               />
               <span className="w-12 shrink-0 text-right text-small text-fg-2 tabular-nums">
-                {db > 0 ? "+" : ""}
-                {db.toFixed(1)} dB
+                {db > 0 ? "+" : db < 0 ? "−" : ""}
+                {Math.abs(db).toFixed(1)} dB
               </span>
             </div>
           );
@@ -446,196 +422,85 @@ export function EqPage({ snapshot, dispatch, back }: PageProps) {
   );
 }
 
-/* ── License ─────────────────────────────────────────── */
-
-const PRO_FEATURES = [
-  ["Full control on Windows", "Noise control and every setting, through the PodStudio driver"],
-  ["Equalizer", "Five bands with presets"],
-  ["Head tracking", "Live orientation, with OpenTrack output for games"],
-  ["Conversation boost", "Clearer voices in Transparency"],
-];
-
-function maskKey(k: string) {
-  return k.length <= 16 ? k : `${k.slice(0, 10)}…${k.slice(-6)}`;
-}
-
-function licenseHeadline(e: Entitlements) {
-  if (e.tier === "trial") return `${trialLabel(e.trial_days_left)} in your Pro trial`;
-  if (e.trial_expired) return "Your Pro trial has ended";
-  return "Get more from your AirPods";
-}
-
-export function LicensePage({ snapshot, dispatch, back, activation }: PageProps) {
-  const { entitlements: e, config } = snapshot;
-  const licensed = e.tier === "pro";
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (activation && !activation.ok) setError(activation.error ?? null);
-  }, [activation]);
-
-  const activate = async (value: string) => {
-    setBusy(true);
-    const res = await dispatch({ action: "set_license_key", key: value }, { quiet: true });
-    setBusy(false);
-    setError(res.ok ? null : (res.error ?? "That license key isn't valid."));
-    if (res.ok) setKey("");
-  };
-
-  const features = (
-    <Group>
-      {PRO_FEATURES.map(([title, detail]) => (
-        <Row key={title} label={title} detail={detail}>
-          {e.tier !== "free" && <Check size={15} className="text-accent" aria-label="Included" />}
-        </Row>
-      ))}
-    </Group>
-  );
-
-  if (licensed) {
-    return (
-      <Page title="PodStudio Pro" back={back}>
-        {activation?.ok && (
-          <p className="m-0 px-1 text-body text-fg">{activation.message ?? "PodStudio Pro is now active."}</p>
-        )}
-        {features}
-        <Group title="License">
-          {e.licensed_to && (
-            <Row label="Licensed to">
-              <Value>{e.licensed_to}</Value>
-            </Row>
-          )}
-          <Row label="Covers">
-            <Value>PodStudio 2</Value>
-          </Row>
-          {config.license_key && (
-            <Row label="Key">
-              <span className="font-mono text-small text-fg-2">{maskKey(config.license_key)}</span>
-            </Row>
-          )}
-        </Group>
-        <div className="flex justify-center">
-          <Button variant="plain" className="text-fg-2" onClick={() => activate("")}>
-            Remove license from this computer
-          </Button>
-        </div>
-      </Page>
-    );
-  }
-
-  return (
-    <Page title="PodStudio Pro" back={back}>
-      <div className="flex flex-col gap-1 px-1">
-        <p className="m-0 text-body font-semibold text-fg">{licenseHeadline(e)}</p>
-        <p className="m-0 text-small text-fg-2">
-          {e.tier === "trial"
-            ? "Everything below is unlocked. Afterwards, the free features keep working."
-            : "One purchase. Every PodStudio 2 update included."}
-        </p>
-      </div>
-
-      {features}
-
-      <Button variant="primary" onClick={() => openStorePage("buy")}>
-        Buy PodStudio Pro
-      </Button>
-
-      <form
-        className="flex flex-col gap-2"
-        onSubmit={(ev) => {
-          ev.preventDefault();
-          activate(key);
-        }}
-      >
-        <label htmlFor="license" className="px-1 text-small font-medium text-fg-2">
-          Already bought it? Enter your license key.
-        </label>
-        <div className="flex gap-2">
-          <input
-            id="license"
-            value={key}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(ev) => {
-              setKey(ev.target.value);
-              setError(null);
-            }}
-            placeholder="PS2-…"
-            aria-invalid={Boolean(error)}
-            aria-describedby={error ? "license-error" : undefined}
-            className="h-8 min-w-0 flex-1 rounded-control border-0 bg-fill px-2.5 font-mono text-small text-fg outline-none placeholder:text-fg-3 focus:ring-2 focus:ring-accent"
-          />
-          <Button variant="secondary" type="submit" disabled={!key.trim() || busy}>
-            Activate
-          </Button>
-        </div>
-        {(error || e.license_error) && (
-          <p id="license-error" role="alert" className="m-0 px-1 text-small text-bad">
-            {error ?? e.license_error}
-          </p>
-        )}
-        <button
-          type="button"
-          onClick={() => openStorePage("recover")}
-          className="self-start border-0 bg-transparent px-1 text-small text-accent hover:underline"
-        >
-          Lost your key?
-        </button>
-      </form>
-    </Page>
-  );
-}
-
 /* ── Diagnostics ─────────────────────────────────────── */
 
 const TRANSPORT: Record<StateSnapshot["driver_status"], string> = {
-  native_linux_l2cap: "AAP over L2CAP (PSM 0x1001)",
-  windows_kmdf_active: "AAP via KMDF driver",
-  windows_ble_only: "BLE advertisements only",
-  unavailable: "Not available",
+  native_linux_l2cap: "AAP / L2CAP 0x1001",
+  windows_ble_only: "Bluetooth LE",
+  unavailable: "—",
 };
 
-export function DiagnosticsPage({ snapshot, back }: PageProps) {
+/** Handshake, battery, ears, settings, notifications, speech, features. */
+const REPORT_OPCODES = new Set(["01", "04", "06", "09", "0f", "4b", "4d"]);
+
+/** For bug reports. Leaves out the address, the serial number and names. */
+function buildReport({ aap, audio, device, driver_status, platform, packet_log }: StateSnapshot) {
+  const secret = [device?.mac, aap.serial, device?.name, aap.device_name].filter(Boolean) as string[];
+  // Other packets can carry the name, serial number or pairing keys.
+  const packets = packet_log.filter((line) => REPORT_OPCODES.has(line.split(" ")[5]));
+  const report = [
+    `PodStudio ${pkg.version} · ${platform} · ${TRANSPORT[driver_status]}`,
+    `Model: ${device?.model_name ?? "none"} (${device?.product_id ?? "—"})`,
+    `Firmware: ${aap.firmware || "—"}`,
+    `Connected: ${device?.connected ?? false} · controls: ${aap.aap_connected}`,
+    `Profile: ${audio.active_profile || "—"}`,
+    `Last error: ${aap.last_error || "none"}`,
+    "",
+    ...packets,
+  ].join("\n");
+  return secret.reduce((text, s) => text.split(s).join("[hidden]"), report);
+}
+
+export function DiagnosticsPage({ snapshot, notice, back }: PageProps) {
   const { aap, device, packet_log } = snapshot;
   const [copied, setCopied] = useState(false);
-  const mono = (v: string | undefined | null) => (
-    <span className="max-w-[180px] truncate font-mono text-small text-fg-2">{v || "—"}</span>
+  const row = (label: string, value?: string | null) => (
+    <Row label={label}>
+      <span className="max-w-[190px] select-text truncate font-mono text-small text-fg-2">
+        {value || "—"}
+      </span>
+    </Row>
   );
   return (
-    <Page title="Diagnostics" back={back}>
-      <Group title="Connection">
-        <Row label="Transport">{mono(TRANSPORT[snapshot.driver_status])}</Row>
-        <Row label="Platform">{mono(snapshot.platform)}</Row>
-        <Row label="Address">{mono(device?.mac)}</Row>
-      </Group>
-      <Group title="Device">
-        <Row label="Product ID">{mono(device?.product_id)}</Row>
-        <Row label="Model">{mono(aap.model_number)}</Row>
-        <Row label="Firmware">{mono(aap.firmware)}</Row>
-        <Row label="Serial">{mono(aap.serial)}</Row>
-      </Group>
-      <section className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between px-1">
-          <h3 className="m-0 text-small font-medium text-fg-2">AAP packets · {packet_log.length}</h3>
+    <Page title={t.diagnostics} back={back} notice={notice}>
+      <section className="flex flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <Button
-            variant="plain"
-            className="h-6 px-1.5 text-small"
-            disabled={packet_log.length === 0}
+            className="px-2"
             onClick={async () => {
-              await navigator.clipboard?.writeText(packet_log.join("\n"));
+              await navigator.clipboard?.writeText(buildReport(snapshot));
               setCopied(true);
               window.setTimeout(() => setCopied(false), 1500);
             }}
           >
-            {copied ? "Copied" : "Copy"}
+            {copied ? t.copied : t.copyReport}
+          </Button>
+          <Button className="px-2" onClick={() => openProjectPage("issues")}>
+            {t.reportProblem}
           </Button>
         </div>
-        <pre className="scroll m-0 max-h-48 select-text overflow-auto rounded-group bg-raised p-3 font-mono text-small leading-5 text-fg-2">
-          {packet_log.length ? packet_log.slice(-40).join("\n") : "Waiting for packets…"}
-        </pre>
+        <p className="m-0 px-1 text-small text-fg-2">{t.reportPrivacy}</p>
       </section>
+      <Group title={t.connection}>
+        {row(t.transport, TRANSPORT[snapshot.driver_status])}
+        {row(t.platform, snapshot.platform)}
+        {row(t.address, device?.mac)}
+        {aap.last_error && row(t.lastError, aap.last_error)}
+      </Group>
+      <Group title={t.device}>
+        {row(t.productId, device?.product_id)}
+        {row(t.model, aap.model_number)}
+        {row(t.firmware, aap.firmware)}
+        {row(t.serial, aap.serial)}
+      </Group>
+      {snapshot.features.controls && (
+        <section className="flex flex-col gap-1.5">
+          <h3 className="m-0 px-1 text-small font-medium text-fg-2">{t.packets}</h3>
+          <pre className="scroll m-0 max-h-48 select-text overflow-auto rounded-group bg-raised p-3 font-mono text-small leading-5 text-fg-2">
+            {packet_log.length ? packet_log.join("\n") : t.noPackets}
+          </pre>
+        </section>
+      )}
     </Page>
   );
 }

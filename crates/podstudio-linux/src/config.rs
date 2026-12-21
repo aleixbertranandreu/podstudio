@@ -15,21 +15,6 @@ pub fn config_dir() -> PathBuf {
     PathBuf::from(home).join(".config").join("podstudio")
 }
 
-/// `~/.local/share/podstudio` (holds the second copy of the trial start).
-pub fn data_dir() -> PathBuf {
-    if let Ok(xdg) = env::var("XDG_DATA_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("podstudio");
-        }
-    }
-    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(home).join(".local").join("share").join("podstudio")
-}
-
-pub fn trial_marker_file() -> PathBuf {
-    data_dir().join("trial")
-}
-
 pub fn config_file() -> PathBuf {
     config_dir().join("config.json")
 }

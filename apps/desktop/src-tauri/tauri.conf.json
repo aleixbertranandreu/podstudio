@@ -56,17 +56,8 @@
     ],
     "category": "Utility",
     "shortDescription": "Control AirPods and Beats on Linux and Windows",
-    "longDescription": "Battery levels, noise control, ear detection, an open-lid pop-up and every setting your AirPods or Beats support, in a small native app for Linux and Windows.",
+    "longDescription": "Battery, noise control, ear detection and settings for AirPods and Beats, in a small app that lives in the tray.",
     "publisher": "PodStudio",
     "copyright": "© 2026 PodStudio"
-  },
-  "plugins": {
-    "deep-link": {
-      "desktop": {
-        "schemes": [
-          "podstudio"
-        ]
-      }
-    }
   }
 }

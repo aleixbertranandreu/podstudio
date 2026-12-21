@@ -24,7 +24,6 @@
   --color-ok: var(--c-ok);
   --color-warn: var(--c-warn);
   --color-bad: var(--c-bad);
-  --color-on-strong: var(--c-on-strong);
   --color-seg-thumb: var(--c-seg-thumb);
 
   --text-title: 15px;
@@ -61,8 +60,8 @@
   --c-fill: rgba(255, 255, 255, 0.075);
   --c-fill-2: rgba(255, 255, 255, 0.12);
   --c-fg: rgba(255, 255, 255, 0.93);
-  --c-fg-2: rgba(255, 255, 255, 0.58);
-  --c-fg-3: rgba(255, 255, 255, 0.34);
+  --c-fg-2: rgba(255, 255, 255, 0.66);
+  --c-fg-3: rgba(255, 255, 255, 0.52);
   --c-line: rgba(255, 255, 255, 0.07);
   --c-edge: rgba(255, 255, 255, 0.1);
   --c-accent: #3d8bfd;
@@ -70,7 +69,6 @@
   --c-warn: #ff9f0a;
   --c-bad: #ff5a4f;
   --c-thumb: #ffffff;
-  --c-on-strong: #1c1c1e;
   --c-seg-thumb: rgba(255, 255, 255, 0.16);
   --c-menu: #2a2a2d;
 
@@ -102,11 +100,6 @@
   --c-illo-dark-band-outer: #444854;
   --c-illo-dark-band-inner: #24262e;
 
-  /* Static listening-mode hero tints */
-  --c-mode-anc: color-mix(in srgb, var(--c-accent) 7%, transparent);
-  --c-mode-trans: color-mix(in srgb, var(--c-ok) 7%, transparent);
-  --c-mode-adaptive: color-mix(in srgb, var(--c-accent) 6%, transparent);
-
   /* Elevation shadows */
   --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.32);
   --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.3);
@@ -121,16 +114,15 @@
   --c-fill: rgba(0, 0, 0, 0.05);
   --c-fill-2: rgba(0, 0, 0, 0.085);
   --c-fg: #19191b;
-  --c-fg-2: rgba(25, 25, 27, 0.6);
-  --c-fg-3: rgba(25, 25, 27, 0.36);
+  --c-fg-2: rgba(25, 25, 27, 0.72);
+  --c-fg-3: rgba(25, 25, 27, 0.62);
   --c-line: rgba(0, 0, 0, 0.065);
   --c-edge: rgba(0, 0, 0, 0.1);
   --c-accent: #2370e8;
-  --c-ok: #1fa83c;
-  --c-warn: #c97a00;
-  --c-bad: #e0352b;
+  --c-ok: #188a31;
+  --c-warn: #955800;
+  --c-bad: #c9281f;
   --c-thumb: #ffffff;
-  --c-on-strong: #ffffff;
   --c-seg-thumb: #ffffff;
   --c-menu: #ffffff;
 
@@ -162,11 +154,6 @@
   --c-illo-dark-band-outer: #343740;
   --c-illo-dark-band-inner: #18191f;
 
-  /* Static listening-mode hero tints */
-  --c-mode-anc: color-mix(in srgb, var(--c-accent) 6%, transparent);
-  --c-mode-trans: color-mix(in srgb, var(--c-ok) 6%, transparent);
-  --c-mode-adaptive: color-mix(in srgb, var(--c-accent) 5%, transparent);
-
   /* Elevation shadows */
   --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.14);
   --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.24);
@@ -177,11 +164,11 @@
 /* Windows applies Acrylic behind the webview: let it show through. */
 :root[data-platform="windows"] .theme-dark,
 :root[data-platform="windows"].theme-dark {
-  --c-surface: rgba(32, 32, 34, 0.62);
+  --c-surface: rgba(32, 32, 34, 0.84);
 }
 :root[data-platform="windows"] .theme-light,
 :root[data-platform="windows"].theme-light {
-  --c-surface: rgba(246, 246, 247, 0.7);
+  --c-surface: rgba(246, 246, 247, 0.86);
 }
 
 @layer base {
@@ -263,6 +250,11 @@
   border-radius: 999px;
 }
 
+/* Centre mark for sliders that go both ways. */
+.slider-bipolar {
+  background: linear-gradient(var(--c-fg-3), var(--c-fg-3)) center / 1px 10px no-repeat;
+}
+
 /* ── Slider ───────────────────────────────────────────── */
 input[type="range"].slider {
   -webkit-appearance: none;
@@ -270,7 +262,7 @@ input[type="range"].slider {
   width: 100%;
   height: 20px;
   margin: 0;
-  background: transparent;
+  background-color: transparent;
 }
 input[type="range"].slider::-webkit-slider-runnable-track {
   height: 4px;

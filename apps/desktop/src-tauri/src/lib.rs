@@ -4,12 +4,13 @@
 mod hyprland;
 
 use podstudio_core::{
-    DaemonCommand, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
+    DaemonCommand, Lang, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 use serde_json::Value;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::broadcast::error::RecvError;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
@@ -67,7 +68,7 @@ async fn dispatch_command(state: State<'_, AppState>, cmd: DaemonCommand) -> Res
 async fn run_mic_test(state: State<'_, AppState>) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        state.service.run_mic_test().await
+        state.service.run_mic_test().await.map_err(|f| f.code().into())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -154,7 +155,7 @@ fn place_near_tray(win: &WebviewWindow, click: PhysicalPosition<f64>) {
     let _ = win.set_position(PhysicalPosition::new(x, y));
 }
 
-/// Brings the popover up (never hides it): second launches and deep links.
+/// Brings the popover up (never hides it): second launches.
 fn show_main_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         extend_focus_grace(450);
@@ -173,10 +174,59 @@ fn refit_main_if_known(win: &WebviewWindow) {
     }
 }
 
-/// Where "Buy Pro" goes. The issuer redirects to the current Stripe Payment
-/// Link, so prices and links can change without an app release.
-const BUY_PRO_URL: &str = "https://podstudio-license.vercel.app/buy";
-const RECOVER_LICENSE_URL: &str = "https://podstudio-license.vercel.app/";
+const REPO_URL: &str = "https://github.com/aleixbertranandreu/podstudio";
+
+/// Opens the project page, or its issue form when `page` is "issues".
+#[tauri::command]
+fn open_project_page(app: AppHandle, page: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = match page.as_str() {
+        "issues" => format!("{REPO_URL}/issues/new/choose"),
+        _ => REPO_URL.to_string(),
+    };
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Opens the system's Bluetooth settings. False when none was found.
+#[tauri::command]
+fn open_bluetooth_settings(app: AppHandle) -> bool {
+    #[cfg(windows)]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener()
+            .open_url("ms-settings:bluetooth", None::<&str>)
+            .is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let mut tools: Vec<&[&str]> = vec![
+            &["blueman-manager"],
+            &["overskride"],
+            &["blueberry"],
+            &["systemsettings", "kcm_bluetooth"],
+            &["gnome-control-center", "bluetooth"],
+        ];
+        // The desktop's own settings first.
+        if desktop.contains("GNOME") {
+            tools.rotate_right(1);
+        } else if desktop.contains("KDE") {
+            tools.rotate_left(3);
+        }
+        tools.iter().any(|cmd| {
+            std::process::Command::new(cmd[0])
+                .args(&cmd[1..])
+                .spawn()
+                .map(|mut child| {
+                    std::thread::spawn(move || child.wait());
+                })
+                .is_ok()
+        })
+    }
+}
 
 /// Sizes a window to its content (the UI measures it). See `hyprland.rs`
 /// for why Hyprland needs its own path.
@@ -238,63 +288,15 @@ async fn system_accent() -> Option<String> {
     rgb.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
-#[tauri::command]
-fn open_store_page(app: AppHandle, page: String) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-    let url = match page.as_str() {
-        "buy" => BUY_PRO_URL,
-        "recover" => RECOVER_LICENSE_URL,
-        _ => return Err(format!("unknown page {page}")),
-    };
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| e.to_string())
-}
-
-/// `podstudio://activate?key=PS2-…` (from the thanks page or the license email).
-fn handle_deep_link(app: &AppHandle, url: &url::Url) {
-    if url.scheme() != "podstudio" || url.host_str() != Some("activate") {
-        return;
-    }
-    let Some(key) = url
-        .query_pairs()
-        .find(|(name, _)| name == "key")
-        .map(|(_, value)| value.into_owned())
-    else {
-        return;
-    };
-    show_main_popover(app);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        #[cfg(any(target_os = "linux", windows))]
-        let result = {
-            let service = app.state::<AppState>().service.clone();
-            service.execute(DaemonCommand::SetLicenseKey { key }).await
-        };
-        #[cfg(not(any(target_os = "linux", windows)))]
-        let result = {
-            let _ = key;
-            serde_json::json!({ "ok": false, "error": "Unsupported platform" })
-        };
-        let _ = app.emit("podstudio://activation", &result);
-    });
-}
-
 fn update_tray_tooltip(app: &AppHandle, snap: &StateSnapshot) {
     if let Some(tray) = app.tray_by_id("podstudio-tray") {
-        let tip = if let Some(ref dev) = snap.device {
-            if dev.connected {
-                let bat = snap
-                    .aap
-                    .min_bud_battery()
-                    .map(|p| format!(" · {p}%"))
-                    .unwrap_or_default();
-                format!("PodStudio — {}{}", dev.display_name(), bat)
-            } else {
-                format!("PodStudio — {} (Disconnected)", dev.display_name())
-            }
-        } else {
-            "PodStudio — Ready".into()
+        let tip = match &snap.device {
+            Some(dev) if dev.connected => match snap.aap.min_bud_battery() {
+                Some(pct) => format!("{} · {pct}%", dev.display_name()),
+                None => dev.display_name(),
+            },
+            Some(dev) => format!("{} · {}", dev.display_name(), Lang::system().not_connected()),
+            None => "PodStudio".into(),
         };
         let _ = tray.set_tooltip(Some(&tip));
     }
@@ -302,14 +304,13 @@ fn update_tray_tooltip(app: &AppHandle, snap: &StateSnapshot) {
 
 pub fn run() {
     let builder = tauri::Builder::default();
-    // Must be the first plugin: a second launch (or a podstudio:// link) is
-    // handed to the running app instead of starting another one.
+    // Must be the first plugin: a second launch
+    // shows the running app instead of starting another one.
     #[cfg(any(target_os = "linux", windows))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         show_main_popover(app);
     }));
     builder
-        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let handle = app.handle().clone();
@@ -328,7 +329,7 @@ pub fn run() {
             #[cfg(windows)]
             {
                 if let Some(win) = app.get_webview_window("main") {
-                    let _ = window_vibrancy::apply_acrylic(&win, Some((28, 28, 30, 210)));
+                    let _ = window_vibrancy::apply_acrylic(&win, None);
                 }
             }
 
@@ -339,9 +340,18 @@ pub fn run() {
                     tauri::async_runtime::handle().inner().clone(),
                 );
                 let mut rx = svc.subscribe();
+                let current = svc.clone();
                 let app_ev = handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    while let Ok(ev) = rx.recv().await {
+                    loop {
+                        let ev = match rx.recv().await {
+                            Ok(ev) => ev,
+                            // Fell behind and lost events: catch up with the current state.
+                            Err(RecvError::Lagged(_)) => {
+                                podstudio_linux::PodStudioEvent::StateUpdated(Box::new(current.snapshot()))
+                            }
+                            Err(RecvError::Closed) => break,
+                        };
                         match ev {
                             podstudio_linux::PodStudioEvent::StateUpdated(snap) => {
                                 update_tray_tooltip(&app_ev, &snap);
@@ -381,9 +391,18 @@ pub fn run() {
             let service = {
                 let svc = podstudio_windows::WindowsPodStudioService::start();
                 let mut rx = svc.subscribe();
+                let current = svc.clone();
                 let app_ev = handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    while let Ok(ev) = rx.recv().await {
+                    loop {
+                        let ev = match rx.recv().await {
+                            Ok(ev) => ev,
+                            // Fell behind and lost events: catch up with the current state.
+                            Err(RecvError::Lagged(_)) => {
+                                podstudio_windows::PodStudioWinEvent::StateUpdated(Box::new(current.snapshot()))
+                            }
+                            Err(RecvError::Closed) => break,
+                        };
                         match ev {
                             podstudio_windows::PodStudioWinEvent::StateUpdated(snap) => {
                                 update_tray_tooltip(&app_ev, &snap);
@@ -410,21 +429,24 @@ pub fn run() {
             });
 
             // Build native System Tray (GNOME / KDE / Hyprland / Windows 10 & 11)
-            let item_open = MenuItem::with_id(app, "open", "Open PodStudio", true, None::<&str>)?;
-            let item_anc = MenuItem::with_id(app, "anc", "Noise Cancellation", true, None::<&str>)?;
-            let item_trans = MenuItem::with_id(app, "trans", "Transparency", true, None::<&str>)?;
-            let item_adapt = MenuItem::with_id(app, "adapt", "Adaptive", true, None::<&str>)?;
-            let item_off = MenuItem::with_id(app, "off", "Off", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            let item_quit = MenuItem::with_id(app, "quit", "Quit PodStudio", true, None::<&str>)?;
-
-            let menu = Menu::with_items(
-                app,
-                &[
-                    &item_open, &sep, &item_anc, &item_trans, &item_adapt, &item_off, &sep,
-                    &item_quit,
-                ],
-            )?;
+            let lang = Lang::system();
+            let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+            let menu = Menu::with_items(app, &[&item("open", lang.open())?])?;
+            // Changing modes isn't possible on Windows yet.
+            #[cfg(target_os = "linux")]
+            {
+                menu.append(&PredefinedMenuItem::separator(app)?)?;
+                for (id, mode) in [
+                    ("anc", MODE_ANC),
+                    ("trans", MODE_TRANSPARENCY),
+                    ("adapt", MODE_ADAPTIVE),
+                    ("off", MODE_OFF),
+                ] {
+                    menu.append(&item(id, lang.mode(mode))?)?;
+                }
+            }
+            menu.append(&PredefinedMenuItem::separator(app)?)?;
+            menu.append(&item("quit", lang.quit())?)?;
 
             let svc_menu = service.clone();
             let _tray = TrayIconBuilder::with_id("podstudio-tray")
@@ -466,31 +488,6 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // podstudio:// links. Installers register the scheme; AppImage and
-            // dev builds register it for the current user at runtime.
-            {
-                use tauri_plugin_deep_link::DeepLinkExt;
-                #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
-                let _ = app.deep_link().register_all();
-                let links = app.handle().clone();
-                app.deep_link().on_open_url(move |event| {
-                    for url in event.urls() {
-                        handle_deep_link(&links, &url);
-                    }
-                });
-                // Launched by a link while not running.
-                if let Ok(Some(urls)) = app.deep_link().get_current() {
-                    let links = app.handle().clone();
-                    // Let the webview subscribe before the result is emitted.
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-                        for url in urls {
-                            handle_deep_link(&links, &url);
-                        }
-                    });
-                }
-            }
-
             // Start in the tray when launched by autostart (`--hidden`);
             // an explicit launch opens the popover right away.
             if !std::env::args().any(|a| a == "--hidden") {
@@ -519,9 +516,10 @@ pub fn run() {
             dispatch_command,
             run_mic_test,
             show_open_lid_popup,
-            open_store_page,
             system_accent,
-            fit_window
+            fit_window,
+            open_project_page,
+            open_bluetooth_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running PodStudio desktop application");
