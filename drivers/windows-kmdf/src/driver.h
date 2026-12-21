@@ -12,12 +12,10 @@ Abstract:
 
 #include <ntddk.h>
 #include <wdf.h>
-#include <initguid.h>
 #include <bthdef.h>
 #include <bthguid.h>
 #include <bthioctl.h>
 #include <bthddi.h>
-#include <bthsdpddi.h>
 
 // {8F4B9A21-7C3E-4D1F-A82E-51C0D94A1001}
 DEFINE_GUID(GUID_DEVINTERFACE_PODSTUDIO_AAP,
