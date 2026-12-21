@@ -28,7 +28,47 @@ export function useAppearance(pref: "dark" | "light" | "auto", platform: string)
     el.dataset.platform = platform === "windows" ? "windows" : "linux";
   }, [resolved, platform]);
 
+  useSystemAccent();
   return resolved;
+}
+
+/** Relative luminance (WCAG) of a #rrggbb colour. */
+function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Uses the desktop's accent colour (GNOME, KDE, Windows) when it has one,
+ * re-reading it whenever the window regains focus.
+ */
+function useSystemAccent() {
+  useEffect(() => {
+    if (!IS_TAURI) return;
+    let alive = true;
+    const apply = async () => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const accent = await invoke<string | null>("system_accent").catch(() => null);
+      if (!alive) return;
+      const root = document.documentElement.style;
+      if (accent && /^#[0-9a-f]{6}$/i.test(accent)) {
+        root.setProperty("--c-accent", accent);
+        root.setProperty("--c-on-accent", luminance(accent) > 0.45 ? "#111113" : "#ffffff");
+      } else {
+        root.removeProperty("--c-accent");
+        root.removeProperty("--c-on-accent");
+      }
+    };
+    apply();
+    window.addEventListener("focus", apply);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", apply);
+    };
+  }, []);
 }
 
 /** Keeps the (undecorated, transparent) Tauri window exactly the size of its content. */
@@ -46,11 +86,8 @@ export function useFitWindow(ref: RefObject<HTMLElement | null>) {
         const key = `${w}x${h}`;
         if (key === last || w === 0 || h === 0) return;
         last = key;
-        const [{ getCurrentWindow }, { LogicalSize }] = await Promise.all([
-          import("@tauri-apps/api/window"),
-          import("@tauri-apps/api/dpi"),
-        ]);
-        await getCurrentWindow().setSize(new LogicalSize(w, h));
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("fit_window", { width: w, height: h }).catch(() => {});
       });
     });
     ro.observe(el);

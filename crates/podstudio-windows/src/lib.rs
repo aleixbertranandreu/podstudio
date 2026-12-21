@@ -8,6 +8,7 @@
 //!    (`drivers/windows-kmdf`) and upgrades to full L2CAP `PSM 0x1001` bidirectional AAP control
 //!    (Noise Cancellation, Transparency, Adaptive, Conversation Awareness, Rename, Head Tracking IMU).
 
+pub mod appearance;
 pub mod audio;
 pub mod ble;
 pub mod config;

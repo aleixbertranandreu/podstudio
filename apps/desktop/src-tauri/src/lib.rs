@@ -2,6 +2,9 @@
 //! iOS Open-Lid BLE Proximity sheet, native cross-platform System Tray, and direct Rust
 //! `podstudio-linux` / `podstudio-windows` service integration.
 
+#[cfg(target_os = "linux")]
+mod hyprland;
+
 use podstudio_core::{
     DaemonCommand, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
@@ -154,6 +157,45 @@ fn show_main_popover(app: &AppHandle) {
 /// Link, so prices and links can change without an app release.
 const BUY_PRO_URL: &str = "https://podstudio-license.vercel.app/buy";
 const RECOVER_LICENSE_URL: &str = "https://podstudio-license.vercel.app/";
+
+/// Sizes a window to its content (the UI measures it). See `hyprland.rs`
+/// for why Hyprland needs its own path.
+#[tauri::command]
+fn fit_window(window: WebviewWindow, width: f64, height: f64) {
+    let size = tauri::LogicalSize::new(width, height);
+    #[cfg(target_os = "linux")]
+    if hyprland::is_running() && window.is_visible().unwrap_or(false) {
+        // A fixed-size GTK window pins its minimum to its first size, which
+        // Hyprland enforces; lift it (there are no decorations to drag).
+        let _ = window.set_resizable(true);
+        let _ = window.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
+        let title = window.title().unwrap_or_default();
+        // Re-assert after a beat: a just-shown window may not be mapped yet.
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            for _ in 0..10 {
+                if hyprland::fit(&title, width, height) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+        });
+        return;
+    }
+    let _ = window.set_size(size);
+}
+
+/// The desktop's accent colour as `#rrggbb`, when it publishes one.
+#[tauri::command]
+async fn system_accent() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    let rgb = podstudio_linux::appearance::accent_color().await;
+    #[cfg(windows)]
+    let rgb = podstudio_windows::appearance::accent_color();
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let rgb: Option<[u8; 3]> = None;
+    rgb.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
+}
 
 #[tauri::command]
 fn open_store_page(app: AppHandle, page: String) -> Result<(), String> {
@@ -410,7 +452,9 @@ pub fn run() {
             dispatch_command,
             run_mic_test,
             show_open_lid_popup,
-            open_store_page
+            open_store_page,
+            system_accent,
+            fit_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running PodStudio desktop application");

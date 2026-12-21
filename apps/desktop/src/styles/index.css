@@ -21,7 +21,7 @@
   --color-line: var(--c-line);
   --color-edge: var(--c-edge);
   --color-accent: var(--c-accent);
-  --color-on-accent: #ffffff;
+  --color-on-accent: var(--c-on-accent, #ffffff);
   --color-ok: var(--c-ok);
   --color-bad: var(--c-bad);
   --color-on-strong: var(--c-on-strong);
@@ -47,6 +47,8 @@
 }
 
 :root[data-platform="windows"] {
+  /* Windows' own UI font; Inter is already GNOME's (Adwaita Sans is based on it). */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Inter Variable", system-ui, sans-serif;
   --r-shell: 8px;
   --r-group: 6px;
   --r-control: 4px;
