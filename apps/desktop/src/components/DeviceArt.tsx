@@ -1,10 +1,9 @@
 /**
- * PodStudio v2 Studio Hardware Art — 10 Apple & Beats families.
+ * Vector illustrations for the 10 supported AirPods and Beats families.
  *
- * - AirPods Pro (1 / 2 / 3): photorealistic porcelain studio PNGs.
- * - AirPods 1–4, AirPods Max & all 7 Beats families: anatomically accurate vector
- *   renders with tactile studio material gradients (Apple Porcelain, Anodized Starlight
- *   Aluminum, Matte Obsidian Graphite) — zero flat hollow wireframes.
+ * Shapes are layered back-to-front with opaque shaded fills and drawn in
+ * display pixels. All colours read CSS tokens (`--c-illo-*`, `--c-ok`) so
+ * every family adapts to light and dark themes without external images.
  */
 import { ReactNode, createContext, useContext, useId } from "react";
 
@@ -53,9 +52,16 @@ const BY_PRODUCT: Record<number, ArtFamily> = {
 };
 
 const BY_ASSET: Record<string, ArtFamily> = {
+  airpods: "airpods",
   airpods_pro: "airpods_pro",
   airpods_open: "airpods_open",
   airpods_max: "airpods_max",
+  beats_fit: "beats_fit",
+  beats_buds: "beats_buds",
+  powerbeats_pro: "powerbeats_pro",
+  beats_wired: "beats_wired",
+  beats_studio: "beats_studio",
+  beats_solo: "beats_solo",
   beats_inear: "beats_fit",
   beats_overear: "beats_studio",
 };
@@ -75,61 +81,61 @@ export function isSingle(family: ArtFamily): boolean {
   );
 }
 
-/* ── Studio Material System ───────────────────────────── */
+/* ── Material tokens ──────────────────────────────────── */
 
-type Material = "porcelain" | "aluminum" | "obsidian";
+type Material = "light" | "metal" | "dark";
 
-interface Palette {
+interface MaterialTokens {
   stop0: string;
   stop1: string;
   stop2: string;
-  stroke: string;
+  line: string;
   detail: string;
   mesh: string;
-  highlight: string;
+  spec: string;
 }
 
-const PALETTES: Record<Material, Palette> = {
-  porcelain: {
-    stop0: "#FFFFFF",
-    stop1: "#F1F2F7",
-    stop2: "#D4D8E2",
-    stroke: "rgba(120, 126, 142, 0.34)",
-    detail: "rgba(110, 116, 132, 0.48)",
-    mesh: "#202228",
-    highlight: "rgba(255, 255, 255, 0.92)",
+const MATERIALS: Record<Material, MaterialTokens> = {
+  light: {
+    stop0: "var(--c-illo-light-0)",
+    stop1: "var(--c-illo-light-1)",
+    stop2: "var(--c-illo-light-2)",
+    line: "var(--c-illo-light-line)",
+    detail: "var(--c-illo-light-detail)",
+    mesh: "var(--c-illo-light-mesh)",
+    spec: "var(--c-illo-light-spec)",
   },
-  aluminum: {
-    stop0: "#F6F7FA",
-    stop1: "#D9DCE5",
-    stop2: "#B3B8C6",
-    stroke: "rgba(130, 136, 152, 0.42)",
-    detail: "rgba(96, 102, 118, 0.55)",
-    mesh: "#23252C",
-    highlight: "rgba(255, 255, 255, 0.85)",
+  metal: {
+    stop0: "var(--c-illo-metal-0)",
+    stop1: "var(--c-illo-metal-1)",
+    stop2: "var(--c-illo-metal-2)",
+    line: "var(--c-illo-metal-line)",
+    detail: "var(--c-illo-metal-detail)",
+    mesh: "var(--c-illo-light-mesh)",
+    spec: "var(--c-illo-metal-spec)",
   },
-  obsidian: {
-    stop0: "#4A4D56",
-    stop1: "#2A2C33",
-    stop2: "#15161B",
-    stroke: "rgba(255, 255, 255, 0.18)",
-    detail: "rgba(255, 255, 255, 0.28)",
-    mesh: "#0C0D10",
-    highlight: "rgba(255, 255, 255, 0.26)",
+  dark: {
+    stop0: "var(--c-illo-dark-0)",
+    stop1: "var(--c-illo-dark-1)",
+    stop2: "var(--c-illo-dark-2)",
+    line: "var(--c-illo-dark-line)",
+    detail: "var(--c-illo-dark-detail)",
+    mesh: "var(--c-illo-dark-mesh)",
+    spec: "var(--c-illo-dark-spec)",
   },
 };
 
-const MatCtx = createContext<{ id: string; pal: Palette }>({
+const MatCtx = createContext<{ id: string; mat: MaterialTokens }>({
   id: "",
-  pal: PALETTES.porcelain,
+  mat: MATERIALS.light,
 });
 
 function Body(props: React.SVGProps<SVGPathElement> & { d: string }) {
-  const { id, pal } = useContext(MatCtx);
+  const { id, mat } = useContext(MatCtx);
   return (
     <path
       fill={`url(#${id})`}
-      stroke={pal.stroke}
+      stroke={mat.line}
       strokeWidth={1.15}
       strokeLinejoin="round"
       strokeLinecap="round"
@@ -139,11 +145,11 @@ function Body(props: React.SVGProps<SVGPathElement> & { d: string }) {
 }
 
 function DetailPath(props: React.SVGProps<SVGPathElement>) {
-  const { pal } = useContext(MatCtx);
+  const { mat } = useContext(MatCtx);
   return (
     <path
       fill="none"
-      stroke={pal.detail}
+      stroke={mat.detail}
       strokeWidth={1.35}
       strokeLinecap="round"
       {...props}
@@ -152,13 +158,26 @@ function DetailPath(props: React.SVGProps<SVGPathElement>) {
 }
 
 function DetailCircle(props: React.SVGProps<SVGCircleElement>) {
-  const { pal } = useContext(MatCtx);
-  return <circle fill="none" stroke={pal.detail} strokeWidth={1.35} {...props} />;
+  const { mat } = useContext(MatCtx);
+  return <circle fill="none" stroke={mat.detail} strokeWidth={1.35} {...props} />;
 }
 
 function MeshPath(props: React.SVGProps<SVGPathElement>) {
-  const { pal } = useContext(MatCtx);
-  return <path fill={pal.mesh} stroke="none" {...props} />;
+  const { mat } = useContext(MatCtx);
+  return <path fill={mat.mesh} stroke="none" {...props} />;
+}
+
+function SpecPath(props: React.SVGProps<SVGPathElement>) {
+  const { mat } = useContext(MatCtx);
+  return (
+    <path
+      fill="none"
+      stroke={mat.spec}
+      strokeWidth={2}
+      strokeLinecap="round"
+      {...props}
+    />
+  );
 }
 
 function Svg({
@@ -176,8 +195,8 @@ function Svg({
   label: string;
   children: ReactNode;
 }) {
-  const id = `studio${useId().replace(/:/g, "")}`;
-  const pal = PALETTES[material];
+  const id = `mat${useId().replace(/:/g, "")}`;
+  const mat = MATERIALS[material];
   return (
     <svg
       width={w}
@@ -185,16 +204,16 @@ function Svg({
       viewBox={`0 0 ${w} ${h}`}
       role="img"
       aria-label={label}
-      className="block overflow-visible studio-hardware-drop"
+      className="block overflow-visible illo-drop"
     >
       <defs>
         <linearGradient id={id} x1="0.12" y1="0.06" x2="0.88" y2="0.96">
-          <stop offset="0%" stopColor={pal.stop0} />
-          <stop offset="52%" stopColor={pal.stop1} />
-          <stop offset="100%" stopColor={pal.stop2} />
+          <stop offset="0%" style={{ stopColor: mat.stop0 }} />
+          <stop offset="52%" style={{ stopColor: mat.stop1 }} />
+          <stop offset="100%" style={{ stopColor: mat.stop2 }} />
         </linearGradient>
       </defs>
-      <MatCtx.Provider value={{ id, pal }}>
+      <MatCtx.Provider value={{ id, mat }}>
         <g transform={mirror ? `translate(${w} 0) scale(-1 1)` : undefined}>{children}</g>
       </MatCtx.Provider>
     </svg>
@@ -209,8 +228,9 @@ const rrect = (x: number, y: number, w: number, h: number, r: number) =>
 const ellipse = (cx: number, cy: number, rx: number, ry: number) =>
   `M${cx - rx} ${cy} A${rx} ${ry} 0 1 0 ${cx + rx} ${cy} A${rx} ${ry} 0 1 0 ${cx - rx} ${cy} Z`;
 
-/* ── AirPods Open-Ear Buds (Porcelain Studio) ─────────── */
+/* ── AirPods buds ─────────────────────────────────────── */
 
+/** Tapered stem dropping from the outer underside of the head. */
 function Stem({ x, top, bottom, w, cap }: { x: number; top: number; bottom: number; w: number; cap?: boolean }) {
   const r = (w - 1) / 2;
   const cx = x + w / 2;
@@ -224,68 +244,94 @@ function Stem({ x, top, bottom, w, cap }: { x: number; top: number; bottom: numb
   );
 }
 
+/** AirPods 1 / 2: slim head, long stem, inward-facing speaker grille. */
 function ClassicBud({ mirror }: { mirror?: boolean }) {
   return (
-    <Svg w={40} h={68} material="porcelain" mirror={mirror} label={budLabel(mirror)}>
+    <Svg w={40} h={68} material="light" mirror={mirror} label={budLabel(mirror)}>
       <g transform="scale(1.08)">
         <Stem x={8.6} top={19} bottom={61} w={7.6} cap />
         <Body d="M7.6 18.6 C4.8 13.4 6.4 6.6 11.8 3.8 C17.2 1 24.4 2.4 27.6 7.4 C30 11.2 29.4 16 26.2 19 C23 22 18.4 24 14.4 24.2 C11.4 24.4 9 22 7.6 18.6 Z" />
         <MeshPath d={ellipse(25.4, 15.6, 2.5, 4.3)} transform="rotate(38 25.4 15.6)" />
-        <path d="M10.5 7.2 C14 4.2 19.8 3.8 23.4 6.4" stroke="#FFFFFF" strokeWidth={2.2} strokeLinecap="round" fill="none" opacity={0.9} />
+        <SpecPath d="M10.5 7.2 C14 4.2 19.8 3.8 23.4 6.4" strokeWidth={2.1} />
         <MeshPath d={ellipse(14.5, 9.6, 2.2, 1.0)} transform="rotate(-24 14.5 9.6)" opacity={0.85} />
       </g>
     </Svg>
   );
 }
 
+/** AirPods 3 / 4: fuller head, shorter stem with force sensor, angled grille. */
 function OpenBud({ mirror }: { mirror?: boolean }) {
   return (
-    <Svg w={42} h={64} material="porcelain" mirror={mirror} label={budLabel(mirror)}>
+    <Svg w={42} h={64} material="light" mirror={mirror} label={budLabel(mirror)}>
       <g transform="scale(1.1)">
         <Stem x={9} top={22} bottom={56.4} w={7.8} cap />
         <DetailPath d="M12.9 31 V37" />
         <Body d="M7.8 21.4 C4.6 15.6 6.4 7.6 12.6 4.2 C18.8 0.8 27.4 2.4 31 8.4 C33.6 12.8 32.8 18.4 29 21.8 C25.4 25 20.2 27.2 15.6 27.4 C12.2 27.6 9.4 24.8 7.8 21.4 Z" />
         <MeshPath d={ellipse(27.6, 17.6, 3.0, 5.4)} transform="rotate(40 27.6 17.6)" />
-        <path d="M11.6 7.6 C15.8 4.4 22.8 4.2 26.6 7.2" stroke="#FFFFFF" strokeWidth={2.3} strokeLinecap="round" fill="none" opacity={0.9} />
+        <SpecPath d="M11.6 7.6 C15.8 4.4 22.8 4.2 26.6 7.2" strokeWidth={2.2} />
         <MeshPath d={ellipse(15.2, 10.6, 2.4, 1.1)} transform="rotate(-24 15.2 10.6)" opacity={0.85} />
       </g>
     </Svg>
   );
 }
 
-/* ── Beats In-Ear Buds (Obsidian Studio) ──────────────── */
+/** AirPods Pro 1 / 2 / 3: compact tilted head, silicone ear tip facing inward, short stem. */
+function ProBud({ mirror }: { mirror?: boolean }) {
+  return (
+    <Svg w={46} h={62} material="light" mirror={mirror} label={budLabel(mirror)}>
+      <g transform="scale(1.1)">
+        <Stem x={8.8} top={22} bottom={54.6} w={8} cap />
+        <DetailPath d="M12.8 29.5 V36.5" />
+        <g transform="translate(25.4 17.6) rotate(32)">
+          <Body d="M-1 -6.6 C2.8 -7.2 7.6 -6.2 9.6 -4.2 C11.4 -2.4 11.4 2.4 9.6 4.2 C7.6 6.2 2.8 7.2 -1 6.6 Z" />
+          <MeshPath d={ellipse(9.4, 0, 1.7, 3.9)} />
+          <DetailPath d="M5.4 -6 C6.4 -2 6.4 2 5.4 6" />
+        </g>
+        <Body d="M7.6 20.6 C4.8 15 6.6 7.4 12.6 4.4 C18.6 1.4 26.2 3.2 29 8.6 C31 12.6 29.8 17.4 26.4 20.2 C23.2 22.8 18.6 25 14.4 25.2 C11.4 25.4 9 23.6 7.6 20.6 Z" />
+        <SpecPath d="M11.2 6.8 C15.2 4.0 21.6 3.8 25.0 6.4" strokeWidth={2.1} />
+        <MeshPath d={ellipse(14.5, 8.8, 2.5, 1.05)} transform="rotate(-24 14.5 8.8)" opacity={0.85} />
+      </g>
+    </Svg>
+  );
+}
 
+/* ── Beats buds ───────────────────────────────────────── */
+
+/** Beats Fit Pro: rounded body, wing tip, angled ear tip. */
 function FitBud({ mirror }: { mirror?: boolean }) {
   return (
-    <Svg w={50} h={52} material="obsidian" mirror={mirror} label={budLabel(mirror)}>
+    <Svg w={50} h={52} material="dark" mirror={mirror} label={budLabel(mirror)}>
       <g transform="scale(1.12)">
         <Body d="M10.6 17 C7.2 9.4 10.8 2.4 18.4 1.4 C23.8 0.8 27.6 3.6 27.4 8 C27.2 10.6 25.4 12 23 12.4 C24.4 9.4 23.2 6.6 20 6.4 C15.6 6.2 13.2 10.6 15 15.6 Z" />
         <Body d="M4.8 26.4 C4.8 16.4 11.4 9.8 20.8 9.8 C30 9.8 36 15.8 36 24.4 C36 34 29.4 41 20.4 41 C11.4 41 4.8 35 4.8 26.4 Z" />
         <Body d={ellipse(34, 23.4, 5.8, 7.2)} transform="rotate(-10 34 23.4)" />
         <MeshPath d={ellipse(34.6, 23.3, 2.2, 3.2)} transform="rotate(-10 34.6 23.3)" />
         <DetailCircle cx="19.4" cy="26" r="6.6" />
-        <path d="M11 16 C15 12.8 22 12.2 26.5 14.4" stroke="#FFFFFF" strokeWidth={1.4} strokeLinecap="round" fill="none" opacity={0.28} />
+        <SpecPath d="M11 16 C15 12.8 22 12.2 26.5 14.4" strokeWidth={1.4} />
       </g>
     </Svg>
   );
 }
 
+/** Studio Buds, Studio Buds + and Solo Buds: stemless body with oval button face. */
 function StemlessBud({ mirror }: { mirror?: boolean }) {
   return (
-    <Svg w={50} h={48} material="obsidian" mirror={mirror} label={budLabel(mirror)}>
+    <Svg w={50} h={48} material="dark" mirror={mirror} label={budLabel(mirror)}>
       <g transform="scale(1.12)">
         <Body d="M4.4 22.6 C4.4 12.4 11.2 5 20.4 5 C29.2 5 34.6 11.4 34.6 20 C34.6 30.2 27.6 37.4 18.8 37.4 C10.4 37.4 4.4 31 4.4 22.6 Z" />
         <Body d={ellipse(33, 19.6, 5.8, 7.2)} transform="rotate(-10 33 19.6)" />
         <MeshPath d={ellipse(33.6, 19.5, 2.2, 3.2)} transform="rotate(-10 33.6 19.5)" />
         <DetailPath d={ellipse(18.4, 21.6, 8.2, 10.2)} transform="rotate(-8 18.4 21.6)" />
+        <SpecPath d="M10.4 10.8 C14.6 7.8 21.4 7.4 25.8 9.6" strokeWidth={1.4} />
       </g>
     </Svg>
   );
 }
 
+/** Powerbeats Pro: ear hook arching from the housing over and behind the ear. */
 function HookBud({ mirror }: { mirror?: boolean }) {
   return (
-    <Svg w={52} h={64} material="obsidian" mirror={mirror} label={budLabel(mirror)}>
+    <Svg w={52} h={64} material="dark" mirror={mirror} label={budLabel(mirror)}>
       <g transform="scale(1.06)">
         <Body d="M11 30.6 C7.6 17.4 14.6 3.2 28 2.8 C40.8 2.6 47.6 12.4 46.4 24.4 C45.6 32.6 42.2 40.2 38.4 46.4 C37.6 47.8 35.6 47.4 35.8 45.8 C39.2 39.8 42 32.4 42.6 24.2 C43.6 14.2 38.2 7.2 28.2 7.4 C17.8 7.8 12.8 18.2 15.2 29.2 Z" />
         <DetailPath d="M24.4 5.1 C27 4.8 29.8 4.9 32.2 5.5" />
@@ -293,12 +339,13 @@ function HookBud({ mirror }: { mirror?: boolean }) {
         <Body d={ellipse(29, 40, 5.2, 6.6)} transform="rotate(-10 29 40)" />
         <MeshPath d={ellipse(29.6, 39.9, 2.0, 2.9)} transform="rotate(-10 29.6 39.9)" />
         <DetailPath d={ellipse(15.2, 43, 6, 7.4)} transform="rotate(-8 15.2 43)" />
+        <SpecPath d="M8.8 31.8 C12.4 29.4 17.6 29.2 21.4 30.8" strokeWidth={1.3} />
       </g>
     </Svg>
   );
 }
 
-/* ── Cases (Porcelain / Obsidian) ─────────────────────── */
+/* ── Cases ────────────────────────────────────────────── */
 
 function Case({
   w,
@@ -315,6 +362,7 @@ function Case({
   material: Material;
   led?: boolean;
 }) {
+  const mat = MATERIALS[material];
   return (
     <Svg w={w} h={h} material={material} label="Charging case">
       <Body d={rrect(0.75, 0.75, w - 1.5, h - 1.5, r)} />
@@ -323,50 +371,73 @@ function Case({
       <circle
         cx={w / 2}
         cy={seam + (h - seam) * 0.44}
-        r="2.1"
-        fill={led ? "#30D158" : material === "obsidian" ? "rgba(255,255,255,0.28)" : "rgba(48,209,88,0.8)"}
+        r="2"
+        fill={led ? "var(--c-ok)" : mat.detail}
       />
-      {led && <circle cx={w / 2} cy={seam + (h - seam) * 0.44} r="5" fill="#30D158" opacity={0.28} />}
     </Svg>
   );
 }
 
 const CASES: Record<
-  Exclude<ArtFamily, "airpods_pro" | "airpods_max" | "beats_studio" | "beats_solo" | "beats_wired">,
+  Exclude<ArtFamily, "airpods_max" | "beats_studio" | "beats_solo" | "beats_wired">,
   Omit<Parameters<typeof Case>[0], "led">
 > = {
-  airpods: { w: 46, h: 56, r: 13, seam: 16, material: "porcelain" },
-  airpods_open: { w: 58, h: 50, r: 18, seam: 16, material: "porcelain" },
-  beats_fit: { w: 62, h: 48, r: 21, seam: 15, material: "obsidian" },
-  beats_buds: { w: 66, h: 40, r: 19, seam: 13.5, material: "obsidian" },
-  powerbeats_pro: { w: 66, h: 50, r: 17, seam: 22, material: "obsidian" },
+  airpods: { w: 46, h: 56, r: 13, seam: 16, material: "light" },
+  airpods_open: { w: 58, h: 50, r: 18, seam: 16, material: "light" },
+  airpods_pro: { w: 66, h: 50, r: 16, seam: 18, material: "light" },
+  beats_fit: { w: 62, h: 48, r: 21, seam: 15, material: "dark" },
+  beats_buds: { w: 66, h: 40, r: 19, seam: 13.5, material: "dark" },
+  powerbeats_pro: { w: 66, h: 50, r: 17, seam: 22, material: "dark" },
 };
 
-/* ── One-Piece Headphones (Aluminum / Obsidian Studio) ── */
+/* ── One-piece headphones ─────────────────────────────── */
 
+/** AirPods Max: mesh canopy, headband arms, rectangular cups, Digital Crown. */
 function Max() {
   return (
-    <Svg w={92} h={88} material="aluminum" label="AirPods Max">
+    <Svg w={92} h={88} material="metal" label="AirPods Max">
       <g transform="translate(3 1)">
-        <path d="M18 47 V30 C18 15 29 5.5 43 5.5 C57 5.5 68 15 68 30 V47" fill="none" stroke="#C5CAD6" strokeWidth={4.2} strokeLinecap="round" />
-        <path d="M21 27 C22.4 15.4 31.4 9.4 43 9.4 C54.6 9.4 63.6 15.4 65 27 C60.6 20.4 53 16.8 43 16.8 C33 16.8 25.4 20.4 21 27 Z" fill="#F2F3F7" stroke="rgba(130,136,152,0.35)" strokeWidth={1} />
+        <path
+          d="M18 47 V30 C18 15 29 5.5 43 5.5 C57 5.5 68 15 68 30 V47"
+          fill="none"
+          stroke="var(--c-illo-metal-band)"
+          strokeWidth={4.2}
+          strokeLinecap="round"
+        />
+        <path
+          d="M21 27 C22.4 15.4 31.4 9.4 43 9.4 C54.6 9.4 63.6 15.4 65 27 C60.6 20.4 53 16.8 43 16.8 C33 16.8 25.4 20.4 21 27 Z"
+          fill="var(--c-illo-metal-canopy)"
+          stroke="var(--c-illo-metal-line)"
+          strokeWidth={1}
+        />
         <Body d={rrect(66.5, 37.5, 6.8, 6.2, 2.2)} />
-        <path d={rrect(24, 46, 8, 30, 4)} fill="#F4F5F8" stroke="rgba(120,126,142,0.28)" strokeWidth={1} />
-        <path d={rrect(54, 46, 8, 30, 4)} fill="#F4F5F8" stroke="rgba(120,126,142,0.28)" strokeWidth={1} />
+        <path
+          d={rrect(24, 46, 8, 30, 4)}
+          fill="var(--c-illo-metal-canopy)"
+          stroke="var(--c-illo-metal-line)"
+          strokeWidth={1}
+        />
+        <path
+          d={rrect(54, 46, 8, 30, 4)}
+          fill="var(--c-illo-metal-canopy)"
+          stroke="var(--c-illo-metal-line)"
+          strokeWidth={1}
+        />
         <Body d={rrect(7, 42, 21, 38, 9.5)} />
         <Body d={rrect(58, 42, 21, 38, 9.5)} />
-        <path d="M12 49 V72 M74 49 V72" stroke="#FFFFFF" strokeWidth={2} strokeLinecap="round" opacity={0.72} />
+        <SpecPath d="M12 49 V72 M74 49 V72" strokeWidth={2} />
       </g>
     </Svg>
   );
 }
 
+/** Beats Studio: wide headband and oval over-ear cups. */
 function StudioOverEar() {
   return (
-    <Svg w={92} h={88} material="obsidian" label="Beats Studio">
+    <Svg w={92} h={88} material="dark" label="Beats Studio">
       <g transform="translate(3 1)">
         <Body d="M11 50 C11 24 24.6 6 43 6 C61.4 6 75 24 75 50 L68.5 50 C68.5 28 58 13 43 13 C28 13 17.5 28 17.5 50 Z" />
-        <path d="M24 14.8 C30 10.6 36.5 9 43 9 C49.5 9 56 10.6 62 14.8" stroke="#FFFFFF" strokeWidth={1.6} strokeLinecap="round" fill="none" opacity={0.22} />
+        <SpecPath d="M24 14.8 C30 10.6 36.5 9 43 9 C49.5 9 56 10.6 62 14.8" strokeWidth={1.5} />
         <Body d={ellipse(26.5, 61, 5, 15)} />
         <Body d={ellipse(59.5, 61, 5, 15)} />
         <Body d={ellipse(16.5, 61, 12, 17)} />
@@ -378,11 +449,13 @@ function StudioOverEar() {
   );
 }
 
+/** Beats Solo: slimmer band with hinge seams and compact on-ear cups. */
 function SoloOnEar() {
   return (
-    <Svg w={92} h={88} material="obsidian" label="Beats Solo">
+    <Svg w={92} h={88} material="dark" label="Beats Solo">
       <g transform="translate(3 1)">
         <Body d="M14 52 C14 26 26.4 8 43 8 C59.6 8 72 26 72 52 L66.6 52 C66.6 30 57 14 43 14 C29 14 19.4 30 19.4 52 Z" />
+        <SpecPath d="M26 16 C31 12.2 37 10.6 43 10.6 C49 10.6 55 12.2 60 16" strokeWidth={1.4} />
         <DetailPath d="M17.2 38 H20.6 M65.4 38 H68.8" />
         <Body d={ellipse(25.4, 63, 4.2, 12)} />
         <Body d={ellipse(60.6, 63, 4.2, 12)} />
@@ -395,6 +468,7 @@ function SoloOnEar() {
   );
 }
 
+/** Beats Flex / BeatsX / Powerbeats wired: neckband cable, battery pods, tethered buds. */
 function Neckband() {
   const band = "M22 48 C22 64 30.4 76 43 76 C55.6 76 64 64 64 48";
   const bud = (cx: number, flip: boolean) => (
@@ -406,10 +480,10 @@ function Neckband() {
     </g>
   );
   return (
-    <Svg w={92} h={88} material="obsidian" label="Beats Earphones">
+    <Svg w={92} h={88} material="dark" label="Beats Earphones">
       <g transform="translate(3 1)">
-        <path d={band} fill="none" stroke="#30333B" strokeWidth={6.5} strokeLinecap="round" />
-        <path d={band} fill="none" stroke="#18191E" strokeWidth={3.5} strokeLinecap="round" />
+        <path d={band} fill="none" stroke="var(--c-illo-dark-band-outer)" strokeWidth={6.5} strokeLinecap="round" />
+        <path d={band} fill="none" stroke="var(--c-illo-dark-band-inner)" strokeWidth={3.5} strokeLinecap="round" />
         <DetailPath d="M22 30 V20 M64 30 V20" />
         <Body d={rrect(17.5, 29, 9, 21, 4.5)} />
         <Body d={rrect(59.5, 29, 9, 21, 4.5)} />
@@ -424,28 +498,6 @@ function Neckband() {
 /* ── Public API ───────────────────────────────────────── */
 
 export function DeviceArt({ family, part, led }: { family: ArtFamily; part: Part; led?: boolean }) {
-  // Photorealistic porcelain studio renders for AirPods Pro (1 / 2 / 3)
-  if (family === "airpods_pro") {
-    if (part === "case" || part === "single") {
-      return (
-        <img
-          src="/assets/airpods_pro_case.png"
-          alt="Charging case"
-          draggable={false}
-          className="h-[58px] w-auto object-contain studio-hardware-drop"
-        />
-      );
-    }
-    return (
-      <img
-        src={part === "right" ? "/assets/airpods_pro_right.png" : "/assets/airpods_pro_left.png"}
-        alt={part === "right" ? "Right earbud" : "Left earbud"}
-        draggable={false}
-        className="h-[68px] w-auto object-contain studio-hardware-drop"
-      />
-    );
-  }
-
   switch (family) {
     case "airpods_max":
       return <Max />;
@@ -467,6 +519,8 @@ export function DeviceArt({ family, part, led }: { family: ArtFamily; part: Part
       return <ClassicBud mirror={mirror} />;
     case "airpods_open":
       return <OpenBud mirror={mirror} />;
+    case "airpods_pro":
+      return <ProBud mirror={mirror} />;
     case "beats_fit":
       return <FitBud mirror={mirror} />;
     case "beats_buds":
