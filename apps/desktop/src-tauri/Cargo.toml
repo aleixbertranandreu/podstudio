@@ -3,7 +3,7 @@ name = "podstudio-desktop"
 version = "2.0.0"
 edition = "2021"
 license = "MIT"
-description = "PodStudio v2 — Native Apple AirPods & Beats Control Center for Linux and Windows"
+description = "PodStudio desktop app for AirPods and Beats on Linux and Windows"
 
 [lib]
 name = "podstudio_desktop_lib"
