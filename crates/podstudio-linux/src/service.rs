@@ -75,6 +75,10 @@ struct SharedState {
     pending_codec: Option<String>,
     /// The user connected from the app: they're looking at it, no pop-up needed.
     popup_quiet_until: f64,
+    /// The headphones just connected by themselves, so the case was opened: show the
+    /// pop-up as soon as they report their battery, until this time.
+    popup_due_until: f64,
+    seen_disconnected: bool,
 }
 
 impl SharedState {
@@ -228,6 +232,8 @@ impl LinuxPodStudioService {
             pending_mic: None,
             pending_codec: None,
             popup_quiet_until: 0.0,
+            popup_due_until: 0.0,
+            seen_disconnected: false,
         }));
 
         let svc = Arc::new(Self {
@@ -386,6 +392,7 @@ impl LinuxPodStudioService {
             platform: "linux".into(),
             driver_status: DriverStatus::NativeLinuxL2cap,
             features: PlatformFeatures {
+                nearby: bluez::has_low_energy(),
                 controls: true,
                 connect: true,
                 microphone: true,
@@ -441,7 +448,8 @@ impl LinuxPodStudioService {
 
     fn wants_scan(&self) -> bool {
         let s = self.shared.lock().unwrap();
-        s.cfg.ble_open_lid_popup
+        bluez::has_low_energy()
+            && s.cfg.ble_open_lid_popup
             && !self.connecting.load(Ordering::Relaxed)
             && !s.devices.is_empty()
             && !s.devices.iter().any(|d| d.connected)
@@ -543,24 +551,33 @@ impl LinuxPodStudioService {
                         notify_low = Some((name, min_b));
                     } else if min_b > threshold.saturating_add(5) {
                         s.warned_low_bat = false;
+                        let now = now_ts();
+                        // Already connected when we started: nobody opened anything.
+                        if s.seen_disconnected && now >= s.popup_quiet_until {
+                            s.popup_due_until = now + 20.0;
+                        }
                     }
                 }
             }
 
+            let now = now_ts();
+            let reported = st.left.available || st.right.available;
+            let due = reported && now < s.popup_due_until;
             // The case reports its battery only while it's open.
-            if let Some(dev) = active_dev.filter(|_| st.case.available && !s.aap_state.case.available) {
-                let now = now_ts();
-                if s.cfg.ble_open_lid_popup
-                    && now >= s.popup_quiet_until
-                    && s.lid_detector.trigger(now)
-                {
-                    popup = Some(opened_case(&dev, &st, now));
+            let opened = st.case.available && !s.aap_state.case.available;
+            if let Some(dev) = active_dev.filter(|_| due || opened) {
+                s.popup_due_until = 0.0;
+                let recent = !s.lid_detector.trigger(now);
+                if s.cfg.ble_open_lid_popup && now >= s.popup_quiet_until && (due || !recent) {
+                    popup = Some((dev, now));
                 }
             }
 
             s.aap_state = st;
         }
-        if let Some(ev) = popup {
+        if let Some((dev, now)) = popup {
+            // The snapshot knows the last level of whatever isn't reporting now.
+            let ev = opened_case(&dev, &self.snapshot().aap, now);
             let _ = self.events.send(PodStudioEvent::OpenLidPopup(ev));
         }
 
@@ -622,7 +639,8 @@ impl LinuxPodStudioService {
                     }
                     s.set_audio(au.clone());
                     let last_a2dp = s.last_a2dp.get(&au.card_name).cloned();
-                    (newly, newly && s.cfg.notifications, last_a2dp)
+                    let popup = s.cfg.ble_open_lid_popup && s.popup_due_until > 0.0;
+                    (newly, newly && s.cfg.notifications && !popup, last_a2dp)
                 };
                 if newly {
                     self.rt_handle.spawn(restore_stereo(
@@ -664,6 +682,8 @@ impl LinuxPodStudioService {
         {
             let mut s = self.shared.lock().unwrap();
             s.prev_connected = false;
+            s.seen_disconnected = true;
+            s.popup_due_until = 0.0;
             s.prev_in_ear_count = None;
             s.paused_players.clear();
             s.audio = AudioStatus {
@@ -1383,6 +1403,32 @@ mod tests {
         }
         svc.on_aap_state(open);
         assert_eq!(popups(), 0);
+    }
+
+    #[test]
+    fn connecting_by_themselves_shows_the_popup() {
+        let (_rt, svc) = service(true);
+        let mut rx = svc.events.subscribe();
+        svc.shared.lock().unwrap().remember_case(MAC, 40);
+        svc.shared.lock().unwrap().popup_due_until = now_ts() + 20.0;
+
+        // Linked, but no levels yet.
+        svc.on_aap_state(AAPState::default());
+        let buds = AAPState {
+            left: BatteryInfo::from_ble_nibble(9, false),
+            ..Default::default()
+        };
+        svc.on_aap_state(buds.clone());
+        svc.on_aap_state(buds);
+        let mut shown = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            if let PodStudioEvent::OpenLidPopup(ev) = ev {
+                shown.push(ev);
+            }
+        }
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].connected);
+        assert_eq!(shown[0].case_bat.level, Some(40));
     }
 
     #[test]

@@ -592,6 +592,8 @@ pub struct PlatformFeatures {
     /// Codec choice and "keep stereo during calls".
     pub codec: bool,
     pub equalizer: bool,
+    /// Broadcasts from headphones that aren't connected can be received.
+    pub nearby: bool,
     /// Low battery notifications.
     pub notifications: bool,
     pub beta: bool,

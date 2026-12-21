@@ -354,6 +354,7 @@ export function makeDemoSnapshot(
     platform: "linux",
     driver_status: "native_linux_l2cap",
     features: {
+      nearby: true,
       controls: true,
       connect: true,
       microphone: true,
@@ -515,6 +516,7 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
     snap.platform = "windows";
     snap.driver_status = "windows_ble_only";
     snap.features = {
+      nearby: true,
       controls: false,
       connect: false,
       microphone: false,

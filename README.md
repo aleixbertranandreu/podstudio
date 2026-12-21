@@ -76,7 +76,8 @@ Download from [Releases](https://github.com/aleixbertranandreu/podstudio/release
 | **Windows 10 / 11** | `.msi` or `-setup.exe`. Not signed yet, so SmartScreen warns you |
 
 You need BlueZ and PipeWire on Linux. For Hyprland and other tiling compositors, see
-[docs/hyprland.md](docs/hyprland.md) for window rules, the Waybar module and autostart.
+[docs/hyprland.md](docs/hyprland.md) for window rules, the Waybar module and autostart. If the case pop-up
+only shows after connecting, see [docs/bluetooth.md](docs/bluetooth.md).
 
 ```sh
 podstudio status          # JSON for Waybar

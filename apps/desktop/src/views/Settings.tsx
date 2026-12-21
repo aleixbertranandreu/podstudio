@@ -290,7 +290,7 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPo
             onChange={(theme) => dispatch({ action: "set_theme", theme })}
           />
         </Row>
-        <Row label={t.popup}>
+        <Row label={t.popup} detail={!features.nearby && t.popupNoLe}>
           {device && (
             <Button variant="plain" size="sm" onClick={onPreviewPopup}>
               {t.preview}
