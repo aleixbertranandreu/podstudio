@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PodStudio Pro · License</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <div class="mark" aria-hidden="true"><span></span></div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <h1>Lost your license key?</h1>
+        <p>Enter the email you used to buy PodStudio Pro and we'll send your key again.</p>
+      </div>
+      <form id="form" class="card">
+        <div class="row">
+          <input id="email" type="email" required autocomplete="email" placeholder="you@example.com" aria-label="Purchase email" />
+          <button class="btn primary" type="submit">Send key</button>
+        </div>
+        <p id="status" class="small" role="status"></p>
+      </form>
+    </main>
+
+    <script type="module" src="/recover.js"></script>
+  </body>
+</html>
