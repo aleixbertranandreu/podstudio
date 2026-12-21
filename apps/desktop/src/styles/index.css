@@ -41,8 +41,8 @@
 }
 
 :root {
-  --r-shell: 12px;
-  --r-group: 10px;
+  --r-shell: 20px;
+  --r-group: 14px;
   --r-control: 8px;
 }
 
@@ -76,6 +76,11 @@
   --c-illo-shade: #1f1f22;
   --c-illo-line: rgba(255, 255, 255, 0.62);
   --c-illo-detail: rgba(255, 255, 255, 0.28);
+  --c-vol-track: rgba(255, 255, 255, 0.13);
+  --c-vol-fill: rgba(255, 255, 255, 0.96);
+  --c-vol-icon-filled: rgba(28, 28, 30, 0.86);
+  --c-vol-icon-empty: rgba(255, 255, 255, 0.56);
+  --c-studio-shadow: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.44));
 }
 
 .theme-light {
@@ -100,6 +105,11 @@
   --c-illo-shade: #e9e9ec;
   --c-illo-line: rgba(25, 25, 27, 0.6);
   --c-illo-detail: rgba(25, 25, 27, 0.24);
+  --c-vol-track: rgba(0, 0, 0, 0.085);
+  --c-vol-fill: #ffffff;
+  --c-vol-icon-filled: rgba(25, 25, 27, 0.82);
+  --c-vol-icon-empty: rgba(25, 25, 27, 0.48);
+  --c-studio-shadow: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.18));
 }
 
 /* Windows applies Acrylic behind the webview: let it show through. */
@@ -157,6 +167,22 @@
   border: 1px solid var(--c-edge);
   border-radius: var(--r-shell);
   color: var(--c-fg);
+}
+
+.cc-tile {
+  background: var(--c-raised);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-group);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.vol-capsule {
+  background: var(--c-vol-track);
+  border: 1px solid var(--c-line);
+}
+
+.studio-hardware-drop {
+  filter: var(--c-studio-shadow);
 }
 
 .scroll {

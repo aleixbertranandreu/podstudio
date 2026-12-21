@@ -166,15 +166,25 @@ fn main() -> ExitCode {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
 
     match cmd {
-        "status" => {
+        "status" | "--status" => {
             print_waybar_status();
             ExitCode::SUCCESS
         }
-        "toggle" => {
+        "toggle" | "--toggle" => {
             if send_ipc(&json!({ "action": "toggle_popover" })).is_some() {
+                return ExitCode::SUCCESS;
+            }
+            // Auto-launch the desktop app if it isn't running yet
+            let spawned = std::process::Command::new("podstudio-desktop")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .is_ok();
+            if spawned {
                 ExitCode::SUCCESS
             } else {
-                eprintln!("PodStudio desktop app is not running");
+                eprintln!("PodStudio desktop app is not running and podstudio-desktop was not found in PATH");
                 ExitCode::FAILURE
             }
         }
@@ -182,11 +192,26 @@ fn main() -> ExitCode {
         "transparency" | "trans" => dispatch_mode(MODE_TRANSPARENCY),
         "adaptive" => dispatch_mode(MODE_ADAPTIVE),
         "off" => dispatch_mode(MODE_OFF),
-        "cycle" => {
+        "cycle" | "--cycle-mode" => {
             if send_ipc(&json!({ "action": "cycle_mode" }))
                 .and_then(|r| r.get("ok").and_then(Value::as_bool))
                 .unwrap_or(false)
             {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        "quick-connect" | "--quick-connect" => {
+            let connected = read_snapshot()
+                .and_then(|s| s.device)
+                .map(|d| d.connected)
+                .unwrap_or(false);
+            let action = if connected { "disconnect" } else { "connect" };
+            let ok = send_ipc(&json!({ "action": action, "mac": null }))
+                .and_then(|r| r.get("ok").and_then(Value::as_bool))
+                .unwrap_or(false);
+            if ok {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
