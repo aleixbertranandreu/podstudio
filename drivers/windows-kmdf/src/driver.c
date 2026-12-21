@@ -7,6 +7,7 @@ Abstract:
     symbolic link (`\\.\PodStudioAAP`), and device queues.
 --*/
 
+#include <initguid.h>
 #include "driver.h"
 
 #ifdef ALLOC_PRAGMA
