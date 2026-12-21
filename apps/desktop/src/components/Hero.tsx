@@ -69,7 +69,7 @@ function BatteryCapsule({ info, live }: { info: BatteryInfo; live: boolean }) {
   );
 }
 
-/** Hardware silhouette and per-part battery readout. */
+/** Hardware picture and per-part battery readout. */
 export function Hero({
   family,
   live,
@@ -99,7 +99,7 @@ export function Hero({
             <div
               className={cx(
                 "flex items-end justify-center transition-opacity duration-200",
-                single ? "h-[88px]" : "h-[70px]",
+                single ? "h-[92px]" : "h-[74px]",
                 present ? "opacity-100" : "opacity-45"
               )}
             >

@@ -44,5 +44,5 @@ Two rules that prevent real bugs:
 - Only show controls the backend supports. Add a flag to `PlatformFeatures` instead of
   showing a disabled control.
 
-Don't add product photos, logos or other artwork from Apple or Beats. The illustrations
-are drawn in `apps/desktop/src/components/DeviceArt.tsx`.
+Don't add product photos, logos or other artwork from Apple or Beats. The pictures of the
+headphones are renders of our own models. See [art/README.md](art/README.md).
