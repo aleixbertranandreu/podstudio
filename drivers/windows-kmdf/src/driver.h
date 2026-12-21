@@ -98,6 +98,13 @@ NTSTATUS PodStudioL2capSend(
     _In_ ULONG Length
 );
 
+NTSTATUS PodStudioL2capRecv(
+    _In_ PPODSTUDIO_DEVICE_CONTEXT DevCtx,
+    _Out_writes_bytes_to_(Length, *BytesRead) PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesRead
+);
+
 VOID PodStudioL2capIndicationCallback(
     _In_ PVOID Context,
     _In_ INDICATION_CODE Indication,
