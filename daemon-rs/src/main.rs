@@ -228,7 +228,7 @@ impl Daemon {
         if let Some(dev) = dev_opt {
             if dev.connected {
                 let au = system::get_audio_status(&dev.mac);
-                let notify_conn = {
+                let (want_popup, want_notify) = {
                     let mut s = self.shared.lock().unwrap();
                     let newly = !s.prev_connected;
                     s.prev_connected = true;
@@ -236,17 +236,23 @@ impl Daemon {
                         s.warned_low_bat = false;
                     }
                     s.audio = au.clone();
-                    newly && s.cfg.notifications
+                    (newly && s.cfg.auto_popup, newly && !s.cfg.auto_popup && s.cfg.notifications)
                 };
-                if notify_conn {
-                    system::notify(&dev.display_name(), &format!("Connected · {}", au.codec_label()));
-                }
                 let mut aap = self.aap.lock().unwrap();
                 if aap.mac() != Some(dev.mac.as_str()) {
                     aap.start(&dev.mac);
                 }
                 drop(aap);
                 self.write_state();
+                if want_popup {
+                    // Slight delay lets AAP populate L/R batteries before popover renders
+                    thread::spawn(|| {
+                        thread::sleep(Duration::from_millis(650));
+                        system::launch_auto_popup();
+                    });
+                } else if want_notify {
+                    system::notify(&dev.display_name(), &format!("Connected · {}", au.codec_label()));
+                }
                 return;
             }
         }
@@ -403,6 +409,27 @@ impl Daemon {
                 }
                 self.write_state();
                 json!({ "ok": true })
+            }
+            "set_auto_popup" => {
+                let on = cmd.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                {
+                    let mut s = self.shared.lock().unwrap();
+                    s.cfg.auto_popup = on;
+                    system::save_config(&s.cfg);
+                }
+                self.write_state();
+                json!({ "ok": true })
+            }
+            "set_theme" => {
+                let raw = cmd.get("theme").and_then(Value::as_str).unwrap_or("dark");
+                let clean = if raw.eq_ignore_ascii_case("light") { "light" } else { "dark" };
+                {
+                    let mut s = self.shared.lock().unwrap();
+                    s.cfg.theme = clean.to_string();
+                    system::save_config(&s.cfg);
+                }
+                self.write_state();
+                json!({ "ok": true, "state": self.build_snapshot() })
             }
             "set_codec" => {
                 let prof = cmd.get("profile").and_then(Value::as_str).unwrap_or("a2dp-sink");
