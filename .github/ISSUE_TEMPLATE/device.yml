@@ -1,0 +1,22 @@
+name: Device report
+description: Tell us how your model behaves, working or not
+labels: [device]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Model and firmware
+      placeholder: Beats Fit Pro, 6F21
+    validations: { required: true }
+  - type: textarea
+    id: works
+    attributes:
+      label: What works and what doesn't?
+      description: Battery, noise control modes, ear detection, settings, pop-up…
+    validations: { required: true }
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Settings → Diagnostics → Copy report.
+      render: text
