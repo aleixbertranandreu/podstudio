@@ -1,13 +1,9 @@
-__pycache__/
-*.pyc
-*.pyo
 .DS_Store
 *.log
 target/
-apps/desktop/node_modules/
+apps/desktop/node_modules
 apps/desktop/dist/
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
-daemon-rs/target/
 drivers/windows-kmdf/x64/
 drivers/windows-kmdf/packages/
