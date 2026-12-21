@@ -14,17 +14,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
-      - name: Verify WDK availability and build KMDF driver
+      - uses: NuGet/setup-nuget@v2
+      - name: Restore official Microsoft WDK & SDK NuGet packages
         shell: pwsh
-        run: |
-          $wdk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName "km\bthddi.h") }
-          if (-not $wdk) {
-            Write-Host "Installing Windows Driver Kit (WDK) via winget..."
-            winget install --id Microsoft.WindowsWDK --accept-package-agreements --accept-source-agreements --silent
-          }
-          msbuild drivers/windows-kmdf/PodStudioAAP.vcxproj /p:Configuration=Release /p:Platform=x64 /m
+        run: nuget restore drivers\windows-kmdf\packages.config -PackagesDirectory drivers\windows-kmdf\packages
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build PodStudioAAP.sys (KMDF x64 Release)
+        shell: pwsh
+        run: msbuild drivers\windows-kmdf\PodStudioAAP.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SpectreMitigation=false /m
       - name: Upload KMDF driver package
         uses: actions/upload-artifact@v4
         with:

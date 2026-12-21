@@ -5,13 +5,11 @@ edition.workspace = true
 license.workspace = true
 description = "Native Linux D-Bus (BlueZ/BLE/MPRIS2), L2CAP PSM 0x1001, and PipeWire backend for PodStudio"
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 podstudio-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 futures-util = "0.3"
