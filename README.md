@@ -1,62 +1,74 @@
 <div align="center">
 
-<img src="docs/hero-banner.png" alt="PodStudio v2 — Apple AirPods & Beats Control Center for Linux & Windows" width="100%" />
+<img src="docs/hero-banner.png" alt="PodStudio: AirPods and Beats on Linux and Windows" width="100%" />
 
-# PodStudio v2
+# PodStudio
 
-**Reverse-engineered Apple AirPods & Beats Control Center for Linux & Windows.**  
-*Native Rust AAP + BLE Continuity `0x004C` engine · Tauri v2 120fps Spring UI · Windows KMDF L2CAP Driver*
+**Your AirPods and Beats, at home on Linux and Windows.**
 
-[![PodStudio v2 CI](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml/badge.svg?branch=v2)](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml)
-[![Windows KMDF Driver](https://github.com/aleixbertranandreu/podstudio/actions/workflows/windows-driver.yml/badge.svg?branch=v2)](https://github.com/aleixbertranandreu/podstudio/actions/workflows/windows-driver.yml)
-[![Rust](https://img.shields.io/badge/Core-Rust_Workspace-orange?logo=rust&logoColor=white)](Cargo.toml)
-[![Tauri v2](https://img.shields.io/badge/UI-Tauri_v2_·_120fps-24C8DB?logo=tauri&logoColor=white)](apps/desktop)
-[![License: MIT](https://img.shields.io/badge/Core_License-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml/badge.svg?branch=v2)](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml)
+[![Windows driver](https://github.com/aleixbertranandreu/podstudio/actions/workflows/windows-driver.yml/badge.svg?branch=v2)](https://github.com/aleixbertranandreu/podstudio/actions/workflows/windows-driver.yml)
+[![License: MIT](https://img.shields.io/badge/core-MIT-blue.svg)](LICENSE)
 
 </div>
 
----
-
-## Visual Tour (Retina 2x Captures)
+PodStudio is a small native app that gives AirPods and Beats what they have on an
+iPhone: battery for each bud and the case, noise control, ear detection with
+auto-pause, a pop-up when you open the case, and every setting your model supports.
+It lives in the tray, follows your system's light or dark theme, and stays out of the
+way.
 
 <div align="center">
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/v2/preview-dark.png" width="240" alt="PodStudio v2 Dark Mode — AirPods Pro 3" /><br/>
-      <sub><b>AirPods Pro 3 · Dark Mode</b><br/>L/Case/R batteries, ANC/Adaptive, AAC</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/v2/preview-light.png" width="240" alt="PodStudio v2 Light Mode — Porcelain" /><br/>
-      <sub><b>Sequoia Porcelain · Light Mode</b><br/>Auto OS-sync Dark / Light / Auto</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/v2/open-lid-popup.png" width="240" alt="iOS Open-Lid BLE Proximity Pop-up" /><br/>
-      <sub><b>iOS-Style Open-Lid Pop-up</b><br/>BLE Continuity 0x004C proximity trigger</sub>
-    </td>
+    <td align="center"><img src="docs/v2/preview-dark.png" width="260" alt="AirPods Pro 3 in dark mode" /></td>
+    <td align="center"><img src="docs/v2/preview-light.png" width="260" alt="AirPods 4 in light mode" /></td>
+    <td align="center"><img src="docs/v2/open-lid-popup.png" width="240" alt="Pop-up when the case opens" /></td>
   </tr>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/v2/airpods-max.png" width="240" alt="AirPods Max Adaptive Capability UI" /><br/>
-      <sub><b>AirPods Max (USB-C)</b><br/>Single battery · 3-mode ANC · Digital Crown</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/v2/beats-fit-pro.png" width="240" alt="Beats Fit Pro Capability UI" /><br/>
-      <sub><b>Beats Fit Pro</b><br/>Obsidian studio assets · Capability-aware</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/v2/settings-dark.png" width="240" alt="PodStudio v2 Settings & Pro Lab" /><br/>
-      <sub><b>Settings &amp; Pro Studio Lab</b><br/>Rename 0x1A · Head Tracking IMU · 5-Band EQ</sub>
-    </td>
+    <td align="center"><img src="docs/v2/airpods-max.png" width="260" alt="AirPods Max" /></td>
+    <td align="center"><img src="docs/v2/beats-fit-pro.png" width="260" alt="Beats Fit Pro in light mode" /></td>
+    <td align="center"><img src="docs/v2/pro-light.png" width="260" alt="PodStudio Pro page during the trial" /></td>
   </tr>
 </table>
 </div>
 
+## Install
+
+Download the latest build from [Releases](https://github.com/aleixbertranandreu/podstudio/releases):
+
+| | |
+| --- | --- |
+| **Windows 10 / 11** | `.msi` or `-setup.exe` |
+| **Linux** | `.AppImage`, `.deb` or `.rpm`, plus the `podstudio` CLI |
+
+On Hyprland and other tiling compositors, see [docs/hyprland.md](docs/hyprland.md)
+for the window rules, the Waybar module and autostart.
+
+## Free and Pro
+
+Everything you need day to day is free. **PodStudio Pro** is a one-time purchase
+that covers every 2.x release, and every install starts with a 30-day Pro trial,
+no account needed.
+
+| | Free | Pro |
+| --- | :---: | :---: |
+| Linux: battery, noise control, ear detection, every device setting | ✓ | ✓ |
+| Windows: battery, open-lid pop-up, ear detection, volume and mic | ✓ | ✓ |
+| Tray, light and dark themes, Waybar CLI | ✓ | ✓ |
+| Windows: noise control and device settings (PodStudio driver) | | ✓ |
+| Equalizer | | ✓ |
+| Head tracking and OpenTrack output | | ✓ |
+| Conversation boost | | ✓ |
+
+Licenses are verified offline; PodStudio never phones home. How sales and licenses
+work: [docs/selling.md](docs/selling.md).
+
 ---
 
-## Complete Apple & Beats Ecosystem (26 Models)
+## Supported devices
 
-`podstudio-core` maps Bluetooth Product IDs (`VID 0x004C`) and Apple Continuity BLE Model IDs to an exact **`DeviceCapabilities`** matrix so the interface automatically adapts per headphone — hiding unavailable features (such as Adaptive on AirPods Max/Beats, or Noise Control on open-ear AirPods 1–4):
+`podstudio-core` maps each Bluetooth product id to what that model can do, and the app only shows the controls your device supports.
 
 | Family | Supported Models (`PID`) | Capabilities |
 |---|---|---|
@@ -68,9 +80,9 @@
 
 ---
 
-## Reverse-Engineered Wire Protocol (`podstudio-core`)
+## Protocol
 
-PodStudio speaks native **Apple Accessory Protocol (AAP / AACP)** over Bluetooth Classic L2CAP **`PSM 0x1001`** and decodes **Apple Continuity BLE (`Company ID 0x004C`, Type `0x07`)** proximity advertisements without root privileges:
+PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP `PSM 0x1001`, and reads Apple Continuity BLE advertisements (`0x004C`, type `0x07`) without root:
 
 | Transport | Opcode / ID | Function |
 |---|---|---|
@@ -87,13 +99,13 @@ PodStudio speaks native **Apple Accessory Protocol (AAP / AACP)** over Bluetooth
 
 ---
 
-## Cross-Platform Architecture
+## Architecture
 
 ```mermaid
 flowchart TB
-    UI["Tauri v2 Desktop App (React + Motion 120fps Springs)<br/>Control Center Popover (<16ms) · iOS Open-Lid Pop-up · Native Tray"]
-    CLI["podstudio-cli (<5ms)<br/>Waybar JSON · Hyprland Keybinds · Headless Daemon"]
-    CORE["podstudio-core (OS-Agnostic Rust Crate)<br/>26-Model Matrix · AAP Codec · BLE 0x004C · OpenTrack UDP · Entitlements"]
+    UI["Tauri v2 desktop app (React)<br/>Tray popover · Open-lid pop-up"]
+    CLI["podstudio CLI<br/>Waybar JSON · keybinds · headless daemon"]
+    CORE["podstudio-core (platform-independent Rust)<br/>Model matrix · AAP codec · BLE 0x004C · OpenTrack · Licensing"]
 
     subgraph LINUX["Linux (Zero Driver · Zero Polling)"]
         L_DBUS["zbus Native D-Bus<br/>BlueZ Signals · BLE 0x004C · MPRIS2"]
@@ -115,42 +127,40 @@ flowchart TB
 
 ---
 
-## Open-Core Commercial Model (Free vs Pro)
+## Building from source
 
-| Feature | PodStudio Free (MIT Open-Source) | PodStudio Pro |
-|---|:---:|:---:|
-| Linux Full Native AAP (`L2CAP 0x1001`) + Zero-Polling D-Bus | ✓ | ✓ |
-| Windows Driverless Mode (BLE `0x004C`, Battery, Open-Lid Pop-up, WASAPI, SMTC) | ✓ | ✓ |
-| Dark / Light / Auto Sequoia UI + Multi-Model Studio Assets + Tray + Waybar CLI | ✓ | ✓ |
-| 1-Click WHQL-Signed Windows KMDF L2CAP Driver (`PodStudioAAP.sys` — Full ANC/AAP) | Manual Dev Build | ✓ |
-| Live 3D Head-Tracking IMU (`0x17`) + OpenTrack 6-DOF UDP Bridge | — | ✓ |
-| 5-Band Studio EQ + Custom Transparency & Conversation Boost (`0x53`) | — | ✓ |
-| Automatic Delta Updates | — | ✓ |
-
----
-
-## Building from Source
-
-### 1. Rust Workspace (Core, Linux, Windows, CLI)
-```bash
+```sh
+# Rust workspace: core, Linux and Windows backends, CLI, license tool
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build --release -p podstudio-cli
-```
 
-### 2. Tauri v2 Desktop App
-```bash
+# Desktop app (Linux needs webkit2gtk-4.1)
 cd apps/desktop
 npm install
-npm run build        # TypeScript + Vite production bundle
-npm run tauri dev    # Launch native desktop app (Linux requires webkit2gtk4.1-devel)
+npm run tauri dev
 ```
 
-### 3. Windows KMDF Driver (`drivers/windows-kmdf`)
-See [drivers/windows-kmdf/README.md](drivers/windows-kmdf/README.md) for local WDK MSBuild instructions, test-signing setup, and Microsoft Partner Center WHQL signing flow.
+Append `?tier=trial`, `?device=airpods_max`, `?theme=light` or `?view=settings` to the
+Vite dev URL to preview any state in a browser.
 
----
+The Windows driver lives in [drivers/windows-kmdf](drivers/windows-kmdf/README.md).
+Releases, signing and store submissions are covered in [docs/releasing.md](docs/releasing.md).
+
+## Repository
+
+| Path | |
+| --- | --- |
+| `crates/podstudio-core` | Model matrix, AAP and BLE codecs, licensing |
+| `crates/podstudio-linux` | BlueZ, L2CAP, PipeWire and MPRIS backend |
+| `crates/podstudio-windows` | WinRT BLE, WASAPI, SMTC and driver bridge |
+| `crates/podstudio-cli` | `podstudio` command and Waybar module |
+| `crates/podstudio-license-tool` | Key generation and manual license issuing |
+| `apps/desktop` | Tauri app |
+| `drivers/windows-kmdf` | L2CAP driver for full control on Windows |
+| `services/license` | License issuer for Stripe checkouts |
 
 ## License
 
-Core workspace crates (`podstudio-core`, `podstudio-linux`, `podstudio-windows`, `podstudio-cli`) and base UI are licensed under the [MIT License](LICENSE).
+The Rust crates and the app's source are [MIT](LICENSE) licensed. PodStudio Pro
+licenses unlock the Pro features in official builds. PodStudio is not affiliated
+with Apple or Beats.
