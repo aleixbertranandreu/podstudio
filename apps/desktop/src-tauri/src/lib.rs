@@ -360,8 +360,8 @@ pub fn run() {
                             podstudio_linux::PodStudioEvent::OpenLidPopup(ble) => {
                                 let _ = app_ev.emit("podstudio://open-lid", &ble);
                                 if let Some(w) = app_ev.get_webview_window("popup") {
+                                    // No focus: it may appear while you type.
                                     let _ = w.show();
-                                    let _ = w.set_focus();
                                 }
                             }
                             podstudio_linux::PodStudioEvent::MicTest(prog) => {
@@ -411,8 +411,8 @@ pub fn run() {
                             podstudio_windows::PodStudioWinEvent::OpenLidPopup(ble) => {
                                 let _ = app_ev.emit("podstudio://open-lid", &ble);
                                 if let Some(w) = app_ev.get_webview_window("popup") {
+                                    // No focus: it may appear while you type.
                                     let _ = w.show();
-                                    let _ = w.set_focus();
                                 }
                             }
                         }

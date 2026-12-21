@@ -103,6 +103,7 @@ export interface BTDevice {
 export interface AudioStatus {
   card_name: string;
   active_profile: string;
+  mic_on_headphones: boolean;
   available_profiles: string[];
   codecs: { profile: string; label: string }[];
   sink_name: string;
@@ -165,6 +166,7 @@ export interface BleProximityEvent {
   left_in_ear: boolean;
   right_in_ear: boolean;
   is_pairing_mode: boolean;
+  connected: boolean;
   timestamp: number;
 }
 

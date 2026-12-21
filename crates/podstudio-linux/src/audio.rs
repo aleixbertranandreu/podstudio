@@ -33,17 +33,18 @@ fn parse_volume_pct(obj: &Value) -> u8 {
     }
 }
 
+const AUTOSWITCH: &str = "bluetooth.autoswitch-to-headset-profile";
+
 pub fn get_autoswitch_headset() -> bool {
-    let (rc, out) = run_cmd("wpctl", &["settings"]);
-    if rc != 0 {
-        return false;
-    }
-    for line in out.lines() {
-        if line.contains("bluetooth.autoswitch-to-headset-profile") {
-            return line.to_ascii_lowercase().contains("true");
-        }
-    }
-    false
+    let (rc, out) = run_cmd("wpctl", &["settings", AUTOSWITCH]);
+    rc == 0 && is_setting_on(&out)
+}
+
+/// `out` looks like "Value: true (Saved: false)".
+fn is_setting_on(out: &str) -> bool {
+    out.lines()
+        .find_map(|l| l.trim().strip_prefix("Value:"))
+        .is_some_and(|v| v.trim_start().starts_with("true"))
 }
 
 pub fn set_autoswitch_headset(enabled: bool) -> bool {
@@ -53,7 +54,7 @@ pub fn set_autoswitch_headset(enabled: bool) -> bool {
         &[
             "settings",
             "--save",
-            "bluetooth.autoswitch-to-headset-profile",
+            AUTOSWITCH,
             val,
         ],
     );
@@ -140,10 +141,9 @@ pub fn get_audio_status(mac: &str) -> AudioStatus {
                     au.is_default_source = name == def_src;
                     au.mic_muted = s.get("mute").and_then(Value::as_bool).unwrap_or(false);
                     au.mic_volume_pct = parse_volume_pct(s);
-                } else if au.laptop_source_name.is_empty() && name.starts_with("alsa_input.") {
-                    au.laptop_source_name = name.to_string();
                 }
             }
+            au.laptop_source_name = computer_mic(&sources, &def_src);
             if au.source_name.is_empty() {
                 for s in &sources {
                     let name = s.get("name").and_then(Value::as_str).unwrap_or("");
@@ -157,7 +157,36 @@ pub fn get_audio_status(mac: &str) -> AudioStatus {
         }
     }
 
+    au.mic_on_headphones = au.in_mic_profile();
     au
+}
+
+/// The computer's own microphone: the one in use, or else the first that has
+/// something plugged in. Skips Bluetooth, monitors and empty jacks.
+fn computer_mic(sources: &[Value], default: &str) -> String {
+    let name = |s: &Value| s.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+    let usable: Vec<&Value> = sources
+        .iter()
+        .filter(|s| {
+            let n = name(s);
+            !n.starts_with("bluez") && !n.ends_with(".monitor") && !n.is_empty()
+        })
+        .collect();
+    let plugged = |s: &Value| {
+        let active = s.get("active_port").and_then(Value::as_str);
+        let ports = s.get("ports").and_then(Value::as_array);
+        !ports.into_iter().flatten().any(|p| {
+            p.get("name").and_then(Value::as_str) == active
+                && p.get("availability").and_then(Value::as_str) == Some("not available")
+        })
+    };
+    usable
+        .iter()
+        .find(|s| name(s) == default)
+        .or_else(|| usable.iter().find(|s| plugged(s)))
+        .or(usable.first())
+        .map(|s| name(s))
+        .unwrap_or_default()
 }
 
 pub fn set_card_profile(card_name: &str, profile: &str) -> bool {
@@ -233,53 +262,72 @@ pub fn change_codec(mac: &str, profile: &str) -> bool {
     if !set_card_profile(&before.card_name, profile) {
         return false;
     }
-    for _ in 0..20 {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        let now = get_audio_status(mac);
-        if now.active_profile == profile && !now.sink_name.is_empty() {
-            if before.is_default_sink {
-                set_default_sink(&now.sink_name);
-            }
-            if !before.in_mic_profile() && !before.sink_name.is_empty() {
-                hold_volume(&now.sink_name, before.volume_pct);
-            }
-            return true;
+    // Usually two seconds or so.
+    let ready = |a: &AudioStatus| a.active_profile == profile && !a.sink_name.is_empty();
+    let Some(now) = (0..3).find_map(|_| wait_for(mac, ready)) else {
+        // Refused, and maybe left in call mode: go back to how it was.
+        if get_audio_status(mac).in_mic_profile() && !before.in_mic_profile() {
+            let _ = use_computer_mic(mac, Some(&before.active_profile), None);
         }
+        return false;
+    };
+    if before.is_default_sink {
+        set_default_sink(&now.sink_name);
     }
-    false
+    if !before.in_mic_profile() && !before.sink_name.is_empty() {
+        hold_volume(&now.sink_name, before.volume_pct);
+    }
+    true
+}
+
+/// Waits for the system to finish building a profile's devices.
+fn wait_for(mac: &str, ready: impl Fn(&AudioStatus) -> bool) -> Option<AudioStatus> {
+    for _ in 0..30 {
+        let au = get_audio_status(mac);
+        if ready(&au) {
+            return Some(au);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+    None
 }
 
 /// Switches to call mode, the only one where Bluetooth headphones have a microphone.
 pub fn use_headphone_mic(mac: &str) -> Result<(), Failure> {
     let au = get_audio_status(mac);
-    if !set_card_profile(&au.card_name, au.best_hfp_profile()) {
+    if !au.in_mic_profile() && !set_card_profile(&au.card_name, au.best_hfp_profile()) {
         return Err(Failure::MicFailed);
     }
-    std::thread::sleep(std::time::Duration::from_millis(450));
-    let au = get_audio_status(mac);
+    let au = wait_for(mac, |a| {
+        a.in_mic_profile() && !a.source_name.is_empty() && !a.sink_name.is_empty()
+    })
+    .ok_or(Failure::MicFailed)?;
+    set_default_sink(&au.sink_name);
     if !set_default_source(&au.source_name) {
         return Err(Failure::MicFailed);
     }
-    set_default_sink(&au.sink_name);
     Ok(())
 }
 
-/// Back to stereo, with the codec that was in use, and the computer's microphone.
-pub fn use_computer_mic(mac: &str, a2dp_profile: Option<&str>) -> Result<(), Failure> {
+/// Back to stereo, with the codec that was in use, and to the computer's microphone
+/// (`mic`, or a sensible one if it's gone).
+pub fn use_computer_mic(mac: &str, a2dp: Option<&str>, mic: Option<&str>) -> Result<(), Failure> {
     let au = get_audio_status(mac);
     if au.in_mic_profile() {
-        let profile = a2dp_profile
+        let profile = a2dp
             .filter(|p| au.available_profiles.iter().any(|a| a == p))
+            .or(au.codecs.first().map(|c| c.profile.as_str()))
             .unwrap_or("a2dp-sink");
         if !set_card_profile(&au.card_name, profile) {
             return Err(Failure::AudioFailed);
         }
-        std::thread::sleep(std::time::Duration::from_millis(350));
     }
-    let au = get_audio_status(mac);
+    let au = wait_for(mac, |a| !a.in_mic_profile() && !a.sink_name.is_empty())
+        .ok_or(Failure::AudioFailed)?;
     set_default_sink(&au.sink_name);
-    if !set_default_source(&au.laptop_source_name) {
-        return Err(Failure::MicFailed);
+    // A computer without a microphone is fine: the headphones are back in stereo.
+    if !mic.is_some_and(set_default_source) && !au.laptop_source_name.is_empty() {
+        set_default_source(&au.laptop_source_name);
     }
     Ok(())
 }
@@ -300,5 +348,32 @@ mod tests {
             Some("SBC-XQ")
         );
         assert_eq!(codec("Headset Head Unit (HSP/HFP, codec mSBC)"), None);
+    }
+
+    #[test]
+    fn never_picks_an_empty_jack_as_the_computer_mic() {
+        let src = |name: &str, availability: &str| {
+            serde_json::json!({
+                "name": name, "active_port": "in",
+                "ports": [{ "name": "in", "availability": availability }]
+            })
+        };
+        let all = [
+            src("alsa_output.pci.monitor", "available"),
+            src("alsa_input.jack", "not available"),
+            src("alsa_input.internal", "availability unknown"),
+            src("alsa_input.usb", "available"),
+            src("bluez_input.X", "available"),
+        ];
+        assert_eq!(computer_mic(&all, "bluez_input.X"), "alsa_input.internal");
+        assert_eq!(computer_mic(&all, "alsa_input.usb"), "alsa_input.usb", "keeps the user's choice");
+        assert_eq!(computer_mic(&all[4..], "bluez_input.X"), "");
+    }
+
+    #[test]
+    fn reads_the_autoswitch_setting() {
+        assert!(is_setting_on("Value: true (Saved: false)\n"));
+        assert!(!is_setting_on("Value: false (Saved: true)\n"));
+        assert!(!is_setting_on(""));
     }
 }

@@ -81,6 +81,7 @@ You need BlueZ and PipeWire on Linux. For Hyprland and other tiling compositors,
 ```sh
 podstudio status          # JSON for Waybar
 podstudio toggle          # open or close the window
+podstudio popup           # show the battery pop-up
 podstudio cycle           # next noise control mode
 podstudio transparency    # or anc, adaptive, off
 podstudio chime left      # play a sound to find a bud

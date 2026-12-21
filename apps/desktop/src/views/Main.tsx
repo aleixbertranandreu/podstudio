@@ -207,7 +207,7 @@ function SoundCard({
   const { audio, device, features } = snapshot;
   const volume = audio.muted ? 0 : audio.volume_pct;
   const VolumeIcon = volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
-  const onHeadphones = audio.active_profile.toLowerCase().includes("headset");
+  const onHeadphones = audio.mic_on_headphones;
   const testing = micTest.phase === "recording" || micTest.phase === "playing";
   const failed = micTest.phase === "error";
 

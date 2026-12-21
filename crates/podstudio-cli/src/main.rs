@@ -155,6 +155,7 @@ fn print_help() {
            anc | transparency | adaptive | off | cycle\n  \
            connect | disconnect       Connect/disconnect active AirPods/Beats\n  \
            rename <name>              Write new name on-chip via AAP 0x1A\n  \
+           popup                      Show the battery pop-up\n  \
            chime [left|right|both]    Play locate chime\n  \
            daemon                     Run headless Linux D-Bus/L2CAP service"
     );
@@ -187,6 +188,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        "popup" => run(&json!({ "action": "show_popup" })),
         "anc" => dispatch_mode(MODE_ANC),
         "transparency" | "trans" => dispatch_mode(MODE_TRANSPARENCY),
         "adaptive" => dispatch_mode(MODE_ADAPTIVE),

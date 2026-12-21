@@ -39,6 +39,7 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "center": true,
+        "focus": false,
         "visible": false
       }
     ],

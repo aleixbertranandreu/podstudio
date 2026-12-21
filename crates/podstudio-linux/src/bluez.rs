@@ -216,9 +216,71 @@ fn extract_apple_ble_from_mfr(
     parse_apple_continuity(addr, rssi, &bytes, now_ts())
 }
 
-/// Long-running D-Bus signal watcher that wakes with 0ms latency whenever:
-/// 1. Any `org.bluez.Device1` `Connected` / `Alias` / `Paired` property changes.
-/// 2. Any Apple `0x004C` BLE Continuity advertisement arrives on `ManufacturerData`.
+/// Looks for nearby Bluetooth LE broadcasts, which is how a case says it was opened.
+/// BlueZ stops by itself if the connection that asked goes away.
+#[derive(Default)]
+pub struct Scanner {
+    conn: Option<Connection>,
+}
+
+impl Scanner {
+    pub fn is_on(&self) -> bool {
+        self.conn.is_some()
+    }
+
+    pub async fn start(&mut self) {
+        if self.is_on() {
+            return;
+        }
+        // Some adapters refuse a scan limited to LE: then ask for a general one.
+        for transport in ["le", "auto"] {
+            if let Ok(conn) = Self::begin(transport).await {
+                self.conn = Some(conn);
+                return;
+            }
+        }
+    }
+
+    async fn begin(transport: &str) -> zbus::Result<Connection> {
+        let conn = Connection::system().await?;
+        let path = adapter_path(&conn)
+            .await
+            .ok_or_else(|| zbus::Error::Failure("no adapter".into()))?;
+        let adapter = Proxy::new(&conn, "org.bluez", path, "org.bluez.Adapter1").await?;
+        let filter = HashMap::from([
+            ("Transport", Value::from(transport)),
+            ("DuplicateData", Value::from(true)),
+        ]);
+        adapter.call::<_, _, ()>("SetDiscoveryFilter", &(filter,)).await?;
+        adapter.call::<_, _, ()>("StartDiscovery", &()).await?;
+        Ok(conn)
+    }
+
+    pub async fn stop(&mut self) {
+        let Some(conn) = self.conn.take() else { return };
+        if let Some(path) = adapter_path(&conn).await {
+            if let Ok(adapter) = Proxy::new(&conn, "org.bluez", path, "org.bluez.Adapter1").await {
+                let _ = adapter.call::<_, _, ()>("StopDiscovery", &()).await;
+            }
+        }
+        let _ = conn.close().await;
+    }
+}
+
+/// The first adapter that's switched on.
+async fn adapter_path(conn: &Connection) -> Option<OwnedObjectPath> {
+    let proxy = Proxy::new(conn, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager")
+        .await
+        .ok()?;
+    let objects: ManagedObjects = proxy.call("GetManagedObjects", &()).await.ok()?;
+    objects.into_iter().find_map(|(path, ifaces)| {
+        let on = extract_bool(ifaces.get("org.bluez.Adapter1")?, "Powered");
+        on.then_some(path)
+    })
+}
+
+/// Follows BlueZ's signals: devices that connect, pair or change name, and Apple
+/// broadcasts (`0x004C`), both from devices already known and from new ones.
 pub async fn watch_bluez_signals<F>(mut on_signal: F)
 where
     F: FnMut(BluezSignal) + Send + 'static,
@@ -226,57 +288,69 @@ where
     let Ok(conn) = Connection::system().await else {
         return;
     };
-
     let Ok(rule) = MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.bluez")
-        .and_then(|b| b.interface("org.freedesktop.DBus.Properties"))
-        .and_then(|b| b.member("PropertiesChanged"))
         .map(|b| b.build())
     else {
         return;
     };
-
     let Ok(mut stream) = MessageStream::for_match_rule(rule, &conn, Some(64)).await else {
         return;
     };
+    // BlueZ only repeats the signal strength when it changes.
+    let mut strength: HashMap<String, i16> = HashMap::new();
 
     while let Some(Ok(msg)) = stream.next().await {
+        let header = msg.header();
+        let member = header.member().map(|m| m.to_string()).unwrap_or_default();
         let body = msg.body();
-        let Ok((iface, changed, _invalidated)) =
-            body.deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
-        else {
-            continue;
+        let (path, props) = match member.as_str() {
+            "PropertiesChanged" => {
+                let Ok((iface, changed, _)) =
+                    body.deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
+                else {
+                    continue;
+                };
+                if iface != "org.bluez.Device1" {
+                    continue;
+                }
+                let path = header.path().map(|p| p.to_string()).unwrap_or_default();
+                if ["Connected", "Paired", "Alias"].iter().any(|k| changed.contains_key(*k)) {
+                    on_signal(BluezSignal::DeviceStateChanged);
+                }
+                (path, changed)
+            }
+            "InterfacesAdded" => {
+                type Added = (OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>);
+                let Ok((path, mut ifaces)) = body.deserialize::<Added>() else {
+                    continue;
+                };
+                let Some(props) = ifaces.remove("org.bluez.Device1") else {
+                    continue;
+                };
+                (path.to_string(), props)
+            }
+            "InterfacesRemoved" => {
+                if let Ok((path, _)) = body.deserialize::<(OwnedObjectPath, Vec<String>)>() {
+                    strength.remove(path.as_str());
+                }
+                continue;
+            }
+            _ => continue,
         };
 
-        if iface != "org.bluez.Device1" {
+        if let Some(rssi) = extract_i16(&props, "RSSI") {
+            strength.insert(path.clone(), rssi);
+        }
+        let Some(data) = props.get("ManufacturerData") else {
             continue;
-        }
-
-        if changed.contains_key("Connected")
-            || changed.contains_key("Paired")
-            || changed.contains_key("Alias")
-        {
-            on_signal(BluezSignal::DeviceStateChanged);
-        }
-
-        if let Some(mfr_owned) = changed.get("ManufacturerData") {
-            let path_str = msg
-                .header()
-                .path()
-                .map(|p| p.as_str().to_string())
-                .unwrap_or_default();
-            // Extract MAC from object path `/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF`
-            let addr = path_str
-                .rsplit("dev_")
-                .next()
-                .map(|s| s.replace('_', ":"))
-                .unwrap_or_default();
-            let rssi = extract_i16(&changed, "RSSI").unwrap_or(-55);
-            let mfr_ref: &Value<'_> = mfr_owned;
-            if let Some(ev) = extract_apple_ble_from_mfr(&addr, rssi, mfr_ref) {
-                on_signal(BluezSignal::BleProximity(ev));
-            }
+        };
+        // `/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF`
+        let addr = path.rsplit("dev_").next().unwrap_or_default().replace('_', ":");
+        let rssi = strength.get(&path).copied().unwrap_or(-100);
+        if let Some(ev) = extract_apple_ble_from_mfr(&addr, rssi, data) {
+            on_signal(BluezSignal::BleProximity(ev));
         }
     }
 }
