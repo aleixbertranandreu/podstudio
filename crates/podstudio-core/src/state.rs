@@ -220,6 +220,9 @@ pub struct AppConfig {
     pub opentrack_target: String,
     #[serde(default)]
     pub license_key: String,
+    /// When this install's Pro trial started (unix seconds).
+    #[serde(default)]
+    pub trial_started: Option<u64>,
 }
 
 fn default_true() -> bool {
@@ -249,6 +252,7 @@ impl Default for AppConfig {
             eq: EqConfig::default(),
             opentrack_target: default_opentrack_target(),
             license_key: String::new(),
+            trial_started: None,
         }
     }
 }

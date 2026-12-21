@@ -11,7 +11,10 @@ pub mod state;
 
 pub use aap::{apply_packet, AAP_HEADER, AAP_PSM};
 pub use ble::parse_apple_continuity;
-pub use entitlements::{Entitlements, FeatureGate, LicenseTier};
+pub use entitlements::{
+    resolve_trial_start, unix_now, verify_license, Entitlements, FeatureGate, LicenseError,
+    LicensePayload, LicenseTier,
+};
 pub use models::{
     lookup_by_ble_model_id, lookup_by_name, lookup_by_product_id, lookup_by_product_id_str,
     AppleModelSpec, ChipFamily, DeviceCapabilities, FormFactor, APPLE_ECOSYSTEM_CATALOG,

@@ -10,6 +10,7 @@
 
 pub mod audio;
 pub mod ble;
+pub mod config;
 pub mod kmdf_bridge;
 pub mod service;
 pub mod smtc;
