@@ -175,9 +175,9 @@ def popup(c):
     spring = "cubic-bezier(.2,1.25,.35,1)"
     css = (keys("pop", "transform", [(0, "translateY(250px)"), (12, f"translateY(250px);animation-timing-function:{spring}"), (26, "translateY(0)"),
                                      (84, "translateY(0);animation-timing-function:cubic-bezier(.6,0,.9,.4)"), (93, "translateY(250px)"), (100, "translateY(250px)")])
-           + f".pop{{animation:pop {T}s infinite}}"
+           + f".pop{{animation:pop {T}s -2.4s infinite}}"
            + keys("grow", "transform", [(0, "scaleX(0)"), (24, "scaleX(0);animation-timing-function:cubic-bezier(.2,.8,.2,1)"), (42, "scaleX(1)"), (100, "scaleX(1)")])
-           + f".grow{{transform-box:fill-box;transform-origin:left;animation:grow {T}s infinite}}")
+           + f".grow{{transform-box:fill-box;transform-origin:left;animation:grow {T}s -2.4s infinite}}")
     body = (f'<defs><clipPath id="k"><rect width="{W}" height="{H - 84}" rx="14"/></clipPath></defs><g clip-path="url(#k)">'
             f'<g class="pop"><rect x="96" y="28" width="300" height="196" rx="14" fill="{c["app"]}" stroke="{c["edge"]}" style="filter:drop-shadow(0 10px 22px {c["shadow"]})"/>'
             f'<text class="b" x="116" y="58" font-size="15">AirPods Pro 3</text><text class="s" x="116" y="75" font-size="11.5">Nearby</text>'

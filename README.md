@@ -1,35 +1,38 @@
 <div align="center">
 
-<img src="docs/hero-banner.png" alt="PodStudio showing battery and noise control for AirPods Pro" width="100%" />
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/hero-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.webp">
+  <img src="docs/readme/hero-light.webp" width="100%" alt="The PodStudio name. A charging case opens, the earbuds fly out, turn around and go back in.">
+</picture>
 
-# PodStudio
+### Your AirPods and Beats, at home on Linux.
 
-**Your AirPods and Beats, at home on Linux.** Windows in beta.
+Battery, noise control, ear detection and an equalizer, in a small app that lives in your tray.<br>
+Free and open source. No account, no telemetry, no network access.
+
+[**Download**](https://github.com/aleixbertranandreu/podstudio/releases) &nbsp;·&nbsp; [What works where](#what-works-where) &nbsp;·&nbsp; [Build it](#building) &nbsp;·&nbsp; [Help out](CONTRIBUTING.md)
 
 [![CI](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml/badge.svg)](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-</div>
+<br>
 
-PodStudio is a small app that lives in your tray and gives AirPods and Beats what they
-have on an iPhone: battery for each bud and the case, noise control, ear detection, a
-pop-up when you open the case, and the settings your model supports.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/modes-dark.svg"><img src="docs/readme/modes-light.svg" width="100%" alt="The app switching between Off, Cancellation, Transparency and Adaptive, and what each one does to the sound around you"></picture>
 
-It's free and open source. No account, no telemetry, no network access.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/popup-dark.svg"><img src="docs/readme/popup-light.svg" width="49%" alt="A battery pop-up slides in when you open the case"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/ear-dark.svg"><img src="docs/readme/ear-light.svg" width="49%" alt="Music pauses when you take an earbud out and resumes when you put it back"></picture>
 
-<div align="center">
-<table>
-  <tr>
-    <td align="center"><img src="docs/v2/preview-dark.png" width="260" alt="AirPods Pro 3 in dark mode" /></td>
-    <td align="center"><img src="docs/v2/preview-light.png" width="260" alt="Adaptive mode in light mode" /></td>
-    <td align="center"><img src="docs/v2/open-lid-popup.png" width="240" alt="Pop-up when the case opens" /></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/v2/airpods-max.png" width="260" alt="AirPods Max" /></td>
-    <td align="center"><img src="docs/v2/beats-fit-pro.png" width="260" alt="Beats Fit Pro in light mode" /></td>
-    <td align="center"><img src="docs/v2/equalizer.png" width="260" alt="Equalizer" /></td>
-  </tr>
-</table>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/equalizer-dark.svg"><img src="docs/readme/equalizer-light.svg" width="49%" alt="A five-band equalizer moving between presets"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/terminal-dark.svg"><img src="docs/readme/terminal-light.svg" width="49%" alt="podstudio anc, podstudio chime left, podstudio toggle"></picture>
+
+<br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/family-dark.svg"><img src="docs/readme/family-light.svg" width="100%" alt="AirPods, AirPods Pro, AirPods Max and Beats models"></picture>
+
+<sub>26 models. The app only shows what yours can do.</sub>
+
 </div>
 
 ## What works where
@@ -97,9 +100,10 @@ others follow the documented protocol and need confirmation: please send a
 | **Beats In-Ear** | Powerbeats³ (`0x2003`), BeatsX (`0x2005`), Powerbeats Pro (`0x200B`), Powerbeats (`0x200D`), Beats Flex (`0x2010`), Studio Buds (`0x2011`), **Beats Fit Pro (`0x2012`)**, Studio Buds+ (`0x2016`), Solo Buds (`0x2026`), **Powerbeats Pro 2 (`0x2028`)** | Model-specific ANC/Transparency, Adaptive (Powerbeats Pro 2), Ear Detection, Case Battery |
 | **Beats Over-Ear** | Solo³ (`0x2006`), Studio³ (`0x2009`), Solo Pro (`0x200C`), **Studio Pro (`0x2017`)**, **Solo 4 (`0x2025`)** | Single Battery, ANC/Transparency (ANC models), Head Tracking IMU (Studio Pro / Solo 4) |
 
----
-
 ## Protocol
+
+<details>
+<summary>What PodStudio reads and writes, message by message</summary>
 
 PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP `PSM 0x1001`, and reads Apple Continuity BLE advertisements (`0x004C`, type `0x07`) without root:
 
@@ -115,6 +119,8 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x004B` | Live Conversation Awareness voice activity alerts |
 | **L2CAP `0x1001`** | `0x0053` | Custom Transparency Amplification, Balance, Tone, Ambient NR & Conversation Boost |
 | **BLE `0x004C`** | Type `0x07` | Proximity Pairing broadcast (battery in steps of 10%, in-ear flags, lid counter) |
+
+</details>
 
 **About broadcasts.** Headphones announce their battery from a random address, so there's
 no way to check whose they are. PodStudio only accepts broadcasts from a model you've
@@ -139,6 +145,7 @@ npm run tauri dev
 | `crates/podstudio-windows` | WinRT Bluetooth, Core Audio and media controls |
 | `crates/podstudio-cli` | The `podstudio` command |
 | `apps/desktop` | The app (Tauri and React) |
+| `art` | 3D models and scripts behind the pictures |
 | `drivers/windows-kmdf` | Experimental Windows driver |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the interface demo, the checks and what's most
@@ -149,5 +156,7 @@ needed.
 The protocol work builds on the reverse engineering and documentation of
 [LibrePods](https://github.com/librepods-org/librepods).
 
-[MIT](LICENSE) licensed. PodStudio isn't affiliated with Apple or Beats. AirPods and Beats
-are trademarks of Apple Inc.
+The pictures are renders of [our own 3D models](art/README.md), not product photos.
+
+[MIT](LICENSE) licensed. PodStudio isn't affiliated with, or endorsed by, Apple or Beats.
+AirPods and Beats are trademarks of Apple Inc., used here only to say what the app works with.
