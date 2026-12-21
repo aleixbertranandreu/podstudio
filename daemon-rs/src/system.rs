@@ -129,7 +129,7 @@ pub fn get_device_info(mac: &str, fallback_name: &str) -> Option<BTDevice> {
                     let after_p = &v[vi + 2 + pi..];
                     if vid.len() == 4 && after_p.len() >= 4 {
                         dev.vendor_id = vid.to_ascii_lowercase();
-                        dev.product_id = format!("0x{}", &after_p[..4].to_ascii_lowercase());
+                        dev.product_id = format!("0x{}", after_p[..4].to_ascii_lowercase());
                     }
                 }
             }
@@ -420,6 +420,22 @@ pub fn resume_players(players: &[String]) {
 pub fn notify(title: &str, body: &str) {
     let _ = Command::new("notify-send")
         .args(["-a", "PodStudio", "-i", "audio-headphones-symbolic", title, body])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+pub fn launch_auto_popup() {
+    let home = env::var("HOME").unwrap_or_default();
+    let local_bin = PathBuf::from(&home).join(".local/bin/podstudio");
+    let prog = if local_bin.exists() {
+        local_bin.to_string_lossy().into_owned()
+    } else {
+        "podstudio".to_string()
+    };
+    let _ = Command::new(prog)
+        .arg("--popup")
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();

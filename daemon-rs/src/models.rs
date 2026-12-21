@@ -65,7 +65,11 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub auto_pause: bool,
     #[serde(default = "default_true")]
+    pub auto_popup: bool,
+    #[serde(default = "default_true")]
     pub notifications: bool,
+    #[serde(default = "default_theme")]
+    pub theme: String,
     #[serde(default = "default_low_bat")]
     pub low_battery_warn: u8,
     #[serde(default)]
@@ -78,13 +82,18 @@ fn default_true() -> bool {
 fn default_low_bat() -> u8 {
     20
 }
+fn default_theme() -> String {
+    "dark".to_string()
+}
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             preferred_mac: String::new(),
             auto_pause: true,
+            auto_popup: true,
             notifications: true,
+            theme: default_theme(),
             low_battery_warn: 20,
             case_battery_cache: HashMap::new(),
         }

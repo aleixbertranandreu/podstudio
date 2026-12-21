@@ -38,6 +38,7 @@ pub const CMD_CHIME_VOLUME: u8 = 0x1F;
 pub const CMD_ADAPTIVE_VOLUME: u8 = 0x26;
 pub const CMD_CONVERSATION_DETECT: u8 = 0x28;
 pub const CMD_AUTO_ANC_STRENGTH: u8 = 0x2E;
+pub const CMD_ALLOW_OFF_MODE: u8 = 0x34; // Unlocks "Off" listening mode on AirPods Pro 2/3 (iOS 18+)
 
 const BAT_SINGLE: u8 = 0x01;
 const BAT_RIGHT: u8 = 0x02;
@@ -214,10 +215,7 @@ pub fn apply_packet(state: &mut AAPState, data: &[u8]) -> bool {
                     && s.chars().next().is_some_and(|c| c.is_ascii_digit())
                     && s.chars().all(|c| c.is_ascii_digit() || c == '.')
                 {
-                    if s != "1.0.0" && s.len() <= 24 {
-                        state.firmware = s;
-                        updated = true;
-                    } else if state.firmware.is_empty() {
+                    if (s != "1.0.0" && s.len() <= 24) || state.firmware.is_empty() {
                         state.firmware = s;
                         updated = true;
                     }
@@ -387,11 +385,13 @@ impl AAPClient {
                         }
                         on_change(state.lock().unwrap().clone());
 
-                        // Init handshake sequence
+                        // Init handshake sequence + unlock Off listening mode on Pro 2/3
+                        let pkt_allow_off = build_control_packet(CMD_ALLOW_OFF_MODE, 0x01);
                         for (pkt, delay_ms) in [
                             (&PKT_HANDSHAKE[..], 150u64),
                             (&PKT_SET_FEATURES[..], 150),
                             (&PKT_REQUEST_NOTIFICATIONS[..], 100),
+                            (&pkt_allow_off[..], 80),
                         ] {
                             if stop.load(Ordering::Relaxed) {
                                 break;
@@ -502,6 +502,11 @@ impl AAPClient {
     pub fn set_listening_mode(&self, mode: u8) -> bool {
         if !matches!(mode, MODE_OFF | MODE_ANC | MODE_TRANSPARENCY | MODE_ADAPTIVE) {
             return false;
+        }
+        if mode == MODE_OFF {
+            // Ensure AirPods Pro 2/3 allow Off mode before switching
+            let _ = self.send_control(CMD_ALLOW_OFF_MODE, 0x01);
+            thread::sleep(Duration::from_millis(40));
         }
         let ok = self.send_control(CMD_LISTENING_MODE, mode);
         if ok {
@@ -706,7 +711,9 @@ mod tests {
     fn test_metadata_prefers_real_firmware() {
         let mut st = AAPState::default();
         let mut pkt = vec![0x04, 0x00, 0x04, 0x00, 0x1D, 0x00, 0x02, 0xF0, 0x00, 0x04, 0x00];
-        pkt.extend_from_slice(b"AirPods Pro\0A3064\0Apple Inc.\0H00X0Y0ZAA\091.343104600400000.29\01.0.0\0");
+        pkt.extend_from_slice(
+            b"AirPods Pro\x00A3064\x00Apple Inc.\x00H00X0Y0ZAA\x0091.343104600400000.29\x001.0.0\x00",
+        );
         assert!(apply_packet(&mut st, &pkt));
         assert_eq!(st.model_number, "A3064");
         assert_eq!(st.firmware, "91.343104600400000.29");
@@ -720,5 +727,14 @@ mod tests {
         assert_eq!(st.in_ear_count(), 2);
         apply_packet(&mut st, &[0x04, 0x00, 0x04, 0x00, 0x06, 0x00, 0x00, 0x01]);
         assert_eq!(st.in_ear_count(), 1);
+    }
+
+    #[test]
+    fn test_allow_off_mode_packet() {
+        let pkt = build_control_packet(CMD_ALLOW_OFF_MODE, 0x01);
+        assert_eq!(
+            pkt,
+            [0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x34, 0x01, 0x00, 0x00, 0x00]
+        );
     }
 }
