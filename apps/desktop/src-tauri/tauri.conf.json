@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PodStudio",
+  "version": "2.0.0",
+  "identifier": "app.podstudio.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "PodStudio",
+        "url": "index.html",
+        "width": 364,
+        "height": 544,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": true
+      },
+      {
+        "label": "popup",
+        "title": "PodStudio Proximity",
+        "url": "popup.html",
+        "width": 304,
+        "height": 340,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "center": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.png"],
+    "category": "Utility",
+    "shortDescription": "Apple AirPods & Beats Control Center for Linux and Windows",
+    "longDescription": "Reverse-engineered Apple Accessory Protocol (AAP) and BLE Continuity 0x004C companion for AirPods 1-4, AirPods Pro 1-3, AirPods Max, and Beats."
+  }
+}

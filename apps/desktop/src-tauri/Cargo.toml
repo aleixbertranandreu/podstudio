@@ -1,0 +1,27 @@
+[package]
+name = "podstudio-desktop"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+description = "PodStudio v2 — Native Apple AirPods & Beats Control Center for Linux and Windows"
+
+[lib]
+name = "podstudio_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time"] }
+podstudio-core = { path = "../../../crates/podstudio-core" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+podstudio-linux = { path = "../../../crates/podstudio-linux" }
+
+[target.'cfg(windows)'.dependencies]
+podstudio-windows = { path = "../../../crates/podstudio-windows" }
+window-vibrancy = "0.5"

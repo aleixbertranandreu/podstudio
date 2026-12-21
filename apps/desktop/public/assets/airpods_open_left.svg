@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 220" fill="none">
+  <defs>
+    <linearGradient id="porcL" x1="25" y1="15" x2="135" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="48%" stop-color="#F2F3F7"/>
+      <stop offset="85%" stop-color="#DCDFE8"/>
+      <stop offset="100%" stop-color="#C8CCD6"/>
+    </linearGradient>
+    <linearGradient id="stemL" x1="56" y1="90" x2="94" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAFBFC"/>
+      <stop offset="60%" stop-color="#E5E7EE"/>
+      <stop offset="100%" stop-color="#CFD3DE"/>
+    </linearGradient>
+    <radialGradient id="meshL" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#3C3E44"/>
+      <stop offset="100%" stop-color="#17181C"/>
+    </radialGradient>
+    <linearGradient id="metalL" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#B0B4BE"/>
+      <stop offset="50%" stop-color="#F4F5F8"/>
+      <stop offset="100%" stop-color="#9A9EA8"/>
+    </linearGradient>
+  </defs>
+  <!-- Open-ear AirPods 4 sculpted head (left) -->
+  <path d="M55 112 C48 112 44 132 48 192 C49 201 58 206 67 205 C76 204 82 199 81 189 L79 114 Z" fill="url(#stemL)"/>
+  <ellipse cx="64.5" cy="201" rx="14" ry="4.5" fill="url(#metalL)"/>
+  <path d="M48 64 C46 34 72 16 102 22 C125 27 136 48 131 73 C126 95 107 109 86 112 C73 114 60 116 53 108 C47 100 49 82 48 64 Z" fill="url(#porcL)"/>
+  <!-- Specular studio highlight -->
+  <path d="M62 34 C78 23 104 23 118 35" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity="0.88"/>
+  <!-- Acoustic speaker oval mesh -->
+  <ellipse cx="114" cy="60" rx="11.5" ry="17" transform="rotate(14 114 60)" fill="url(#meshL)"/>
+  <!-- Top pressure vent -->
+  <rect x="75" y="34" width="16" height="5.5" rx="2.75" transform="rotate(-12 75 34)" fill="#24262B"/>
+  <!-- Skin-detect sensor -->
+  <ellipse cx="89" cy="79" rx="5.5" ry="4.2" fill="#1C1D22"/>
+  <!-- Force sensor indent on stem -->
+  <rect x="57" y="142" width="3.5" height="22" rx="1.75" fill="#C9CDD7" opacity="0.85"/>
+</svg>

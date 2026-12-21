@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 175" fill="none">
+  <defs>
+    <linearGradient id="caseBody" x1="25" y1="20" x2="175" y2="165" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="45%" stop-color="#F2F3F7"/>
+      <stop offset="85%" stop-color="#DFE2EA"/>
+      <stop offset="100%" stop-color="#CDD1DC"/>
+    </linearGradient>
+    <linearGradient id="caseLid" x1="30" y1="15" x2="170" y2="75" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="70%" stop-color="#ECEEF3"/>
+      <stop offset="100%" stop-color="#DADDE6"/>
+    </linearGradient>
+  </defs>
+  <rect x="26" y="18" width="148" height="140" rx="38" fill="url(#caseBody)" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1.5"/>
+  <path d="M26 56 C26 35 43 18 64 18 H136 C157 18 174 35 174 56 V64 H26 V56 Z" fill="url(#caseLid)"/>
+  <!-- Precision lid seam -->
+  <line x1="27" y1="64" x2="173" y2="64" stroke="#B6BBC7" stroke-width="1.4" opacity="0.75"/>
+  <!-- Recessed thumb notch -->
+  <rect x="81" y="61" width="38" height="5.5" rx="2.75" fill="#D5D8E2"/>
+  <!-- Subtle green status LED -->
+  <circle cx="100" cy="96" r="3.2" fill="#30D158"/>
+  <circle cx="100" cy="96" r="7" fill="#30D158" opacity="0.22"/>
+</svg>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 160" fill="none">
+  <defs>
+    <linearGradient id="beatsCase" x1="25" y1="20" x2="175" y2="150" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3F4147"/>
+      <stop offset="50%" stop-color="#222429"/>
+      <stop offset="100%" stop-color="#121317"/>
+    </linearGradient>
+  </defs>
+  <rect x="20" y="24" width="160" height="114" rx="44" fill="url(#beatsCase)" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5"/>
+  <line x1="22" y1="74" x2="178" y2="74" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.4"/>
+  <circle cx="100" cy="98" r="3" fill="#30D158"/>
+  <circle cx="100" cy="98" r="6.5" fill="#30D158" opacity="0.25"/>
+</svg>
