@@ -1,0 +1,9 @@
+[package]
+name = "podstudio-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OS-agnostic Apple Accessory Protocol (AAP), BLE Continuity 0x004C, and Apple/Beats capability engine for PodStudio"
+
+[dependencies]
+serde.workspace = true

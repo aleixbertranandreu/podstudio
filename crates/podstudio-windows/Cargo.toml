@@ -1,0 +1,29 @@
+[package]
+name = "podstudio-windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native Windows backend (WinRT BLE Continuity 0x004C, WASAPI, SMTC, and KMDF L2CAP bridge client) for PodStudio"
+
+[dependencies]
+podstudio-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_Advertisement",
+    "Devices_Enumeration",
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Control",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_IO",
+] }

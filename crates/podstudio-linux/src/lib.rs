@@ -1,0 +1,19 @@
+//! `podstudio-linux` — Native zero-polling Linux backend using BlueZ D-Bus (`zbus`),
+//! Linux `AF_BLUETOOTH` L2CAP (`PSM 0x1001`), Apple BLE Continuity `0x004C` discovery,
+//! MPRIS2 media orchestration, and PipeWire audio control.
+
+#[cfg(target_os = "linux")]
+pub mod audio;
+#[cfg(target_os = "linux")]
+pub mod bluez;
+#[cfg(target_os = "linux")]
+pub mod config;
+#[cfg(target_os = "linux")]
+pub mod l2cap;
+#[cfg(target_os = "linux")]
+pub mod mpris;
+#[cfg(target_os = "linux")]
+pub mod service;
+
+#[cfg(target_os = "linux")]
+pub use service::{LinuxPodStudioService, MicTestProgress, PodStudioEvent};
