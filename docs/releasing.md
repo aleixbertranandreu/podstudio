@@ -29,5 +29,5 @@ it needs Test Mode with Secure Boot off, which weakens the whole computer.
 
 | Channel | Notes |
 | --- | --- |
-| **AUR** | A `podstudio-bin` PKGBUILD that installs the `.deb` contents. |
+| **AUR** | `packaging/aur` has the `podstudio-bin` package. Update `pkgver` and the checksums, run `makepkg --printsrcinfo > .SRCINFO` and push both files to the AUR. |
 | **Flathub** | Needs `--allow=bluetooth`, `--system-talk-name=org.bluez`, `--socket=pulseaudio` and `--talk-name=org.freedesktop.Notifications`. Raw L2CAP sockets may need `--share=network`, and the equalizer starts its own `pipewire` process. Test both in the sandbox first. |

@@ -1,0 +1,26 @@
+pkgbase = podstudio-bin
+	pkgdesc = Battery, noise control, ear detection and an equalizer for AirPods and Beats
+	pkgver = 2.0.0
+	pkgrel = 1
+	url = https://github.com/aleixbertranandreu/podstudio
+	arch = x86_64
+	license = MIT
+	depends = webkit2gtk-4.1
+	depends = gtk3
+	depends = libappindicator
+	depends = bluez
+	depends = pipewire
+	depends = libpulse
+	depends = wireplumber
+	optdepends = pipewire-pulse: audio controls when PulseAudio is not used
+	provides = podstudio
+	conflicts = podstudio
+	options = !strip
+	source = podstudio-bin-2.0.0.deb::https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.0/PodStudio_2.0.0_amd64.deb
+	source = podstudio-bin-cli-2.0.0.tar.gz::https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.0/podstudio-cli-linux-x86_64.tar.gz
+	source = LICENSE-2.0.0::https://raw.githubusercontent.com/aleixbertranandreu/podstudio/v2.0.0/LICENSE
+	sha256sums = 092562436bbad7e7dd98539e0365b57f86f10ca78ded06285179550b5d1182b9
+	sha256sums = 55360ea5a9b94019cee18a873c49535bf5e3ed2919b62236f81164cc916f595b
+	sha256sums = f3fb4b3ad2e75deac2a616ca3cdfb08739213f868fcfb013e71f60e66e5f48a5
+
+pkgname = podstudio-bin
