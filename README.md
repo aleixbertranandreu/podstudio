@@ -1,287 +1,163 @@
-<p align="center">
-  <img src="docs/hero-banner.png" alt="PodStudio — AirPods Pro 3 reverse-engineered for Linux" width="100%" />
-</p>
+<div align="center">
 
-<p align="center">
-  <a href="https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml">
-    <img src="https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" />
-  </a>
-  <img src="https://img.shields.io/badge/Rust-Daemon%20%C2%B7%202%20MB%20RAM-0A84FF?style=flat-square&logo=rust&logoColor=white" alt="Rust Daemon" />
-  <img src="https://img.shields.io/badge/Protocol-AAP%20L2CAP%200x1001-1F1F21?style=flat-square&logo=bluetooth&logoColor=white" alt="AAP Protocol" />
-  <img src="https://img.shields.io/badge/Hardware-AirPods%20Pro%203%20(A3064)-30D158?style=flat-square&logo=apple&logoColor=white" alt="AirPods Pro 3" />
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-555555?style=flat-square" alt="MIT License" />
-  </a>
-</p>
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/hero-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.webp">
+  <img src="docs/readme/hero-light.webp" width="100%" alt="The PodStudio name. A charging case opens, the earbuds fly out, turn around and go back in.">
+</picture>
 
-<h3 align="center">
-  Bring the native macOS / iPhone AirPods experience to Linux — powered by reverse-engineered AirPods Pro 3 AAP protocol packets and a 563 KB Rust daemon.
-</h3>
+### Your AirPods and Beats, at home on Linux.
 
-<p align="center">
-  <a href="#live-demo">Live Demo</a> ·
-  <a href="#reverse-engineered-protocol">Protocol</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#installation">Installation</a> ·
-  <a href="#desktop-integration">Waybar & Compositors</a> ·
-  <a href="#cli--keybindings">CLI</a>
-</p>
+Battery, noise control, ear detection and an equalizer, in a small app that lives in your tray.<br>
+Free and open source. No account, no telemetry, no network access.
 
----
+[**Download**](https://github.com/aleixbertranandreu/podstudio/releases) &nbsp;·&nbsp; [What works where](#what-works-where) &nbsp;·&nbsp; [Build it](#building) &nbsp;·&nbsp; [Help out](CONTRIBUTING.md)
 
-## Why PodStudio?
+[![CI](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml/badge.svg)](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-On Linux, AirPods connect over standard Bluetooth A2DP — which means **no battery percentages**, **no Noise Cancellation / Transparency / Adaptive control**, **no In-Ear Auto-Pause**, and apps constantly **hijacking your AAC stereo stream into muffled 8 kHz hands-free mono** the instant a microphone is requested.
+<br>
 
-**PodStudio** speaks Apple's proprietary **Apple Accessory Protocol (AAP / AACP)** directly over Bluetooth **L2CAP `PSM 0x1001`**, validated against live **AirPods Pro 3 (`0x2027` / `A3064`)** packet captures, and pairs a **2 MB Rust background daemon** with a **native macOS Control Center-inspired GTK 4 popover**.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/modes-dark.svg"><img src="docs/readme/modes-light.svg" width="100%" alt="The app switching between Off, Cancellation, Transparency and Adaptive, and what each one does to the sound around you"></picture>
 
----
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/popup-dark.svg"><img src="docs/readme/popup-light.svg" width="49%" alt="A battery pop-up slides in when you open the case"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/ear-dark.svg"><img src="docs/readme/ear-light.svg" width="49%" alt="Music pauses when you take an earbud out and resumes when you put it back"></picture>
 
-## Live Demo
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/equalizer-dark.svg"><img src="docs/readme/equalizer-light.svg" width="49%" alt="A five-band equalizer moving between presets"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/terminal-dark.svg"><img src="docs/readme/terminal-light.svg" width="49%" alt="podstudio anc, podstudio chime left, podstudio toggle"></picture>
 
-<p align="center">
-  <img src="docs/demo.gif" alt="PodStudio live demo showing Noise Control, Adaptive Level, Volume, Settings, and Dark/Light themes" width="380" />
-</p>
+<br>
 
-<p align="center">
-  <em>Recorded directly from <code>podstudio --demo-tour</code> — zero mockups. Try it yourself with <code>podstudio --demo</code> (no AirPods required).</em>
-</p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/family-dark.svg"><img src="docs/readme/family-light.svg" width="100%" alt="AirPods, AirPods Pro, AirPods Max and Beats models"></picture>
 
-### Dark, Light & Settings
+<sub>26 models. The app only shows what yours can do.</sub>
 
-<table>
-  <tr>
-    <td align="center" width="33%">
-      <img src="docs/preview-dark.png" alt="PodStudio Dark Mode" width="280" /><br/>
-      <sub><b>Dark Graphite (<code>#1F1F21</code>)</b> · ANC Active</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/preview-light.png" alt="PodStudio Light Mode" width="280" /><br/>
-      <sub><b>Light Porcelain (<code>#F2F2F7</code>)</b> · Transparency</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/settings-dark.png" alt="PodStudio Settings" width="280" /><br/>
-      <sub><b>Settings Sub-View</b> · Codec, Mic &amp; AAP</sub>
-    </td>
-  </tr>
-</table>
+</div>
 
----
+## What works where
 
-## Key Features
+| | Linux | Windows (beta) |
+| --- | :---: | :---: |
+| Battery for each bud and the case | ✓ | ✓, in steps of 10% |
+| Pause when you take them off | ✓ | ✓ |
+| Pop-up when the case opens | ✓ | ✓ |
+| Volume | ✓ | ✓ |
+| Noise control | ✓ | – |
+| Settings stored in the headphones | ✓ | – |
+| Equalizer | ✓ (WirePlumber 0.5+) | – |
+| Codec, microphone choice and test | ✓ | – |
+| Head tracking, with OpenTrack output | ✓ | – |
+| Connect and disconnect from the app | ✓ | – |
 
-| Area | What you get |
-| :--- | :--- |
-| **Noise Control** | One-click **Off**, **Noise Cancellation**, **Transparency**, and **Adaptive Audio** (+ live **Adaptive Level** slider `0–100%`). Automatically sends `0x34 = 0x01` (*Allow Off Mode*) required by AirPods Pro 2/3 firmware. |
-| **Auto-Popup on Connect** | Just like macOS & iOS: when your AirPods connect, PodStudio slides open below your bar and auto-dismisses after 5 s unless you hover or interact with it (toggleable in Settings). |
-| **Real Battery + Case Cache** | Live **Left / Case / Right** percentages with charging indicators. When the charging case lid closes and Apple sends `status = 0x04` (sleeping), PodStudio caches the last known % per device and displays it dimmed with a timestamp tooltip. |
-| **One-Bud Ear Auto-Pause** | Removing **even a single AirPod** (`2 → 1` or `1 → 0`) pauses active MPRIS media (Spotify, browsers, VLC, mpv). Putting it back resumes **only** the players PodStudio paused. |
-| **Studio-Grade Audio & Mic** | Keeps **AAC** stereo locked by disabling WirePlumber's unwanted HFP auto-switch, with 1-click **AAC ↔ SBC-XQ** switching, explicit **Laptop ↔ AirPods Mic (`HFP·mSBC`)** toggle, hardware **Mic Side (`Auto / L / R`)**, and **Test 3s** (pauses media → records with live RMS meter → plays back → resumes media). |
-| **AirPods Pro 3 Smart Controls** | **Conversation Awareness** (with fixed `0x4B` byte-9 speech parser), **Personalized Volume**, **One-Bud ANC**, **Tone & Chime Volume**, **Press & Hold Cycle** bitmask, live **Model / Serial / Firmware** readout, and collapsible **AAP Packet Log**. |
-| **Featherlight Rust Core** | `563 KB` stripped release binary (`daemon-rs/`) consuming **~2.2 MB RSS** and **0.0% idle CPU**, speaking native Linux `AF_BLUETOOTH` L2CAP sockets with zero runtime bloat. |
-| **Universal Linux Support** | Native Wayland overlay (`gtk4-layer-shell`) on **Hyprland, Sway, Niri, River**, automatic floating-window fallback on **GNOME, KDE, and X11**. |
+Windows only lets kernel drivers open the channel that noise control needs, and only loads
+drivers signed by Microsoft. PodStudio doesn't ask you to turn off Secure Boot to get
+around that. There's an [experimental driver](drivers/windows-kmdf/README.md) for
+developers, not connected to the app yet.
 
----
+The interface follows your system's language: English, Spanish or Catalan.
 
-## Reverse-Engineered Protocol
+### Alternatives
 
-PodStudio opens a `SOCK_SEQPACKET` Bluetooth L2CAP socket on **`PSM 0x1001`** directly from Rust (`daemon-rs/src/aap.rs`) and exchanges framed AACP packets prefixed with `04 00 04 00`:
+- **[LibrePods](https://github.com/librepods-org/librepods)** covers Android and Linux,
+  has a large community and goes further with the protocol, including hearing aid features.
+- **[MagicPods](https://magicpods.app/)** is a paid, mature app for Windows.
 
-| Feature | Opcode / Command | Payload / Notes (Verified on AirPods Pro 3 · `0x2027` / `A3064`) |
-| :--- | :--- | :--- |
-| **Handshake** | `00 00 04 00 01 00 02 00 ...` | 16-byte session init; AirPods drop packets until acknowledged |
-| **Feature Unlock** | `4D 00 FF 00 ...` | Unlocks Adaptive Audio & Conversation Awareness on non-Apple hosts |
-| **Notifications** | `0F 00 FF FF FF FF` | Subscribes to async battery, ear, mode & metadata broadcasts |
-| **Allow Off Mode** | `09 00 34 01` | Required on AirPods Pro 2/3 (iOS 18+ FW) before selecting `Off` |
-| **Listening Mode** | `09 00 0D <mode>` | `01` Off · `02` ANC · `03` Transparency · `04` Adaptive |
-| **Battery Broadcast** | `04 00 <count> ...` | Components: `04` Left · `02` Right · `08` Case (`status=04` = closed lid) |
-| **Ear Detection** | `06 00 <pri> <sec>` | `00` In Ear · `01` Out of Ear · `02` In Case |
-| **Conversation Alert** | `4B 00 02 00 01 <lvl>` | `lvl` at byte 9: `01`/`02` speaking started · `03` stopped |
-| **Smart Settings** | `09 00 <id> <val>` | `01` Mic Side · `1A` Cycle Mask · `1B` One-Bud ANC · `1F` Chime · `26` Adaptive Vol · `28` Conv. Detect · `2E` Auto-ANC Strength |
-| **Device Metadata** | `1D 00 ...` | NUL-delimited model (`A3064`), serial, and firmware strings |
+PodStudio's focus is a small, native-feeling app for the Linux desktop, with a CLI for bars
+and shortcuts and an equalizer that only touches your headphones.
 
----
+## Install
 
-## Architecture
+Download from [Releases](https://github.com/aleixbertranandreu/podstudio/releases):
 
-```mermaid
-flowchart LR
-    AP["AirPods Pro 3\n(Bluetooth 0x2027)"]
-    L2["L2CAP PSM 0x1001\n(AF_BLUETOOTH)"]
-    RS["podstudio-daemon\n(Rust · 2 MB RAM)"]
-    IPC["state.json + cmd.sock\n($XDG_RUNTIME_DIR/podstudio)"]
-    UI["GTK 4 + libadwaita\nControl Center Popover"]
-    WB["Waybar / CLI\n(podstudio --status)"]
-    SYS["PipeWire + BlueZ + MPRIS\n(AAC / HFP·mSBC / Auto-Pause)"]
+| | |
+| --- | --- |
+| **Linux** | `.AppImage`, `.deb` or `.rpm`, plus the `podstudio` CLI |
+| **Windows 10 / 11** | `.msi` or `-setup.exe`. Not signed yet, so SmartScreen warns you |
 
-    AP <==>|AAP Binary Packets| L2
-    L2 <==>|SOCK_SEQPACKET| RS
-    RS <-->|Audio & Auto-Pause| SYS
-    RS -->|Atomic Snapshot| IPC
-    IPC <-->|Unix Socket IPC| UI
-    IPC -->|Zero-Overhead JSON| WB
+You need BlueZ and PipeWire on Linux. For Hyprland and other tiling compositors, see
+[docs/hyprland.md](docs/hyprland.md) for window rules, the Waybar module and autostart.
+
+```sh
+podstudio status          # JSON for Waybar
+podstudio toggle          # open or close the window
+podstudio popup           # show the battery pop-up
+podstudio cycle           # next noise control mode
+podstudio transparency    # or anc, adaptive, off
+podstudio chime left      # play a sound to find a bud
 ```
 
----
+## Supported devices
 
-## Installation
+The app only shows what your model supports. Development happens on **AirPods Pro 3**. The
+others follow the documented protocol and need confirmation: please send a
+[device report](https://github.com/aleixbertranandreu/podstudio/issues/new/choose).
 
-### 1. Install Dependencies
+| Family | Supported Models (`PID`) | Capabilities |
+|---|---|---|
+| **AirPods Pro** | Pro 1 (`0x200E`), Pro 2 Lightning (`0x2014`), Pro 2 USB-C (`0x2024`), **Pro 3 (`0x2027`)** | ANC, Transparency, Adaptive, Off Unlock (`0x34`), Conversation Awareness, Head Gestures, IMU Head Tracking, Custom Transparency, Case Battery |
+| **AirPods** | Gen 1 (`0x2002`), Gen 2 (`0x200F`), Gen 3 (`0x2013`), AirPods 4 (`0x2019`), **AirPods 4 ANC (`0x201B`)** | Ear Detection, Auto-Pause, Stem Controls, Head Tracking (Gen 3/4), Full ANC/Adaptive/Head Gestures on 4 ANC |
+| **AirPods Max** | Lightning (`0x200A`), **USB-C (`0x201F`)** | Single Battery, ANC / Transparency / Off, Digital Crown Direction (`0x1C`), Head Tracking IMU |
+| **Beats In-Ear** | Powerbeats³ (`0x2003`), BeatsX (`0x2005`), Powerbeats Pro (`0x200B`), Powerbeats (`0x200D`), Beats Flex (`0x2010`), Studio Buds (`0x2011`), **Beats Fit Pro (`0x2012`)**, Studio Buds+ (`0x2016`), Solo Buds (`0x2026`), **Powerbeats Pro 2 (`0x2028`)** | Model-specific ANC/Transparency, Adaptive (Powerbeats Pro 2), Ear Detection, Case Battery |
+| **Beats Over-Ear** | Solo³ (`0x2006`), Studio³ (`0x2009`), Solo Pro (`0x200C`), **Studio Pro (`0x2017`)**, **Solo 4 (`0x2025`)** | Single Battery, ANC/Transparency (ANC models), Head Tracking IMU (Studio Pro / Solo 4) |
 
-<details open>
-<summary><b>Fedora</b></summary>
-
-```bash
-sudo dnf install python3-gobject gtk4 libadwaita gtk4-layer-shell librsvg2 python3-cairo playerctl libnotify
-```
-</details>
+## Protocol
 
 <details>
-<summary><b>Arch Linux / CachyOS / EndeavourOS</b></summary>
+<summary>What PodStudio reads and writes, message by message</summary>
 
-```bash
-sudo pacman -S python-gobject gtk4 libadwaita gtk4-layer-shell librsvg python-cairo playerctl libnotify
-```
+PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP `PSM 0x1001`, and reads Apple Continuity BLE advertisements (`0x004C`, type `0x07`) without root:
+
+| Transport | Opcode / ID | Function |
+|---|---|---|
+| **L2CAP `0x1001`** | `0x0001` / `0x004D` / `0x000F` | Session handshake, H1/H2 extended feature flags, notification subscription |
+| **L2CAP `0x1001`** | `0x0004` | Real-time Left / Right / Case / Single battery levels & charging state (with closed-case `status=0x04` caching) |
+| **L2CAP `0x1001`** | `0x0006` | Optical in-ear detection (auto-pause and resume) |
+| **L2CAP `0x1001`** | `0x0009` (`0x0D`, `0x1A`, `0x1B`, `0x1C`, `0x1F`, `0x26`, `0x28`, `0x2E`, `0x34`, `0x36`, `0x38`) | Listening Mode, Cycle Mask, One-Bud ANC, Digital Crown, Chime Volume, Adaptive Volume, Conversation Awareness, Auto-ANC Strength, **Pro 3 Off-Mode Unlock (`0x34`)**, Head Gestures (`0x36`), Loud Sound Reduction (`0x38`), Stem Remapping (`0x16`/`0x17`) |
+| **L2CAP `0x1001`** | `0x0017` | **Live Head-Tracking IMU stream** (Yaw / Pitch / Roll + 6-DOF OpenTrack UDP bridge `127.0.0.1:4242`) |
+| **L2CAP `0x1001`** | `0x001A` | **On-chip device rename** (UTF-8 up to 64 bytes) |
+| **L2CAP `0x1001`** | `0x001D` | Hardware model number (`A3064`), real firmware version, serial & device metadata |
+| **L2CAP `0x1001`** | `0x004B` | Live Conversation Awareness voice activity alerts |
+| **L2CAP `0x1001`** | `0x0053` | Custom Transparency Amplification, Balance, Tone, Ambient NR & Conversation Boost |
+| **BLE `0x004C`** | Type `0x07` | Proximity Pairing broadcast (battery in steps of 10%, in-ear flags, lid counter) |
+
 </details>
 
-<details>
-<summary><b>Ubuntu / Debian</b></summary>
+**About broadcasts.** Headphones announce their battery from a random address, so there's
+no way to check whose they are. PodStudio only accepts broadcasts from a model you've
+paired, close to your computer. Someone with the same model right next to you can still be
+mistaken for you while yours are disconnected.
 
-```bash
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-rsvg-2.0 \
-  libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0 python3-cairo playerctl libnotify-bin
-```
-</details>
+## Building
 
-<details>
-<summary><b>openSUSE</b></summary>
+```sh
+cargo test --workspace
 
-```bash
-sudo zypper install python3-gobject gtk4 libadwaita-1-0 gtk4-layer-shell librsvg-2-2 python3-cairo playerctl libnotify-tools
-```
-</details>
-
-*(Requires Rust toolchain (`cargo`) from [rustup.rs](https://rustup.rs) to compile the lightweight `podstudio-daemon` binary.)*
-
-### 2. Clone & Install
-
-```bash
-git clone git@github.com:aleixbertranandreu/podstudio.git
-cd podstudio
-./install.sh
+# Desktop app. Linux needs the webkit2gtk-4.1 development package.
+cd apps/desktop
+npm install
+npm run tauri dev
 ```
 
-`install.sh` builds the stripped Rust daemon (`~/.local/bin/podstudio-daemon`), symlinks `~/.local/bin/podstudio`, creates the desktop entry, and enables the `podstudio.service` user unit. No `sudo` needed — works cleanly on immutable distros (Silverblue, Bazzite) too.
+| Path | |
+| --- | --- |
+| `crates/podstudio-core` | Models, AAP and BLE codecs, shared state |
+| `crates/podstudio-linux` | BlueZ, L2CAP, PipeWire and MPRIS |
+| `crates/podstudio-windows` | WinRT Bluetooth, Core Audio and media controls |
+| `crates/podstudio-cli` | The `podstudio` command |
+| `apps/desktop` | The app (Tauri and React) |
+| `art` | 3D models and scripts behind the pictures |
+| `drivers/windows-kmdf` | Experimental Windows driver |
 
-To remove everything cleanly:
-```bash
-./install.sh --uninstall
-```
+[CONTRIBUTING.md](CONTRIBUTING.md) has the interface demo, the checks and what's most
+needed.
 
----
+## Credits
 
-## Desktop Integration
+The protocol work builds on the reverse engineering and documentation of
+[LibrePods](https://github.com/librepods-org/librepods).
 
-### Waybar
+The pictures are renders of [our own 3D models](art/README.md), not product photos.
 
-Add `"custom/airpods"` to `modules-right` in `~/.config/waybar/config`:
-
-```jsonc
-"custom/airpods": {
-    "exec": "$HOME/.local/bin/podstudio --status",
-    "return-type": "json",
-    "interval": 2,
-    "format": "{}",
-    "tooltip": true,
-    "on-click": "$HOME/.local/bin/podstudio --toggle",
-    "on-click-middle": "$HOME/.local/bin/podstudio --cycle-mode",
-    "on-click-right": "$HOME/.local/bin/podstudio --quick-connect"
-}
-```
-
-Optional styling in `~/.config/waybar/style.css`:
-
-```css
-#custom-airpods { padding: 0 8px; border-radius: 8px; }
-#custom-airpods.connected { color: #30D158; }
-#custom-airpods.disconnected { opacity: 0.72; }
-```
-
-### Hyprland
-
-```ini
-# Optional frosted blur (if global Hyprland blur is enabled)
-layerrule = blur, podstudio
-layerrule = ignorealpha 0.25, podstudio
-
-# Optional keybindings
-bind = $mainMod, P, exec, podstudio toggle
-bind = $mainMod SHIFT, P, exec, podstudio cycle
-```
-
-### Sway / Niri / GNOME / KDE / X11
-
-- **Sway / Niri / River:** Works out of the box with `gtk4-layer-shell` overlay anchoring and Waybar.
-- **GNOME / KDE / X11:** `run.sh` automatically detects the absence of layer-shell support and opens PodStudio as a clean floating window with zero `LD_PRELOAD` warnings.
-
----
-
-## CLI & Keybindings
-
-```bash
-podstudio                  # Open popover
-podstudio toggle           # Toggle popover open/closed
-podstudio anc              # Switch to Active Noise Cancellation
-podstudio transparency     # Switch to Transparency
-podstudio adaptive         # Switch to Adaptive Audio
-podstudio off              # Turn Noise Control Off
-podstudio cycle            # Cycle through enabled Noise Control modes
-podstudio connect          # Connect AirPods & route audio output
-podstudio disconnect       # Disconnect AirPods
-podstudio status           # Waybar JSON output
-podstudio --demo           # Interactive AirPods Pro 3 demo (no hardware needed)
-podstudio --theme light    # Launch with Light theme override
-```
-
----
-
-## Bluetooth & Audio Tips for AirPods Pro on Linux
-
-<details>
-<summary><b>AirPods Pro 2 / 3 fail to pair or enter a connect loop under BlueZ</b></summary>
-
-BlueZ's default `ControllerMode = dual` can conflict with Apple's dual BR/EDR + BLE negotiation during initial pairing. Edit `/etc/bluetooth/main.conf`:
-
-```ini
-[General]
-ControllerMode = bredr
-FastConnectable = true
-Experimental = true
-```
-
-Then restart Bluetooth (`sudo systemctl restart bluetooth`) and pair while the case LED flashes **white** (lid open + hold back button on Pro 1/2, or double-tap the front of the case on Pro 3). If you use BLE peripherals (mice/keyboards), you can switch `ControllerMode` back to `dual` after pairing succeeds.
-</details>
-
-<details>
-<summary><b>Why is the case battery sometimes dimmed?</b></summary>
-
-AirPods only transmit charging-case telemetry over AAP while the case lid is open (or an earbud sits inside). Once closed, Apple reports `status = 0x04` (disconnected). PodStudio caches the last valid reading per device in `~/.config/podstudio/config.json` and refreshes it automatically the next time you crack the lid open.
-</details>
-
-<details>
-<summary><b>Switching back from AirPods Mic to AAC stereo with Flatpak Spotify</b></summary>
-
-PodStudio keeps **AAC stereo** protected by default (`Keep Stereo (Anti-HFP)`). When you explicitly switch to `Microphone → AirPods` (`HFP·mSBC` wideband) and back to `Laptop` (`AAC`), some sandboxed apps (such as Flatpak Spotify) can drop their PipeWire stream and may require a quick reopen.
-</details>
-
----
-
-## Credits & Acknowledgments
-
-- AAP / AACP reverse-engineering documentation from [librepods-org/librepods](https://github.com/librepods-org/librepods)
-- AirPods Pro 3 `0x34` (*Allow Off Mode*) insight from [olegoonline/airpods-pro-linux](https://github.com/olegoonline/airpods-pro-linux) (MIT)
-- Fallback symbolic SVGs for AirPods 3/4 and AirPods Max from [superultrainc/pods](https://github.com/superultrainc/pods) (MIT)
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE) licensed. PodStudio isn't affiliated with, or endorsed by, Apple or Beats.
+AirPods and Beats are trademarks of Apple Inc., used here only to say what the app works with.

@@ -1,0 +1,37 @@
+name: Windows KMDF L2CAP Driver
+
+on:
+  push:
+    branches: [main, v2]
+    paths:
+      - "drivers/windows-kmdf/**"
+      - ".github/workflows/windows-driver.yml"
+  workflow_dispatch:
+
+jobs:
+  build-kmdf-driver:
+    name: Build PodStudioAAP.sys (KMDF x64)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: NuGet/setup-nuget@v2
+      - name: Restore official Microsoft WDK & SDK NuGet packages
+        shell: pwsh
+        run: nuget restore drivers\windows-kmdf\packages.config -PackagesDirectory drivers\windows-kmdf\packages
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build PodStudioAAP.sys (KMDF x64 Release)
+        shell: pwsh
+        run: |
+          $wdkBins = Get-ChildItem -Path "drivers\windows-kmdf\packages" -Recurse -Filter "stampinf.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DirectoryName -Unique
+          foreach ($d in $wdkBins) { $env:PATH = "$d;$env:PATH" }
+          msbuild drivers\windows-kmdf\PodStudioAAP.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SpectreMitigation=false /p:SignMode=Off /p:EnableInf2cat=false /p:RunInfVerif=false /m
+      - name: Upload KMDF driver package
+        uses: actions/upload-artifact@v4
+        with:
+          name: PodStudioAAP-x64-kmdf
+          path: |
+            drivers/windows-kmdf/x64/Release/PodStudioAAP.sys
+            drivers/windows-kmdf/PodStudioAAP.inf
+          if-no-files-found: warn

@@ -1,0 +1,669 @@
+//! Native Linux `AF_BLUETOOTH` / `BTPROTO_L2CAP` (`PSM 0x1001`) AAP transport.
+
+use podstudio_core::aap::{
+    self, build_chime_trigger_packet, build_control_packet, build_custom_transparency_packet,
+    build_rename_packet, hex_string, init_sequence, next_cycle_mode, AAP_PSM,
+    CMD_ADAPTIVE_VOLUME, CMD_ALLOW_OFF_MODE, CMD_AUTO_ANC_STRENGTH, CMD_CHIME_VOLUME,
+    CMD_CONVERSATION_DETECT, CMD_CROWN_DIRECTION, CMD_HEAD_GESTURES, CMD_LISTENING_MODE,
+    CMD_LISTENING_MODE_CONFIGS, CMD_LOUD_SOUND_REDUCTION, CMD_MIC_MODE, CMD_ONE_BUD_ANC,
+    CMD_STEM_HOLD_LEFT, CMD_STEM_HOLD_RIGHT, PKT_HEAD_TRACKING_START, PKT_HEAD_TRACKING_STOP,
+};
+use podstudio_core::{
+    AAPState, CrownDirection, CustomTransparencyConfig, OpenTrackBridge, StemAction, MODE_ADAPTIVE,
+    MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
+};
+use std::collections::VecDeque;
+use std::io;
+use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[repr(C)]
+struct SockAddrL2 {
+    l2_family: libc::sa_family_t,
+    l2_psm: u16,
+    l2_bdaddr: [u8; 6],
+    l2_cid: u16,
+    l2_bdaddr_type: u8,
+}
+
+fn now_ts() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+pub fn parse_bdaddr(mac: &str) -> Option<[u8; 6]> {
+    let parts: Vec<&str> = mac.trim().split(':').collect();
+    if parts.len() != 6 {
+        return None;
+    }
+    let mut addr = [0u8; 6];
+    for (i, part) in parts.iter().rev().enumerate() {
+        addr[i] = u8::from_str_radix(part, 16).ok()?;
+    }
+    Some(addr)
+}
+
+fn set_socket_timeout(fd: libc::c_int, secs: i64) {
+    let tv = libc::timeval {
+        tv_sec: secs,
+        tv_usec: 0,
+    };
+    unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_RCVTIMEO,
+            (&tv as *const libc::timeval).cast(),
+            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+        );
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_SNDTIMEO,
+            (&tv as *const libc::timeval).cast(),
+            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+        );
+    }
+}
+
+fn connect_l2cap(mac: &str) -> io::Result<OwnedFd> {
+    let bdaddr = parse_bdaddr(mac)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid Bluetooth MAC"))?;
+    let raw_fd = unsafe { libc::socket(libc::AF_BLUETOOTH, libc::SOCK_SEQPACKET, 0) };
+    if raw_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+    set_socket_timeout(fd.as_raw_fd(), 4);
+
+    let addr = SockAddrL2 {
+        l2_family: libc::AF_BLUETOOTH as libc::sa_family_t,
+        l2_psm: AAP_PSM.to_le(),
+        l2_bdaddr: bdaddr,
+        l2_cid: 0,
+        l2_bdaddr_type: 0,
+    };
+    let rc = unsafe {
+        libc::connect(
+            fd.as_raw_fd(),
+            (&addr as *const SockAddrL2).cast(),
+            std::mem::size_of::<SockAddrL2>() as libc::socklen_t,
+        )
+    };
+    if rc < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    set_socket_timeout(fd.as_raw_fd(), 2);
+    Ok(fd)
+}
+
+fn send_fd(fd: libc::c_int, data: &[u8]) -> io::Result<()> {
+    let n = unsafe { libc::send(fd, data.as_ptr().cast(), data.len(), 0) };
+    if n < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+type OnChange = Arc<dyn Fn(AAPState) + Send + Sync>;
+type Link = Arc<Mutex<Option<Arc<OwnedFd>>>>;
+
+/// Recent packets, readable without going through the client (and its lock).
+#[derive(Clone, Default)]
+pub struct PacketLog(Arc<Mutex<VecDeque<String>>>);
+
+impl PacketLog {
+    const CAPACITY: usize = 60;
+
+    fn push(&self, dir: &str, bytes: &[u8]) {
+        let mut q = self.0.lock().unwrap();
+        if q.len() >= Self::CAPACITY {
+            q.pop_front();
+        }
+        q.push_back(format!("{dir} {}", hex_string(bytes)));
+    }
+
+    fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+
+    pub fn last(&self, n: usize) -> Vec<String> {
+        let q = self.0.lock().unwrap();
+        q.iter().skip(q.len().saturating_sub(n)).cloned().collect()
+    }
+}
+
+/// How often head-tracking frames (about 100 a second) reach the UI.
+/// OpenTrack still gets every frame.
+const IMU_UI_INTERVAL: Duration = Duration::from_millis(100);
+
+/// AAP connection to one pair of headphones, kept alive by a worker thread.
+///
+/// Each `start` gets its own state and link, so a worker that is still winding
+/// down can't touch the next session. That also means `stop` never has to wait.
+pub struct L2capAapClient {
+    state: Arc<Mutex<AAPState>>,
+    link: Link,
+    log: PacketLog,
+    opentrack: Arc<Mutex<Option<OpenTrackBridge>>>,
+    active_mac: Option<String>,
+    stop_flag: Arc<AtomicBool>,
+    on_change: OnChange,
+}
+
+impl L2capAapClient {
+    pub fn new(on_change: OnChange, log: PacketLog) -> Self {
+        Self {
+            state: Arc::default(),
+            link: Arc::default(),
+            log,
+            opentrack: Arc::new(Mutex::new(OpenTrackBridge::new("127.0.0.1:4242").ok())),
+            active_mac: None,
+            stop_flag: Arc::new(AtomicBool::new(true)),
+            on_change,
+        }
+    }
+
+    pub fn mac(&self) -> Option<&str> {
+        self.active_mac.as_deref()
+    }
+
+    pub fn state(&self) -> AAPState {
+        self.state.lock().unwrap().clone()
+    }
+
+    pub fn start(&mut self, mac: &str, requires_off_unlock: bool) {
+        self.stop();
+        let mac = mac.to_ascii_uppercase();
+        self.active_mac = Some(mac.clone());
+        self.stop_flag = Arc::default();
+        self.state = Arc::default();
+        self.link = Arc::default();
+        self.log.clear();
+        // The OpenTrack choice outlives the connection.
+        let sending = self.opentrack.lock().unwrap().as_ref().is_some_and(|b| b.enabled);
+        self.state.lock().unwrap().imu.opentrack_enabled = sending;
+
+        let session = Session {
+            mac,
+            requires_off_unlock,
+            stop: self.stop_flag.clone(),
+            state: self.state.clone(),
+            link: self.link.clone(),
+            log: self.log.clone(),
+            opentrack: self.opentrack.clone(),
+            on_change: self.on_change.clone(),
+        };
+        thread::spawn(move || session.run());
+    }
+
+    pub fn stop(&mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        if let Some(fd) = self.link.lock().unwrap().take() {
+            // Wakes the worker, which is blocked in recv().
+            unsafe { libc::shutdown(fd.as_raw_fd(), libc::SHUT_RDWR) };
+        }
+        self.active_mac = None;
+        let snap = {
+            let mut st = self.state.lock().unwrap();
+            if !std::mem::replace(&mut st.aap_connected, false) {
+                return;
+            }
+            st.clone()
+        };
+        (self.on_change)(snap);
+    }
+
+    pub fn send_raw(&self, pkt: &[u8]) -> bool {
+        let Some(fd) = self.link.lock().unwrap().clone() else {
+            return false;
+        };
+        let ok = send_fd(fd.as_raw_fd(), pkt).is_ok();
+        if ok {
+            self.log.push("TX", pkt);
+        }
+        ok
+    }
+
+    pub fn send_control(&self, ident: u8, val: u8) -> bool {
+        self.send_raw(&build_control_packet(ident, val))
+    }
+
+    pub fn set_listening_mode(&self, mode: u8) -> bool {
+        if !matches!(mode, MODE_OFF | MODE_ANC | MODE_TRANSPARENCY | MODE_ADAPTIVE) {
+            return false;
+        }
+        if mode == MODE_OFF {
+            let _ = self.send_control(CMD_ALLOW_OFF_MODE, 0x01);
+            thread::sleep(Duration::from_millis(40));
+        }
+        let ok = self.send_control(CMD_LISTENING_MODE, mode);
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.listening_mode = Some(mode);
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn cycle_listening_mode(&self) -> Option<u8> {
+        let next = next_cycle_mode(&self.state())?;
+        if self.set_listening_mode(next) {
+            Some(next)
+        } else {
+            None
+        }
+    }
+
+    pub fn set_listening_mode_configs(&self, mask: u8) -> bool {
+        let clean = mask & 0x0F;
+        if clean == 0 {
+            return false;
+        }
+        let ok = self.send_control(CMD_LISTENING_MODE_CONFIGS, clean);
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.listening_mode_configs = clean;
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_auto_anc_strength(&self, level: u8) -> bool {
+        let v = level.min(100);
+        let ok = self.send_control(CMD_AUTO_ANC_STRENGTH, v);
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.auto_anc_strength = v;
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_chime_volume(&self, level: u8) -> bool {
+        let v = level.min(100);
+        let ok = self.send_control(CMD_CHIME_VOLUME, v);
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.chime_volume = v;
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_conversation_detect(&self, enabled: bool) -> bool {
+        let ok = self.send_control(CMD_CONVERSATION_DETECT, if enabled { 1 } else { 2 });
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.conversation_detect = Some(enabled);
+                if !enabled {
+                    st.speaking_detected = false;
+                }
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_adaptive_volume(&self, enabled: bool) -> bool {
+        let ok = self.send_control(CMD_ADAPTIVE_VOLUME, if enabled { 1 } else { 2 });
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.adaptive_volume = Some(enabled);
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_one_bud_anc(&self, enabled: bool) -> bool {
+        let ok = self.send_control(CMD_ONE_BUD_ANC, if enabled { 1 } else { 2 });
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.one_bud_anc = Some(enabled);
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_loud_sound_reduction(&self, enabled: bool) -> bool {
+        let ok = self.send_control(CMD_LOUD_SOUND_REDUCTION, if enabled { 1 } else { 2 });
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.loud_sound_reduction = Some(enabled);
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_head_gestures(&self, enabled: bool) -> bool {
+        let ok = self.send_control(CMD_HEAD_GESTURES, if enabled { 1 } else { 2 });
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.head_gestures = Some(enabled);
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_mic_mode(&self, mode: u8) -> bool {
+        if mode > 2 {
+            return false;
+        }
+        let ok = self.send_control(CMD_MIC_MODE, mode);
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.mic_mode = Some(mode);
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_stem_action(&self, side: &str, action: StemAction) -> bool {
+        let ident = if side.eq_ignore_ascii_case("right") || side.eq_ignore_ascii_case("r") {
+            CMD_STEM_HOLD_RIGHT
+        } else {
+            CMD_STEM_HOLD_LEFT
+        };
+        let ok = self.send_control(ident, action.to_raw());
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                if ident == CMD_STEM_HOLD_RIGHT {
+                    st.stem_right = action;
+                } else {
+                    st.stem_left = action;
+                }
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_crown_direction(&self, dir: CrownDirection) -> bool {
+        let ok = self.send_control(CMD_CROWN_DIRECTION, dir.to_raw());
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.crown_direction = dir;
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn rename_device(&self, new_name: &str) -> bool {
+        let Some(pkt) = build_rename_packet(new_name) else {
+            return false;
+        };
+        let ok = self.send_raw(&pkt);
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.device_name = new_name.trim().to_string();
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_head_tracking(&self, enabled: bool) -> bool {
+        let pkt: &[u8] = if enabled {
+            &PKT_HEAD_TRACKING_START
+        } else {
+            &PKT_HEAD_TRACKING_STOP
+        };
+        let ok = self.send_raw(pkt);
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.imu.enabled = enabled;
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn set_opentrack(&self, enabled: bool, target: Option<&str>) -> bool {
+        if let Ok(mut guard) = self.opentrack.lock() {
+            if let Some(t) = target {
+                if let Ok(mut b) = OpenTrackBridge::new(t) {
+                    b.enabled = enabled;
+                    *guard = Some(b);
+                } else {
+                    return false;
+                }
+            } else if let Some(ref mut b) = *guard {
+                b.enabled = enabled;
+            }
+        }
+        let snap = {
+            let mut st = self.state.lock().unwrap();
+            st.imu.opentrack_enabled = enabled;
+            if let Some(t) = target {
+                st.imu.opentrack_target = t.to_string();
+            }
+            st.clone()
+        };
+        (self.on_change)(snap);
+        true
+    }
+
+    pub fn set_custom_transparency(&self, cfg: CustomTransparencyConfig) -> bool {
+        let pkt = build_custom_transparency_packet(&cfg);
+        let ok = self.send_raw(&pkt);
+        if ok {
+            let snap = {
+                let mut st = self.state.lock().unwrap();
+                st.custom_transparency = cfg;
+                st.clone()
+            };
+            (self.on_change)(snap);
+        }
+        ok
+    }
+
+    pub fn play_find_my_chime(&self, side: &str) -> bool {
+        let pkt = build_chime_trigger_packet(side);
+        self.send_raw(&pkt)
+    }
+}
+
+impl Drop for L2capAapClient {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Session {
+    mac: String,
+    requires_off_unlock: bool,
+    stop: Arc<AtomicBool>,
+    state: Arc<Mutex<AAPState>>,
+    link: Link,
+    log: PacketLog,
+    opentrack: Arc<Mutex<Option<OpenTrackBridge>>>,
+    on_change: OnChange,
+}
+
+impl Session {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Changes the state and reports it, unless the session was stopped.
+    fn update(&self, change: impl FnOnce(&mut AAPState)) {
+        if self.stopped() {
+            return;
+        }
+        let snap = {
+            let mut st = self.state.lock().unwrap();
+            change(&mut st);
+            st.clone()
+        };
+        (self.on_change)(snap);
+    }
+
+    fn run(self) {
+        while !self.stopped() {
+            match connect_l2cap(&self.mac) {
+                Ok(fd) => self.serve(Arc::new(fd)),
+                Err(err) => self.update(|st| {
+                    st.aap_connected = false;
+                    st.last_error = err.to_string();
+                }),
+            }
+            for _ in 0..30 {
+                if self.stopped() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
+    fn serve(&self, fd: Arc<OwnedFd>) {
+        *self.link.lock().unwrap() = Some(fd.clone());
+        self.update(|st| {
+            st.aap_connected = true;
+            st.last_error.clear();
+            st.last_update_ts = now_ts();
+        });
+
+        for (pkt, delay_ms) in init_sequence(self.requires_off_unlock) {
+            if self.stopped() {
+                break;
+            }
+            if send_fd(fd.as_raw_fd(), &pkt).is_ok() {
+                self.log.push("TX", &pkt);
+            }
+            thread::sleep(Duration::from_millis(delay_ms));
+        }
+
+        let mut buf = [0u8; 2048];
+        let mut last_imu: Option<Instant> = None;
+        let mut error = String::new();
+        while !self.stopped() {
+            let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if n > 0 {
+                self.on_packet(&buf[..n as usize], &mut last_imu);
+                continue;
+            }
+            if n == 0 {
+                break;
+            }
+            let err = io::Error::last_os_error();
+            if !matches!(
+                err.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+            ) {
+                error = err.to_string();
+                break;
+            }
+        }
+
+        *self.link.lock().unwrap() = None;
+        self.update(|st| {
+            st.aap_connected = false;
+            st.last_error = error;
+            // The headphones forget the stream when the link drops.
+            st.imu.enabled = false;
+        });
+    }
+
+    fn on_packet(&self, pkt: &[u8], last_imu: &mut Option<Instant>) {
+        let is_imu =
+            pkt.len() >= 6 && pkt[4] == (aap::OP_HEAD_TRACKING & 0xFF) as u8 && pkt[5] == 0x00;
+        if !is_imu {
+            self.log.push("RX", pkt);
+        }
+        let (changed, imu) = {
+            let mut st = self.state.lock().unwrap();
+            let changed = aap::apply_packet(&mut st, pkt, now_ts());
+            (changed, is_imu.then(|| st.imu.clone()))
+        };
+        if let Some(imu) = imu {
+            if let Some(bridge) = self.opentrack.lock().unwrap().as_ref() {
+                let _ = bridge.send_imu(&imu);
+            }
+            if last_imu.is_some_and(|t| t.elapsed() < IMU_UI_INTERVAL) {
+                return;
+            }
+            *last_imu = Some(Instant::now());
+        }
+        if changed {
+            self.update(|_| {});
+        }
+    }
+}
+
+#[cfg(test)]
+impl L2capAapClient {
+    /// Runs a real session over a socket pair, with the test on the other end.
+    pub(crate) fn start_over_socketpair(&mut self, mac: &str) -> OwnedFd {
+        self.stop();
+        let mut fds = [0; 2];
+        let rc = unsafe {
+            libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0, fds.as_mut_ptr())
+        };
+        assert_eq!(rc, 0);
+        let (ours, theirs) =
+            unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        self.active_mac = Some(mac.into());
+        self.stop_flag = Arc::default();
+        self.state = Arc::default();
+        self.link = Arc::default();
+        let session = Session {
+            mac: mac.into(),
+            requires_off_unlock: false,
+            stop: self.stop_flag.clone(),
+            state: self.state.clone(),
+            link: self.link.clone(),
+            log: self.log.clone(),
+            opentrack: self.opentrack.clone(),
+            on_change: self.on_change.clone(),
+        };
+        let ours = Arc::new(ours);
+        *self.link.lock().unwrap() = Some(ours.clone());
+        thread::spawn(move || session.serve(ours));
+        theirs
+    }
+}

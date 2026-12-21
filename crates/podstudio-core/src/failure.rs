@@ -1,0 +1,52 @@
+//! Reasons a command can fail. The UI translates `code`; `error` is the
+//! English text for the CLI and for logs.
+
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    NoDevice,
+    /// The control channel to the headphones isn't open (yet).
+    NotReady,
+    ConnectFailed,
+    BluetoothOff,
+    AudioFailed,
+    MicFailed,
+    EqFailed,
+    InvalidValue,
+    Unsupported,
+}
+
+impl Failure {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoDevice => "no_device",
+            Self::NotReady => "not_ready",
+            Self::ConnectFailed => "connect_failed",
+            Self::BluetoothOff => "bluetooth_off",
+            Self::AudioFailed => "audio_failed",
+            Self::MicFailed => "mic_failed",
+            Self::EqFailed => "eq_failed",
+            Self::InvalidValue => "invalid_value",
+            Self::Unsupported => "unsupported",
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::NoDevice => "No headphones available",
+            Self::NotReady => "The headphones aren't ready yet",
+            Self::ConnectFailed => "Couldn't connect to the headphones",
+            Self::BluetoothOff => "Bluetooth is off",
+            Self::AudioFailed => "The sound system didn't accept the change",
+            Self::MicFailed => "Couldn't use the microphone",
+            Self::EqFailed => "Couldn't start the equalizer",
+            Self::InvalidValue => "That value isn't valid",
+            Self::Unsupported => "Not available on this system",
+        }
+    }
+
+    pub fn to_json(self) -> Value {
+        json!({ "ok": false, "code": self.code(), "error": self.message() })
+    }
+}

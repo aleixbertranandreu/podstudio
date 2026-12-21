@@ -1,0 +1,33 @@
+# Releasing PodStudio
+
+1. Set the version in `apps/desktop/package.json`, `apps/desktop/src-tauri/Cargo.toml`,
+   `apps/desktop/src-tauri/tauri.conf.json` and the workspace `Cargo.toml`.
+2. Try the build with real headphones: all noise control modes, a setting, taking a bud
+   out, the microphone test, disconnecting and reconnecting.
+3. Tag the commit and push the tag:
+
+   ```sh
+   git tag v2.0.0
+   git push origin v2.0.0
+   ```
+
+4. `.github/workflows/release.yml` builds the installers (AppImage, `.deb`, `.rpm`, MSI,
+   NSIS) and the `podstudio` CLI, and attaches them to a **draft** release. Check it,
+   write the notes and publish it.
+
+## Windows
+
+The Windows build is a beta and its installers aren't signed, so SmartScreen warns about
+them. Say so in the release notes. Signing needs a certificate; Tauri can use one through
+`bundle.windows.signCommand`.
+
+Don't ship the driver in `drivers/windows-kmdf`. Windows only loads kernel drivers signed
+by Microsoft, which takes an EV certificate and a Partner Center hardware account. Unsigned,
+it needs Test Mode with Secure Boot off, which weakens the whole computer.
+
+## Linux packages
+
+| Channel | Notes |
+| --- | --- |
+| **AUR** | A `podstudio-bin` PKGBUILD that installs the `.deb` contents. |
+| **Flathub** | Needs `--allow=bluetooth`, `--system-talk-name=org.bluez`, `--socket=pulseaudio` and `--talk-name=org.freedesktop.Notifications`. Raw L2CAP sockets may need `--share=network`, and the equalizer starts its own `pipewire` process. Test both in the sandbox first. |

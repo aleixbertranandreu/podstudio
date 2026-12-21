@@ -1,0 +1,506 @@
+import { Check, ChevronLeft, Pencil } from "lucide-react";
+import { ReactNode, useEffect, useState } from "react";
+import pkg from "../../package.json";
+import { Button, Group, IconButton, Row, Segmented, Slider, Switch, Tag, Value } from "../components/ui";
+import { t } from "../lib/i18n";
+import { openProjectPage } from "../lib/system";
+import { CommandResult, EqPreset, StateSnapshot, StemAction } from "../types/podstudio";
+
+export type SettingsPage = "settings" | "press" | "eq" | "diagnostics";
+
+type Dispatch = (cmd: Record<string, unknown>, opts?: { quiet?: boolean }) => Promise<CommandResult>;
+
+interface PageProps {
+  snapshot: StateSnapshot;
+  notice: string;
+  dispatch: Dispatch;
+  go: (page: SettingsPage) => void;
+  back: () => void;
+  onPreviewPopup: () => void;
+}
+
+/* ── Shared page chrome ──────────────────────────────── */
+
+function Page({
+  title,
+  back,
+  notice,
+  action,
+  children,
+}: {
+  title: string;
+  back: () => void;
+  notice: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col">
+      <header className="flex items-center gap-1 px-2.5 pb-2 pt-3">
+        <IconButton label={t.back} onClick={back}>
+          <ChevronLeft size={18} />
+        </IconButton>
+        <h2 className="m-0 flex-1 truncate text-title font-semibold text-fg">{title}</h2>
+        {action}
+      </header>
+      <div className="scroll flex max-h-[540px] flex-col gap-5 overflow-y-auto px-4 pb-4 pt-1">
+        {children}
+      </div>
+      {notice && (
+        <p role="alert" className="m-0 border-t border-line px-4 py-2.5 text-small text-bad">
+          {notice}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const STEM_ACTIONS = Object.keys(t.stem) as StemAction[];
+
+const EQ_FREQS = ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"];
+type Bands = [number, number, number, number, number];
+const EQ_PRESETS: Record<keyof typeof t.presets, Bands> = {
+  flat: [0, 0, 0, 0, 0],
+  studio_reference: [0.5, -0.5, 0.5, 1.0, 0.5],
+  bass_boost: [5.0, 3.0, 0.0, 0.5, 1.0],
+  vocal_boost: [-1.5, 0.5, 3.5, 2.5, 0.5],
+  late_night: [3.0, 1.5, 0.0, -1.5, -2.5],
+};
+
+const presetLabel = (id: EqPreset) => (t.presets as Partial<Record<EqPreset, string>>)[id] ?? t.custom;
+
+/* ── Name row ────────────────────────────────────────── */
+
+function NameRow({ name, enabled, onRename }: { name: string; enabled: boolean; onRename: (n: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(name);
+  useEffect(() => {
+    if (!editing) setText(name);
+  }, [name, editing]);
+
+  const commit = () => {
+    const next = text.trim();
+    setEditing(false);
+    if (next && next !== name) onRename(next);
+  };
+
+  if (editing) {
+    return (
+      <Row label={t.name}>
+        <input
+          autoFocus
+          spellCheck={false}
+          aria-label={t.name}
+          value={text}
+          maxLength={32}
+          onChange={(e) => setText(e.target.value)}
+          onFocus={(e) => e.target.select()}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setEditing(false);
+            }
+          }}
+          className="h-7 w-44 rounded-control border-0 bg-fill px-2 text-right text-body text-fg outline-none focus:ring-2 focus:ring-accent"
+        />
+      </Row>
+    );
+  }
+  return (
+    <Row label={t.name}>
+      <span className="max-w-[190px] truncate text-body text-fg-2">{name}</span>
+      {enabled && (
+        <IconButton label={t.rename} className="-mr-2 h-7 w-7" onClick={() => setEditing(true)}>
+          <Pencil size={13} />
+        </IconButton>
+      )}
+    </Row>
+  );
+}
+
+/* ── Settings root ───────────────────────────────────── */
+
+export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPopup }: PageProps) {
+  const { device, aap, audio, config, features } = snapshot;
+  const caps = device?.capabilities;
+  const ready = Boolean(device?.connected && aap.aap_connected);
+
+  /** A switch for a setting stored in the headphones. */
+  const toggle = (action: string, value: boolean | null | undefined, label: string, detail?: string) => (
+    <Row label={label} detail={detail} disabled={!ready}>
+      <Switch
+        label={label}
+        checked={Boolean(value)}
+        disabled={!ready}
+        onChange={(enabled) => dispatch({ action, enabled })}
+      />
+    </Row>
+  );
+
+  return (
+    <Page title={t.settings} back={back} notice={notice}>
+      {device && caps && (
+        <Group title={device.model_name}>
+          <NameRow
+            name={device.name}
+            enabled={ready && features.controls}
+            onRename={(name) => dispatch({ action: "rename_device", name })}
+          />
+          {caps.has_ear_detection && (
+            <Row label={t.autoPause}>
+              <Switch
+                label={t.autoPause}
+                checked={config.auto_pause}
+                onChange={(enabled) => dispatch({ action: "set_auto_pause", enabled })}
+              />
+            </Row>
+          )}
+          {features.controls && (
+            <>
+              {caps.has_stem_controls && (
+                <Row label={t.pressAndHold} onClick={() => go("press")} disabled={!ready} chevron>
+                  <Value>{aap.stem_left === aap.stem_right ? t.stem[aap.stem_left] : t.custom}</Value>
+                </Row>
+              )}
+              {caps.has_conversation_awareness &&
+                toggle("set_conversation", aap.conversation_detect, t.conversation, t.conversationDetail)}
+              {caps.has_adaptive_volume &&
+                toggle("set_adaptive_volume", aap.adaptive_volume, t.personalizedVolume)}
+              {caps.has_loud_sound_reduction &&
+                toggle("set_loud_sound_reduction", aap.loud_sound_reduction, t.loudSounds)}
+              {caps.has_one_bud_anc && toggle("set_one_bud_anc", aap.one_bud_anc, t.oneBud)}
+              {caps.has_custom_transparency && (
+                <Row label={t.conversationBoost} detail={t.conversationBoostDetail} disabled={!ready}>
+                  <Switch
+                    label={t.conversationBoost}
+                    checked={aap.custom_transparency.enabled && aap.custom_transparency.conversation_boost}
+                    disabled={!ready}
+                    onChange={(on) =>
+                      dispatch({
+                        action: "set_custom_transparency",
+                        config: { ...aap.custom_transparency, enabled: true, conversation_boost: on },
+                      })
+                    }
+                  />
+                </Row>
+              )}
+              {caps.has_head_gestures &&
+                toggle("set_head_gestures", aap.head_gestures, t.headGestures, t.headGesturesDetail)}
+              {caps.has_head_tracking &&
+                toggle("set_head_tracking", aap.imu.enabled, t.headTracking, t.headTrackingDetail)}
+              {caps.has_head_tracking && aap.imu.enabled && (
+                <Row
+                  label={t.openTrack}
+                  detail={
+                    <span className="tabular-nums">
+                      {[aap.imu.yaw_deg, aap.imu.pitch_deg, aap.imu.roll_deg]
+                        .map((deg) => `${deg.toFixed(0)}°`)
+                        .join("  ·  ")}
+                      {`  →  ${config.opentrack_target}`}
+                    </span>
+                  }
+                >
+                  <Switch
+                    label={t.openTrack}
+                    checked={aap.imu.opentrack_enabled}
+                    onChange={(enabled) =>
+                      dispatch({ action: "set_open_track", enabled, target: config.opentrack_target })
+                    }
+                  />
+                </Row>
+              )}
+              {caps.has_digital_crown && (
+                <Row label={t.reverseCrown} disabled={!ready}>
+                  <Switch
+                    label={t.reverseCrown}
+                    checked={aap.crown_direction === "back_to_front"}
+                    disabled={!ready}
+                    onChange={(on) =>
+                      dispatch({
+                        action: "set_crown_direction",
+                        direction: on ? "back_to_front" : "front_to_back",
+                      })
+                    }
+                  />
+                </Row>
+              )}
+              <Row label={t.playSound} disabled={!ready}>
+                {(caps.single_battery
+                  ? ([["both", t.play]] as const)
+                  : ([["left", t.left], ["right", t.right]] as const)
+                ).map(([side, label]) => (
+                  <Button
+                    key={side}
+                    size="sm"
+                    disabled={!ready}
+                    onClick={() => dispatch({ action: "play_find_my_chime", side })}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </Row>
+            </>
+          )}
+        </Group>
+      )}
+
+      {(features.codec || features.equalizer) && (
+        <Group title={t.sound}>
+          {features.equalizer && (
+            <Row label={t.equalizer} onClick={() => go("eq")} chevron>
+              <Value>{config.eq.enabled ? presetLabel(config.eq.preset) : t.off}</Value>
+            </Row>
+          )}
+          {features.codec && audio.codecs.length > 1 && (
+            <Row label={t.codec}>
+              <Segmented
+                label={t.codec}
+                className="min-w-[132px]"
+                options={audio.codecs.map((c) => ({ value: c.profile, label: c.label }))}
+                value={audio.active_profile}
+                onChange={(profile) => dispatch({ action: "set_codec", profile })}
+              />
+            </Row>
+          )}
+          {features.codec && (
+            <Row label={t.keepStereo} detail={t.keepStereoDetail}>
+              <Switch
+                label={t.keepStereo}
+                checked={!audio.autoswitch_headset}
+                onChange={(enabled) => dispatch({ action: "set_anti_hfp", enabled })}
+              />
+            </Row>
+          )}
+        </Group>
+      )}
+
+      <Group title={t.app}>
+        <Row label={t.appearance}>
+          <Segmented
+            label={t.appearance}
+            className="w-[168px]"
+            options={[
+              { value: "auto", label: t.auto },
+              { value: "light", label: t.light },
+              { value: "dark", label: t.dark },
+            ]}
+            value={config.theme}
+            onChange={(theme) => dispatch({ action: "set_theme", theme })}
+          />
+        </Row>
+        <Row label={t.popup}>
+          {device && (
+            <Button variant="plain" size="sm" onClick={onPreviewPopup}>
+              {t.preview}
+            </Button>
+          )}
+          <Switch
+            label={t.popup}
+            checked={config.ble_open_lid_popup}
+            onChange={(enabled) => dispatch({ action: "set_ble_open_lid_popup", enabled })}
+          />
+        </Row>
+        {features.notifications && (
+          <Row label={t.lowBattery}>
+            <Switch
+              label={t.lowBattery}
+              checked={config.notifications}
+              onChange={(enabled) => dispatch({ action: "set_notifications", enabled })}
+            />
+          </Row>
+        )}
+      </Group>
+
+      <Group title={t.about}>
+        <Row label={t.version} badge={features.beta && <Tag>Beta</Tag>}>
+          <Value>{pkg.version}</Value>
+        </Row>
+        <Row label={t.sourceCode} onClick={() => openProjectPage("home")} chevron>
+          <Value>GitHub</Value>
+        </Row>
+        <Row label={t.diagnostics} onClick={() => go("diagnostics")} chevron />
+      </Group>
+    </Page>
+  );
+}
+
+/* ── Press and hold ──────────────────────────────────── */
+
+export function PressHoldPage({ snapshot, notice, dispatch, back }: PageProps) {
+  const { aap } = snapshot;
+  return (
+    <Page title={t.pressAndHold} back={back} notice={notice}>
+      {(["left", "right"] as const).map((side) => {
+        const current = side === "left" ? aap.stem_left : aap.stem_right;
+        return (
+          <Group key={side} title={side === "left" ? t.left : t.right}>
+            {STEM_ACTIONS.map((id) => (
+              <Row
+                key={id}
+                label={t.stem[id]}
+                onClick={() => dispatch({ action: "set_stem_action", side, stem_action: id })}
+              >
+                {current === id && <Check size={15} className="text-accent" aria-hidden />}
+              </Row>
+            ))}
+          </Group>
+        );
+      })}
+    </Page>
+  );
+}
+
+/* ── Equalizer ───────────────────────────────────────── */
+
+export function EqPage({ snapshot, notice, dispatch, back }: PageProps) {
+  const eq = snapshot.config.eq;
+  const set = (next: Partial<typeof eq>) => dispatch({ action: "set_eq", config: { ...eq, ...next } });
+  const flat = eq.bands_db.every((db) => db === 0);
+  return (
+    <Page
+      title={t.equalizer}
+      back={back}
+      notice={notice}
+      action={
+        <Button
+          variant="plain"
+          size="sm"
+          className="mr-1"
+          disabled={!eq.enabled || flat}
+          onClick={() => set({ preset: "flat", bands_db: EQ_PRESETS.flat })}
+        >
+          {t.reset}
+        </Button>
+      }
+    >
+      <Group>
+        <Row label={t.equalizer}>
+          <Switch label={t.equalizer} checked={eq.enabled} onChange={(enabled) => set({ enabled })} />
+        </Row>
+      </Group>
+      <Segmented
+        label={t.preset}
+        disabled={!eq.enabled}
+        options={(Object.keys(EQ_PRESETS) as (keyof typeof EQ_PRESETS)[]).map((id) => ({
+          value: id as EqPreset,
+          label: presetLabel(id),
+        }))}
+        value={eq.preset}
+        onChange={(id) => set({ preset: id, bands_db: EQ_PRESETS[id as keyof typeof EQ_PRESETS] })}
+      />
+      <Group>
+        {EQ_FREQS.map((freq, idx) => {
+          const db = eq.bands_db[idx];
+          return (
+            <div key={freq} className="flex h-10 items-center gap-3 px-3">
+              <span className="w-12 shrink-0 text-small text-fg-2">{freq}</span>
+              <Slider
+                label={t.gain(freq)}
+                bipolar
+                min={-8}
+                max={8}
+                step={0.5}
+                value={db}
+                disabled={!eq.enabled}
+                onChange={(v) => {
+                  const bands = [...eq.bands_db] as Bands;
+                  bands[idx] = v;
+                  set({ preset: "custom", bands_db: bands });
+                }}
+              />
+              <span className="w-12 shrink-0 text-right text-small text-fg-2 tabular-nums">
+                {db > 0 ? "+" : db < 0 ? "−" : ""}
+                {Math.abs(db).toFixed(1)} dB
+              </span>
+            </div>
+          );
+        })}
+      </Group>
+    </Page>
+  );
+}
+
+/* ── Diagnostics ─────────────────────────────────────── */
+
+const TRANSPORT: Record<StateSnapshot["driver_status"], string> = {
+  native_linux_l2cap: "AAP / L2CAP 0x1001",
+  windows_ble_only: "Bluetooth LE",
+  unavailable: "—",
+};
+
+/** Handshake, battery, ears, settings, notifications, speech, features. */
+const REPORT_OPCODES = new Set(["01", "04", "06", "09", "0f", "4b", "4d"]);
+
+/** For bug reports. Leaves out the address, the serial number and names. */
+function buildReport({ aap, audio, device, driver_status, platform, packet_log }: StateSnapshot) {
+  const secret = [device?.mac, aap.serial, device?.name, aap.device_name].filter(Boolean) as string[];
+  // Other packets can carry the name, serial number or pairing keys.
+  const packets = packet_log.filter((line) => REPORT_OPCODES.has(line.split(" ")[5]));
+  const report = [
+    `PodStudio ${pkg.version} · ${platform} · ${TRANSPORT[driver_status]}`,
+    `Model: ${device?.model_name ?? "none"} (${device?.product_id ?? "—"})`,
+    `Firmware: ${aap.firmware || "—"}`,
+    `Connected: ${device?.connected ?? false} · controls: ${aap.aap_connected}`,
+    `Profile: ${audio.active_profile || "—"}`,
+    `Last error: ${aap.last_error || "none"}`,
+    "",
+    ...packets,
+  ].join("\n");
+  return secret.reduce((text, s) => text.split(s).join("[hidden]"), report);
+}
+
+export function DiagnosticsPage({ snapshot, notice, back }: PageProps) {
+  const { aap, device, packet_log } = snapshot;
+  const [copied, setCopied] = useState(false);
+  const row = (label: string, value?: string | null) => (
+    <Row label={label}>
+      <span className="max-w-[190px] select-text truncate font-mono text-small text-fg-2">
+        {value || "—"}
+      </span>
+    </Row>
+  );
+  return (
+    <Page title={t.diagnostics} back={back} notice={notice}>
+      <section className="flex flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2">
+          <Button
+            className="px-2"
+            onClick={async () => {
+              await navigator.clipboard?.writeText(buildReport(snapshot));
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
+            }}
+          >
+            {copied ? t.copied : t.copyReport}
+          </Button>
+          <Button className="px-2" onClick={() => openProjectPage("issues")}>
+            {t.reportProblem}
+          </Button>
+        </div>
+        <p className="m-0 px-1 text-small text-fg-2">{t.reportPrivacy}</p>
+      </section>
+      <Group title={t.connection}>
+        {row(t.transport, TRANSPORT[snapshot.driver_status])}
+        {row(t.platform, snapshot.platform)}
+        {row(t.address, device?.mac)}
+        {aap.last_error && row(t.lastError, aap.last_error)}
+      </Group>
+      <Group title={t.device}>
+        {row(t.productId, device?.product_id)}
+        {row(t.model, aap.model_number)}
+        {row(t.firmware, aap.firmware)}
+        {row(t.serial, aap.serial)}
+      </Group>
+      {snapshot.features.controls && (
+        <section className="flex flex-col gap-1.5">
+          <h3 className="m-0 px-1 text-small font-medium text-fg-2">{t.packets}</h3>
+          <pre className="scroll m-0 max-h-48 select-text overflow-auto rounded-group bg-raised p-3 font-mono text-small leading-5 text-fg-2">
+            {packet_log.length ? packet_log.join("\n") : t.noPackets}
+          </pre>
+        </section>
+      )}
+    </Page>
+  );
+}

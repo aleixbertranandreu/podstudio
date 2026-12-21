@@ -1,0 +1,35 @@
+[package]
+name = "podstudio-desktop"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+description = "PodStudio desktop app for AirPods and Beats on Linux and Windows"
+
+[lib]
+name = "podstudio_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time"] }
+podstudio-core = { path = "../../../crates/podstudio-core" }
+tauri-plugin-opener = "2"
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+podstudio-linux = { path = "../../../crates/podstudio-linux" }
+
+[target.'cfg(windows)'.dependencies]
+podstudio-windows = { path = "../../../crates/podstudio-windows" }
+window-vibrancy = "0.5"
+
+
+# Built on its own, not as part of the root workspace.
+[workspace]

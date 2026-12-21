@@ -1,45 +1,73 @@
-name: CI
+name: PodStudio v2 CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2]
   pull_request:
-    branches: [main]
+    branches: [main, v2]
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  rust-daemon:
-    name: Rust Daemon (test + clippy + release)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: daemon-rs
+  rust-workspace:
+    name: Rust Core & Backends (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: daemon-rs
-      - name: Run unit tests
-        run: cargo test --verbose
-      - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Build release binary
-        run: cargo build --release
+      - name: Run workspace unit tests
+        run: cargo test --workspace
+      - name: Run workspace Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
-  python-ui-and-hygiene:
-    name: Python UI & Packaging Checks
+  desktop-frontend:
+    name: Tauri v2 Frontend (TypeScript + Vite)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
-      - name: Syntax check Python modules
-        run: python3 -m py_compile aap.py system.py widgets.py app.py
-      - name: Shell syntax check
-        run: bash -n run.sh install.sh
-      - name: Verify no hardcoded personal paths
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  tauri-desktop:
+    name: Tauri v2 Native Build (${{ matrix.os }})
+    needs: [rust-workspace, desktop-frontend]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install Linux WebKitGTK & AppIndicator dev deps
+        if: runner.os == 'Linux'
         run: |
-          ! grep -rnE '/home/[a-zA-Z0-9_-]+/' run.sh install.sh app.py system.py widgets.py aap.py daemon-rs/src/
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build frontend dist
+        working-directory: apps/desktop
+        run: npm ci && npm run build
+      - name: Compile Tauri v2 Rust desktop binary
+        working-directory: apps/desktop/src-tauri
+        run: cargo check --all-targets

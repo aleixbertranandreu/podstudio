@@ -1,0 +1,227 @@
+export type FormFactor =
+  | "in_ear_pro"
+  | "open_buds"
+  | "over_ear_max"
+  | "beats_in_ear"
+  | "beats_over_ear";
+
+export type DriverStatus =
+  | "native_linux_l2cap"
+  | "windows_ble_only"
+  | "unavailable";
+
+export type StemAction =
+  | "off"
+  | "noise_control"
+  | "siri"
+  | "play_pause"
+  | "next_track"
+  | "prev_track";
+
+export type CrownDirection = "front_to_back" | "back_to_front";
+
+export type EqPreset =
+  | "flat"
+  | "acoustic"
+  | "bass_boost"
+  | "vocal_boost"
+  | "late_night"
+  | "studio_reference"
+  | "custom";
+
+export interface DeviceCapabilities {
+  has_anc: boolean;
+  has_transparency: boolean;
+  has_adaptive: boolean;
+  has_conversation_awareness: boolean;
+  has_adaptive_volume: boolean;
+  has_one_bud_anc: boolean;
+  has_ear_detection: boolean;
+  has_case_battery: boolean;
+  single_battery: boolean;
+  has_head_tracking: boolean;
+  has_head_gestures: boolean;
+  has_digital_crown: boolean;
+  has_stem_controls: boolean;
+  has_double_tap: boolean;
+  has_custom_transparency: boolean;
+  has_loud_sound_reduction: boolean;
+  requires_off_mode_unlock: boolean;
+}
+
+export interface BatteryInfo {
+  level: number | null;
+  status: number;
+  charging: boolean;
+  available: boolean;
+  cached?: boolean;
+}
+
+export interface HeadTrackingImu {
+  enabled: boolean;
+  yaw_deg: number;
+  pitch_deg: number;
+  roll_deg: number;
+  accel_x: number;
+  accel_y: number;
+  accel_z: number;
+  seq: number;
+  opentrack_enabled: boolean;
+  opentrack_target: string;
+  timestamp: number;
+}
+
+export interface CustomTransparencyConfig {
+  enabled: boolean;
+  amplification: number;
+  balance: number;
+  tone: number;
+  ambient_noise_reduction: number;
+  conversation_boost: boolean;
+}
+
+export interface EqConfig {
+  enabled: boolean;
+  preset: EqPreset;
+  bands_db: [number, number, number, number, number];
+}
+
+export interface BTDevice {
+  mac: string;
+  name: string;
+  connected: boolean;
+  paired: boolean;
+  trusted: boolean;
+  product_id: string;
+  vendor_id: string;
+  model_name: string;
+  asset_key: string;
+  form_factor: FormFactor;
+  capabilities: DeviceCapabilities;
+}
+
+export interface AudioStatus {
+  card_name: string;
+  active_profile: string;
+  mic_on_headphones: boolean;
+  available_profiles: string[];
+  codecs: { profile: string; label: string }[];
+  sink_name: string;
+  is_default_sink: boolean;
+  volume_pct: number;
+  muted: boolean;
+  source_name: string;
+  default_source: string;
+  is_default_source: boolean;
+  mic_volume_pct: number;
+  mic_muted: boolean;
+  laptop_source_name: string;
+  autoswitch_headset: boolean;
+}
+
+export interface AAPState {
+  aap_connected: boolean;
+  last_error: string;
+  left: BatteryInfo;
+  right: BatteryInfo;
+  case: BatteryInfo;
+  primary_ear: number;
+  secondary_ear: number;
+  ear_data_received: boolean;
+  listening_mode: number | null;
+  listening_mode_configs: number;
+  auto_anc_strength: number;
+  chime_volume: number;
+  conversation_detect: boolean | null;
+  adaptive_volume: boolean | null;
+  one_bud_anc: boolean | null;
+  loud_sound_reduction: boolean | null;
+  head_gestures: boolean | null;
+  mic_mode: number | null;
+  stem_left: StemAction;
+  stem_right: StemAction;
+  crown_direction: CrownDirection;
+  custom_transparency: CustomTransparencyConfig;
+  imu: HeadTrackingImu;
+  speaking_detected: boolean;
+  firmware: string;
+  model_number: string;
+  serial: string;
+  device_name: string;
+  last_update_ts: number;
+}
+
+export interface BleProximityEvent {
+  address: string;
+  product_id: number;
+  model_name: string;
+  asset_key: string;
+  form_factor: FormFactor;
+  rssi: number;
+  left: BatteryInfo;
+  right: BatteryInfo;
+  case_bat: BatteryInfo;
+  lid_open: boolean;
+  lid_counter: number;
+  left_in_ear: boolean;
+  right_in_ear: boolean;
+  is_pairing_mode: boolean;
+  connected: boolean;
+  timestamp: number;
+}
+
+/** What this platform's backend can do. The UI hides the rest. */
+export interface PlatformFeatures {
+  controls: boolean;
+  connect: boolean;
+  microphone: boolean;
+  codec: boolean;
+  equalizer: boolean;
+  notifications: boolean;
+  beta: boolean;
+}
+
+/** Reply to `dispatch_command`. */
+export interface CommandResult {
+  ok: boolean;
+  /** Why it failed; see `errorText` in lib/i18n. */
+  code?: string;
+}
+
+export interface AppConfig {
+  preferred_mac: string;
+  auto_pause: boolean;
+  auto_popup: boolean;
+  ble_open_lid_popup: boolean;
+  notifications: boolean;
+  theme: "dark" | "light" | "auto";
+  low_battery_warn: number;
+  eq: EqConfig;
+  opentrack_target: string;
+}
+
+export interface StateSnapshot {
+  timestamp: number;
+  platform: string;
+  driver_status: DriverStatus;
+  features: PlatformFeatures;
+  config: AppConfig;
+  devices: BTDevice[];
+  active_mac: string;
+  device: BTDevice | null;
+  audio: AudioStatus;
+  aap: AAPState;
+  ble_proximity: BleProximityEvent | null;
+  packet_log: string[];
+}
+
+export interface MicTestProgress {
+  phase: "idle" | "recording" | "playing" | "done" | "error";
+  level: number;
+  progress: number;
+}
+
+export const MODE_OFF = 1;
+export const MODE_ANC = 2;
+export const MODE_TRANSPARENCY = 3;
+export const MODE_ADAPTIVE = 4;

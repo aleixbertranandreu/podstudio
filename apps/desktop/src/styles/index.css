@@ -1,0 +1,248 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+/*
+ * PodStudio design tokens.
+ * Raw values live in --c-* (switched by theme / platform); Tailwind utilities
+ * (`text-fg`, `bg-fill`, `text-small`...) read the nearest themed ancestor.
+ */
+@theme inline {
+  --font-sans: "Inter Variable", "Segoe UI Variable Text", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, monospace;
+
+  --color-surface: var(--c-surface);
+  --color-raised: var(--c-raised);
+  --color-fill: var(--c-fill);
+  --color-fill-2: var(--c-fill-2);
+  --color-fg: var(--c-fg);
+  --color-fg-2: var(--c-fg-2);
+  --color-fg-3: var(--c-fg-3);
+  --color-line: var(--c-line);
+  --color-edge: var(--c-edge);
+  --color-accent: var(--c-accent);
+  --color-on-accent: var(--c-on-accent, #ffffff);
+  --color-ok: var(--c-ok);
+  --color-warn: var(--c-warn);
+  --color-bad: var(--c-bad);
+  --color-seg-thumb: var(--c-seg-thumb);
+
+  --text-title: 15px;
+  --text-title--line-height: 20px;
+  --text-title--letter-spacing: -0.012em;
+  --text-body: 13px;
+  --text-body--line-height: 18px;
+  --text-small: 11px;
+  --text-small--line-height: 14px;
+
+  --radius-shell: var(--r-shell);
+  --radius-group: var(--r-group);
+  --radius-control: var(--r-control);
+}
+
+:root {
+  --r-shell: 12px;
+  --r-group: 10px;
+  --r-control: 8px;
+}
+
+:root[data-platform="windows"] {
+  /* Windows' own UI font; Inter matches GNOME's Adwaita Sans. */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Inter Variable", system-ui, sans-serif;
+  --r-shell: 8px;
+  --r-group: 6px;
+  --r-control: 4px;
+}
+
+.theme-dark {
+  color-scheme: dark;
+  --c-surface: #1c1c1e;
+  --c-raised: rgba(255, 255, 255, 0.045);
+  --c-fill: rgba(255, 255, 255, 0.075);
+  --c-fill-2: rgba(255, 255, 255, 0.12);
+  --c-fg: rgba(255, 255, 255, 0.93);
+  --c-fg-2: rgba(255, 255, 255, 0.66);
+  --c-fg-3: rgba(255, 255, 255, 0.52);
+  --c-line: rgba(255, 255, 255, 0.07);
+  --c-edge: rgba(255, 255, 255, 0.1);
+  --c-accent: #3d8bfd;
+  --c-ok: #32d74b;
+  --c-warn: #ff9f0a;
+  --c-bad: #ff5a4f;
+  --c-thumb: #ffffff;
+  --c-seg-thumb: rgba(255, 255, 255, 0.16);
+  --c-menu: #2a2a2d;
+
+  /* Elevation shadows */
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.14);
+  --shadow-illo: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.38));
+}
+
+.theme-light {
+  color-scheme: light;
+  --c-surface: #f5f5f6;
+  --c-raised: #ffffff;
+  --c-fill: rgba(0, 0, 0, 0.05);
+  --c-fill-2: rgba(0, 0, 0, 0.085);
+  --c-fg: #19191b;
+  --c-fg-2: rgba(25, 25, 27, 0.72);
+  --c-fg-3: rgba(25, 25, 27, 0.62);
+  --c-line: rgba(0, 0, 0, 0.065);
+  --c-edge: rgba(0, 0, 0, 0.1);
+  --c-accent: #2370e8;
+  --c-ok: #188a31;
+  --c-warn: #955800;
+  --c-bad: #c9281f;
+  --c-thumb: #ffffff;
+  --c-seg-thumb: #ffffff;
+  --c-menu: #ffffff;
+
+  /* Elevation shadows */
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.14);
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.12);
+  --shadow-illo: drop-shadow(0 5px 9px rgba(0, 0, 0, 0.15));
+}
+
+/* Windows applies Acrylic behind the webview: let it show through. */
+:root[data-platform="windows"] .theme-dark,
+:root[data-platform="windows"].theme-dark {
+  --c-surface: rgba(32, 32, 34, 0.84);
+}
+:root[data-platform="windows"] .theme-light,
+:root[data-platform="windows"].theme-light {
+  --c-surface: rgba(246, 246, 247, 0.86);
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "tnum";
+    user-select: none;
+    cursor: default;
+  }
+
+  body {
+    font-size: 13px;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    cursor: default;
+  }
+
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.shell {
+  background: var(--c-surface);
+  border: 1px solid var(--c-edge);
+  border-radius: var(--r-shell);
+  color: var(--c-fg);
+}
+
+.card {
+  background: var(--c-raised);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-group);
+}
+
+.illo-drop {
+  filter: var(--shadow-illo);
+}
+
+.scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-fill-2) transparent;
+}
+.scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.scroll::-webkit-scrollbar-thumb {
+  background: var(--c-fill-2);
+  border-radius: 999px;
+}
+
+/* Centre mark for sliders that go both ways. */
+.slider-bipolar {
+  background: linear-gradient(var(--c-fg-3), var(--c-fg-3)) center / 1px 10px no-repeat;
+}
+
+/* ── Slider ───────────────────────────────────────────── */
+input[type="range"].slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  background-color: transparent;
+}
+input[type="range"].slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--track);
+}
+input[type="range"].slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--track);
+}
+input[type="range"].slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 999px;
+  background: var(--c-thumb);
+  border: 0.5px solid rgba(0, 0, 0, 0.12);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+input[type="range"].slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--c-thumb);
+  border: 0.5px solid rgba(0, 0, 0, 0.12);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+input[type="range"].slider:disabled {
+  opacity: 0.4;
+}
+input[type="range"].slider:focus-visible {
+  outline: none;
+}
+input[type="range"].slider:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}

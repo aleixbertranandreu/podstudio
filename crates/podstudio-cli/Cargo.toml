@@ -1,0 +1,18 @@
+[package]
+name = "podstudio-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sub-5ms CLI for Waybar JSON status, Hyprland keybinds, and headless PodStudio daemon"
+
+[[bin]]
+name = "podstudio"
+path = "src/main.rs"
+
+[dependencies]
+podstudio-core.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+podstudio-linux.workspace = true
+tokio.workspace = true
