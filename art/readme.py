@@ -1,0 +1,297 @@
+"""Animated pictures for the README, as self-contained SVGs.
+
+python3 art/readme.py    (needs Pillow, fonttools and brotli)
+
+GitHub shows SVGs as images: CSS and SMIL animation run, scripts and external
+files don't. So pictures and a subset of Inter are embedded in every file.
+"""
+import base64
+import io
+import math
+import random
+import string
+from pathlib import Path
+
+from fontTools import subset
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "docs/readme"
+DEVICES = ROOT / "apps/desktop/src/assets/devices"
+INTER = ROOT / "apps/desktop/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"
+
+THEMES = {
+    "dark": dict(card="#161b22", edge="#ffffff14", raised="#ffffff0d", fill="#ffffff14", thumb="#ffffff2b",
+                 fg="#f0f0f2", fg2="#a5a8b0", fg3="#6e727b", accent="#4a94ff", ok="#32d74b", app="#1c1c1e", wave="#8b919c", shadow="#00000080"),
+    "light": dict(card="#f6f8fa", edge="#0000001a", raised="#ffffff", fill="#0000000d", thumb="#ffffff",
+                  fg="#19191b", fg2="#5c5f66", fg3="#868a92", accent="#2370e8", ok="#1f9d3c", app="#ffffff", wave="#8a909b", shadow="#00000026"),
+}
+
+
+def font():
+    opts = subset.Options(flavor="woff2", layout_features=["kern", "tnum", "calt"])
+    f = subset.load_font(str(INTER), opts)
+    s = subset.Subsetter(opts)
+    s.populate(text=string.ascii_letters + string.digits + " .,:%$+-−'’·~/_")
+    s.subset(f)
+    buf = io.BytesIO()
+    subset.save_font(f, buf, opts)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+FONT = font()
+_cache = {}
+
+
+def picture(name, height):
+    """(data URI, width) of a device picture, at twice the size it's drawn."""
+    if (name, height) not in _cache:
+        im = Image.open(DEVICES / f"{name}.webp")
+        im = im.resize((round(im.width * height * 2 / im.height), round(height * 2)), Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "WEBP", quality=86, method=6)
+        _cache[name, height] = "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode(), im.width / 2
+    return _cache[name, height]
+
+
+def device(name, cx, bottom, height, flip=False, extra=""):
+    uri, w = picture(name, height)
+    t = f"translate({cx} {bottom - height})" + (" scale(-1 1)" if flip else "")
+    return f'<g transform="{t}"><image href="{uri}" x="{-w / 2:.1f}" width="{w:.1f}" height="{height}" {extra}/></g>'
+
+
+def keys(name, prop, stops):
+    """@keyframes from [(percent, value)]."""
+    return f"@keyframes {name}{{" + "".join(f"{p:g}%{{{prop}:{v}}}" for p, v in stops) + "}"
+
+
+def svg(name, w, h, body, css, label, c, card=True):
+    frame = f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="14" fill="{c["card"]}" stroke="{c["edge"]}"/>' if card else ""
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="{label}">
+<style>@font-face{{font-family:I;src:url(data:font/woff2;base64,{FONT});font-weight:100 900}}
+text{{font-family:I,system-ui,sans-serif;fill:{c["fg"]};font-feature-settings:"tnum"}}.m{{text-anchor:middle}}.e{{text-anchor:end}}.s{{fill:{c["fg2"]}}}.b{{font-weight:600}}
+.h{{font-weight:640;font-size:19px;letter-spacing:-.015em}}.p{{font-size:13.5px;fill:{c["fg2"]}}}.f{{transform-box:fill-box;transform-origin:center}}
+{css}
+@media (prefers-reduced-motion:reduce){{*{{animation-play-state:paused!important}}}}</style>
+{frame}{body}</svg>'''
+
+
+def battery(x, y, level, c, charging=False, cls=""):
+    col = c["ok"] if charging else c["fg"]
+    return (f'<g transform="translate({x - 29} {y})"><rect width="22" height="11" rx="3" fill="none" stroke="{c["fg3"]}"/>'
+            f'<rect x="23" y="3.5" width="1.6" height="4" rx=".8" fill="{c["fg3"]}"/>'
+            f'<rect class="{cls}" x="2" y="2" width="{18 * level / 100:.1f}" height="7" rx="1.6" fill="{col}"/>'
+            f'<text class="b" x="30" y="9.6" font-size="11.5">{level}%</text></g>')
+
+
+def trio(cx, bottom, c, spread=104, scale=1.0):
+    out = [device("airpods_pro-bud", cx - spread, bottom, 72 * scale), device("airpods_pro-case", cx, bottom, 58 * scale),
+           device("airpods_pro-bud", cx + spread, bottom, 72 * scale, flip=True),
+           f'<circle cx="{cx}" cy="{bottom - 27 * scale:.1f}" r="1.6" fill="{c["ok"]}"/>']
+    for dx, lvl, ch, name in ((-spread, 94, False, "Left"), (0, 82, True, "Case"), (spread, 96, False, "Right")):
+        out += [battery(cx + dx, bottom + 11, lvl, c, ch), f'<text class="m s" x="{cx + dx}" y="{bottom + 38}" font-size="11.5">{name}</text>']
+    return "".join(out)
+
+
+PERSON = '<circle cx="12" cy="9.1" r="2.9"/><path d="M7.2 17.2a4.8 4.1 0 0 1 9.6 0Z"/>'
+WL = "M5.1 8.6a7.6 7.6 0 0 0 0 6.8M2.1 6.6a11.6 11.6 0 0 0 0 10.8"
+WR = "M18.9 8.6a7.6 7.6 0 0 1 0 6.8M21.9 6.6a11.6 11.6 0 0 1 0 10.8"
+ICONS = [f'<g transform="translate(12 12) scale(1.35) translate(-12 -12)">{PERSON}</g>', PERSON + '<circle class="o" cx="12" cy="12" r="10"/>',
+         PERSON + f'<path class="o" d="{WL}{WR}"/>', PERSON + f'<path class="o" d="M12 2a10 10 0 0 0 0 20{WR}"/>']
+
+
+def modes(c):
+    """The four noise control modes, and what each does to the sound around you."""
+    T, n = 14, 4
+    order = [("Off", "You hear the room as it is"), ("Cancellation", "The world goes quiet"),
+             ("Transparency", "The world comes back in"), ("Adaptive", "Follows the noise around you")]
+
+    def phases(values):
+        out = []
+        for i, v in enumerate(values):
+            out += [(i * 25 + (4 if i else 0), v), (i * 25 + 25, v)]
+        # Close the loop smoothly.
+        out[-1] = (97, values[-1])
+        return out + [(100, values[0])]
+
+    ease = "cubic-bezier(.4,0,.1,1)"
+    px, pw = 36, 372
+    sx, sw = px + 18, (pw - 36) / 4
+    css = [keys("thumb", "transform", phases([f"translateX({i * sw}px)" for i in range(n)])), f".thumb{{animation:thumb {T}s {ease} infinite}}",
+           keys("inside", "transform", phases(["scaleY(1)", "scaleY(.05)", "scaleY(1)", "scaleY(.36)"])),
+           f".inside{{transform-origin:0 0;animation:inside {T}s {ease} infinite}}",
+           ".o{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}",
+           "@keyframes w{0%,100%{transform:scaleY(.28)}50%{transform:scaleY(1)}}.w{animation:w 1.5s ease-in-out infinite}"]
+    R = 112
+    circ = 2 * math.pi * R
+    css += [keys("ring", "stroke-dashoffset", phases([f"{circ:.0f}", "0", f"{circ:.0f}", f"{circ / 2:.0f}"])),
+            f".ring{{stroke-dasharray:{circ:.0f};animation:ring {T}s {ease} infinite}}"]
+    for i in range(n):
+        on = [(0, 1 if i == 0 else 0)] if i == 0 else [(0, 0), (i * 25, 0), (i * 25 + 3, 1)]
+        off = [(i * 25 + 24, 1), (min(i * 25 + 27, 99.5), 0)] + ([(97, 0), (100, 1)] if i == 0 else [(100, 0)])
+        css += [keys(f"c{i}", "opacity", on + off), f".c{i}{{animation:c{i} {T}s linear infinite}}",
+                keys(f"i{i}", "color", [(p, c["accent"] if v else c["fg2"]) for p, v in on + off]), f".i{i}{{animation:i{i} {T}s linear infinite}}"]
+
+    b = [f'<g><rect x="{px}" y="36" width="{pw}" height="328" rx="12" fill="{c["app"]}" stroke="{c["edge"]}"/>',
+         f'<text class="b" x="{px + 20}" y="68" font-size="17">AirPods Pro</text><text class="s" x="{px + 20}" y="87" font-size="12">AirPods Pro 3</text>',
+         trio(px + pw / 2, 200, c, 112, 1.12),
+         f'<rect x="{sx}" y="268" width="{pw - 36}" height="74" rx="9" fill="{c["fill"]}"/>',
+         f'<rect class="thumb" x="{sx + 2}" y="270" width="{sw - 4}" height="70" rx="8" fill="{c["thumb"]}" style="filter:drop-shadow(0 1px 2px {c["shadow"]})"/>']
+    for i, (name, _) in enumerate(order):
+        x = sx + sw * (i + 0.5)
+        b.append(f'<g class="i{i}" color="{c["fg2"]}"><g transform="translate({x - 14:.1f} 281) scale(1.17)" fill="currentColor">{ICONS[i]}</g></g>'
+                 f'<text class="m" x="{x:.1f}" y="328" font-size="11.8" font-weight="520">{name}</text>')
+    b.append("</g>")
+
+    rnd = random.Random(7)
+    cx, cy = 716, 172
+    inner, outer = [], []
+    for k in range(-24, 25):
+        dx = k * 11
+        if abs(dx) < 36:
+            continue
+        height = 22 + 74 * abs(math.sin(k * 0.55)) * (0.55 + 0.45 * rnd.random()) + 12 * rnd.random()
+        fade = min(1, (270 - abs(dx)) / 70)
+        delay = -(3 - abs(dx) / 150) - rnd.random() * 0.12
+        bar = (f'<rect class="w" x="{dx - 2.4:.1f}" y="{-height / 2:.1f}" width="4.8" height="{height:.1f}" rx="2.4" '
+               f'fill="{c["wave"]}" opacity="{fade:.2f}" style="animation-delay:{delay:.2f}s"/>')
+        (inner if abs(dx) < R - 4 else outer).append(bar)
+    b.append(f'<g transform="translate({cx} {cy})">{"".join(outer)}<g class="inside">{"".join(inner)}</g>'
+             f'<circle r="{R}" fill="none" stroke="{c["fill"]}" stroke-width="2.5"/>'
+             f'<circle class="ring" r="{R}" fill="none" stroke="{c["accent"]}" stroke-width="3" stroke-linecap="round" transform="rotate(90)"/>'
+             f'<g transform="scale(4.6) translate(-12 -12.6)" fill="{c["fg"]}">{PERSON}</g></g>')
+    for i, (name, line) in enumerate(order):
+        b.append(f'<g class="c{i}" opacity="{int(i == 0)}"><text class="m" x="{cx}" y="332" font-size="22" font-weight="640" letter-spacing="-.015em">{name}</text>'
+                 f'<text class="m s" x="{cx}" y="356" font-size="14.5">{line}</text></g>')
+    return svg("modes", 1000, 400, "".join(b), "".join(css), "Noise control: Off, Cancellation, Transparency and Adaptive", c)
+
+
+W, H = 492, 330
+TITLE = lambda title, line: f'<text class="h" x="28" y="{H - 48}">{title}</text><text class="p" x="28" y="{H - 26}">{line}</text>'
+
+
+def popup(c):
+    T = 6
+    spring = "cubic-bezier(.2,1.25,.35,1)"
+    css = (keys("pop", "transform", [(0, "translateY(250px)"), (12, f"translateY(250px);animation-timing-function:{spring}"), (26, "translateY(0)"),
+                                     (84, "translateY(0);animation-timing-function:cubic-bezier(.6,0,.9,.4)"), (93, "translateY(250px)"), (100, "translateY(250px)")])
+           + f".pop{{animation:pop {T}s infinite}}"
+           + keys("grow", "transform", [(0, "scaleX(0)"), (24, "scaleX(0);animation-timing-function:cubic-bezier(.2,.8,.2,1)"), (42, "scaleX(1)"), (100, "scaleX(1)")])
+           + f".grow{{transform-box:fill-box;transform-origin:left;animation:grow {T}s infinite}}")
+    body = (f'<defs><clipPath id="k"><rect width="{W}" height="{H - 84}" rx="14"/></clipPath></defs><g clip-path="url(#k)">'
+            f'<g class="pop"><rect x="96" y="28" width="300" height="196" rx="14" fill="{c["app"]}" stroke="{c["edge"]}" style="filter:drop-shadow(0 10px 22px {c["shadow"]})"/>'
+            f'<text class="b" x="116" y="58" font-size="15">AirPods Pro 3</text><text class="s" x="116" y="75" font-size="11.5">Nearby</text>'
+            f'<path d="M371 48l9 9m0-9l-9 9" stroke="{c["fg2"]}" stroke-width="1.5" stroke-linecap="round"/>'
+            + trio(246, 166, c, 90).replace('class="" x="2"', 'class="grow" x="2"') + "</g></g>")
+    return svg("popup", W, H, body + TITLE("Open the case, see the battery", "It slides in, tells you, and leaves."), css, "A battery pop-up slides in when the case opens", c)
+
+
+def ear(c):
+    T = 6
+    move = "cubic-bezier(.45,0,.15,1)"
+    out, back = 30, 72
+    css = (keys("bud", "transform", [(0, "none"), (out - 9, "none"), (out + 3, "translate(-54px,16px) rotate(-22deg)"), (back - 9, "translate(-54px,16px) rotate(-22deg)"), (back + 3, "none"), (100, "none")])
+           + f".bud{{transform-origin:150px 90px;animation:bud {T}s {move} infinite}}"
+           + keys("play", "opacity", [(0, 1), (out, 1), (out + .1, 0), (back, 0), (back + .1, 1), (100, 1)]) + f".play{{animation:play {T}s linear infinite}}"
+           + keys("stop", "opacity", [(0, 0), (out, 0), (out + .1, 1), (back, 1), (back + .1, 0), (100, 0)]) + f".stop{{animation:stop {T}s linear infinite}}"
+           + keys("bar", "transform", [(0, "scaleX(.22)"), (out, "scaleX(.45)"), (back, "scaleX(.45)"), (100, "scaleX(.68)")])
+           + f".bar{{transform-box:fill-box;transform-origin:left;animation:bar {T}s linear infinite}}"
+           + keys("quiet", "transform", [(0, "none"), (out - 1, "none"), (out + 3, "scaleY(.12)"), (back - 1, "scaleY(.12)"), (back + 3, "none"), (100, "none")])
+           + f".quiet{{animation:quiet {T}s ease infinite}}@keyframes w{{0%,100%{{transform:scaleY(.3)}}50%{{transform:scaleY(1)}}}}.w{{animation:w .9s ease-in-out infinite}}")
+    rnd = random.Random(3)
+    bars = "".join(f'<rect class="w" x="{i * 9}" y="{-(h := 14 + 30 * rnd.random()) / 2:.1f}" width="4.4" height="{h:.1f}" rx="2.2" fill="{c["accent"]}" style="animation-delay:{-rnd.random():.2f}s"/>' for i in range(22))
+    body = (f'<g class="bud">{device("airpods_pro-bud", 126, 202, 148)}</g>'
+            f'<g transform="translate(236 92)"><g class="quiet">{bars}</g></g>'
+            f'<rect x="236" y="138" width="196" height="4" rx="2" fill="{c["fill"]}"/><rect class="bar" x="236" y="138" width="196" height="4" rx="2" fill="{c["fg"]}"/>'
+            f'<g transform="translate(334 180)" fill="{c["fg"]}"><g class="play"><rect x="-8" y="-10" width="5.5" height="20" rx="1.6"/><rect x="2.5" y="-10" width="5.5" height="20" rx="1.6"/></g>'
+            f'<path class="stop" opacity="0" d="M-6 -9.4v18.8a1.2 1.2 0 0 0 1.8 1L11 1a1.2 1.2 0 0 0 0-2L-4.2-10.400a1.200 1.200 0 0 0-1.800 1Z"/>'
+            f'<path d="M-46 -8v16l-13-8ZM-33 -8v16l-13-8ZM46 -8v16l13-8ZM33 -8v16l13-8Z" opacity=".55"/></g>')
+    return svg("ear", W, H, body + TITLE("Take one out, the music waits", "Put it back in and it carries on."), css, "Music pauses when an earbud is taken out and resumes when it goes back", c)
+
+
+def equalizer(c):
+    T = 9
+    presets = [("Flat", [0, 0, 0, 0, 0]), ("Bass", [5, 3, 0, .5, 1]), ("Vocal", [-1.5, .5, 3.5, 2.5, .5]), ("Night", [3, 1.5, 0, -1.5, -2.5])]
+    xs = [74 + i * 86 for i in range(5)]
+    y = lambda db: 126 - db * 12
+    n = len(presets)
+
+    def curve(v):
+        p = [(28, y(v[0]))] + [(x, y(d)) for x, d in zip(xs, v)] + [(W - 28, y(v[-1]))]
+        d = f"M{p[0][0]} {p[0][1]:.1f}"
+        for (x0, y0), (x1, y1) in zip(p, p[1:]):
+            m = (x0 + x1) / 2
+            d += f"C{m:.1f} {y0:.1f} {m:.1f} {y1:.1f} {x1} {y1:.1f}"
+        return d
+
+    seq = [i for i in range(n) for _ in (0, 1)] + [0]
+    times = ";".join(f"{(i // 2 + (.78 if i % 2 else 0)) / n:.4f}" for i in range(2 * n)) + ";1"
+    splines = ";".join(["0 0 1 1" if i % 2 == 0 else ".5 0 .1 1" for i in range(2 * n)])
+
+    def anim(attr, value):
+        vals = ";".join(value(presets[i][1]) for i in seq)
+        return f'<animate attributeName="{attr}" dur="{T}s" repeatCount="indefinite" calcMode="spline" keyTimes="{times}" keySplines="{splines}" values="{vals}"/>'
+
+    area = lambda v: curve(v) + f"V196H28Z"
+    body = [f'<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="{c["accent"]}" stop-opacity=".28"/><stop offset="1" stop-color="{c["accent"]}" stop-opacity="0"/></linearGradient></defs>',
+            f'<path d="M28 {y(0)}H{W - 28}" stroke="{c["fill"]}" stroke-width="1.5"/>',
+            f'<path d="{area(presets[0][1])}" fill="url(#g)">{anim("d", area)}</path>',
+            f'<path d="{curve(presets[0][1])}" fill="none" stroke="{c["accent"]}" stroke-width="3" stroke-linecap="round">{anim("d", curve)}</path>']
+    for i, x in enumerate(xs):
+        body.append(f'<circle cx="{x}" cy="{y(0)}" r="8" fill="#fff" stroke="#0000001f" style="filter:drop-shadow(0 1px 2px #0005)">{anim("cy", lambda v, i=i: f"{y(v[i]):.1f}")}</circle>'
+                    f'<text class="m s" x="{x}" y="216" font-size="11.5">{["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"][i]}</text>')
+    css = ""
+    for i, (name, _) in enumerate(presets):
+        a, b = i * 100 / n, (i + 1) * 100 / n
+        stops = ([(0, 1)] if i == 0 else [(0, 0), (a - 3, 0), (a, 1)]) + [(b - 5, 1), (b - 2, 0)] + ([(97, 0), (100, 1)] if i == 0 else [(100, 0)])
+        css += keys(f"n{i}", "opacity", stops) + f".n{i}{{animation:n{i} {T}s linear infinite}}"
+        body.append(f'<text class="b n{i}" x="28" y="42" font-size="14" opacity="{int(i == 0)}">{name}</text>')
+    return svg("equalizer", W, H, "".join(body) + TITLE("An equalizer you can hear", "Runs in PipeWire, only on your headphones."), css, "Equalizer moving between presets", c)
+
+
+def terminal(c):
+    T = 9
+    lines = [("podstudio anc", 6), ("podstudio chime left", 30), ("podstudio toggle", 56)]
+    done = [("# noise cancellation on", 17), ("# play a sound in the left one", 45), ("# open the window", 69)]
+    ch = 9.03
+    css, body = "text.t{font-family:'JetBrains Mono',ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;font-size:15px}", []
+    body.append(f'<rect x="28" y="28" width="{W - 56}" height="196" rx="10" fill="{c["app"]}" stroke="{c["edge"]}"/>')
+    for i, ((cmd, at), (res, shown)) in enumerate(zip(lines, done)):
+        yy = 66 + i * 54
+        w = len(cmd) * ch
+        end = at + len(cmd) * 0.62
+        css += (keys(f"t{i}", "width", [(0, "0"), (at, f"0;animation-timing-function:steps({len(cmd)})"), (end, f"{w:.0f}px"), (97, f"{w:.0f}px"), (97.1, "0"), (100, "0")])
+                + f".t{i}{{animation:t{i} {T}s linear infinite}}"
+                + keys(f"r{i}", "opacity", [(0, 0), (shown, 0), (shown + 1.5, 1), (96, 1), (97, 0), (100, 0)]) + f".r{i}{{animation:r{i} {T}s linear infinite}}")
+        body.append(f'<clipPath id="t{i}"><rect class="t{i}" x="66" y="{yy - 16}" width="{w:.0f}" height="24"/></clipPath>'
+                    f'<text class="t" x="48" y="{yy}" style="fill:{c["accent"]}">$</text>'
+                    f'<text class="t" x="66" y="{yy}" clip-path="url(#t{i})" textLength="{w:.0f}">{cmd}</text>'
+                    f'<g class="r{i}"><text class="t" x="48" y="{yy + 22}" style="fill:{c["fg2"]};font-size:13px">{res}</text></g>')
+    return svg("terminal", W, H, "".join(body) + TITLE("Made for your keyboard", "A CLI for Waybar, Hyprland and scripts."), css, "Commands: podstudio anc, chime left, toggle", c)
+
+
+def family(c):
+    """Every supported family drifting past."""
+    items = [("airpods_pro-bud", 96, "AirPods Pro"), ("airpods_max-single", 118, "AirPods Max"), ("beats_fit-bud", 84, "Beats Fit Pro"),
+             ("airpods_open-bud", 94, "AirPods 3 and 4"), ("beats_studio-single", 118, "Beats Studio"), ("airpods-bud", 98, "AirPods 1 and 2"),
+             ("powerbeats_pro-bud", 98, "Powerbeats Pro"), ("beats_buds-bud", 78, "Beats Studio Buds"), ("beats_solo-single", 118, "Beats Solo"), ("beats_wired-single", 112, "Beats Flex")]
+    step = 166
+    total = step * len(items)
+    row, defs = [], []
+    for i, (name, h, label) in enumerate(items):
+        x = step * (i + 0.5)
+        row.append(f'<g class="up" style="animation-delay:{-i * .7:.1f}s">{device(name, x, 146, h)}</g><text class="m s" x="{x}" y="184" font-size="13">{label}</text>')
+    css = (f"@keyframes go{{to{{transform:translateX(-{total}px)}}}}.go{{animation:go 40s linear infinite}}"
+           "@keyframes up{0%,100%{transform:translateY(3px)}50%{transform:translateY(-4px)}}.up{animation:up 5s ease-in-out infinite}")
+    body = (f'<defs><linearGradient id="v"><stop stop-color="#000"/><stop offset=".09" stop-color="#fff"/><stop offset=".91" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>'
+            f'<mask id="q"><rect width="1000" height="210" fill="url(#v)"/></mask><g id="row">{"".join(row)}</g></defs>'
+            f'<g mask="url(#q)"><g class="go"><use href="#row"/><use href="#row" x="{total}"/></g></g>')
+    return svg("family", 1000, 210, body, css, "Supported families: " + ", ".join(i[2] for i in items), c, card=False)
+
+
+OUT.mkdir(parents=True, exist_ok=True)
+for theme, c in THEMES.items():
+    for f in (modes, popup, ear, equalizer, terminal, family):
+        path = OUT / f"{f.__name__}-{theme}.svg"
+        path.write_text(f(c))
+        print(path.name, path.stat().st_size // 1024, "KB")
