@@ -1,10 +1,10 @@
 //! Unified Windows orchestrator with automatic KMDF upgrade & driverless BLE fallback.
 
-use crate::{audio, ble, kmdf_bridge, smtc};
+use crate::{audio, ble, config, kmdf_bridge, smtc};
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::{
-    AAPState, AppConfig, AudioStatus, BTDevice, BleProximityEvent, DaemonCommand, DriverStatus,
-    Entitlements, StateSnapshot,
+    resolve_trial_start, unix_now, verify_license, AAPState, AppConfig, AudioStatus, BTDevice,
+    BleProximityEvent, DaemonCommand, DriverStatus, Entitlements, StateSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -53,9 +53,16 @@ impl WindowsPodStudioService {
             DriverStatus::WindowsBleOnly
         };
 
+        let mut cfg: AppConfig = config::load_config();
+        let trial_start = resolve_trial_start(cfg.trial_started, &config::trial_marker_file(), unix_now());
+        if cfg.trial_started != Some(trial_start) {
+            cfg.trial_started = Some(trial_start);
+            config::save_config(&cfg);
+        }
+
         let (events, _) = broadcast::channel(64);
         let shared = Arc::new(Mutex::new(SharedWinState {
-            cfg: AppConfig::default(),
+            cfg,
             driver_status,
             devices: Vec::new(),
             active_mac: String::new(),
@@ -120,6 +127,13 @@ impl WindowsPodStudioService {
             .send(PodStudioWinEvent::StateUpdated(Box::new(self.snapshot())));
     }
 
+    /// Applies `change` to the config and persists it.
+    fn update_config(&self, change: impl FnOnce(&mut AppConfig)) {
+        let mut s = self.shared.lock().unwrap();
+        change(&mut s.cfg);
+        config::save_config(&s.cfg);
+    }
+
     pub fn snapshot(&self) -> StateSnapshot {
         let s = self.shared.lock().unwrap();
         let dev = s.devices.first().cloned();
@@ -127,7 +141,7 @@ impl WindowsPodStudioService {
             timestamp: now_ts(),
             platform: "windows".into(),
             driver_status: s.driver_status,
-            entitlements: Entitlements::from_key(&s.cfg.license_key),
+            entitlements: Entitlements::evaluate(&s.cfg.license_key, s.cfg.trial_started, unix_now()),
             config: s.cfg.clone(),
             devices: s.devices.clone(),
             active_mac: s.active_mac.clone(),
@@ -155,12 +169,38 @@ impl WindowsPodStudioService {
                 json!({ "ok": ok, "state": self.snapshot() })
             }
             DaemonCommand::SetTheme { theme } => {
-                self.shared.lock().unwrap().cfg.theme = theme;
+                self.update_config(|cfg| cfg.theme = theme);
+                json!({ "ok": true, "state": self.snapshot() })
+            }
+            DaemonCommand::SetAutoPause { enabled } => {
+                self.update_config(|cfg| cfg.auto_pause = enabled);
+                json!({ "ok": true, "state": self.snapshot() })
+            }
+            DaemonCommand::SetNotifications { enabled } => {
+                self.update_config(|cfg| cfg.notifications = enabled);
+                json!({ "ok": true, "state": self.snapshot() })
+            }
+            DaemonCommand::SetBleOpenLidPopup { enabled } => {
+                self.update_config(|cfg| cfg.ble_open_lid_popup = enabled);
                 json!({ "ok": true, "state": self.snapshot() })
             }
             DaemonCommand::SetLicenseKey { key } => {
-                self.shared.lock().unwrap().cfg.license_key = key;
-                json!({ "ok": true, "state": self.snapshot() })
+                let key: String = key.chars().filter(|c| !c.is_whitespace()).collect();
+                let message = if key.is_empty() {
+                    "License removed".to_string()
+                } else {
+                    match verify_license(&key) {
+                        Ok(lic) => format!("PodStudio Pro is now active. Thanks, {}!", lic.name),
+                        Err(e) => {
+                            return json!({ "ok": false, "error": e.to_string(), "state": self.snapshot() })
+                        }
+                    }
+                };
+                self.update_config(|cfg| cfg.license_key = key);
+                let _ = self
+                    .events
+                    .send(PodStudioWinEvent::StateUpdated(Box::new(self.snapshot())));
+                json!({ "ok": true, "message": message, "state": self.snapshot() })
             }
             _ => json!({
                 "ok": false,

@@ -12,7 +12,8 @@ use crate::mpris;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::{
     listening_mode_name, AAPState, AppConfig, AudioStatus, BTDevice, BleProximityEvent,
-    CachedBattery, DaemonCommand, DriverStatus, Entitlements, StateSnapshot,
+    resolve_trial_start, unix_now, verify_license, CachedBattery, DaemonCommand, DriverStatus,
+    Entitlements, FeatureGate, StateSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -73,7 +74,12 @@ pub struct LinuxPodStudioService {
 
 impl LinuxPodStudioService {
     pub fn start(rt_handle: tokio::runtime::Handle) -> Arc<Self> {
-        let cfg = config::load_config();
+        let mut cfg = config::load_config();
+        let trial_start = resolve_trial_start(cfg.trial_started, &config::trial_marker_file(), unix_now());
+        if cfg.trial_started != Some(trial_start) {
+            cfg.trial_started = Some(trial_start);
+            config::save_config(&cfg);
+        }
         let active_mac = cfg.preferred_mac.clone();
         let (events, _) = broadcast::channel(128);
 
@@ -175,11 +181,16 @@ impl LinuxPodStudioService {
             .or_else(|| devices.first())
     }
 
+    fn entitlements(&self) -> Entitlements {
+        let s = self.shared.lock().unwrap();
+        Entitlements::evaluate(&s.cfg.license_key, s.cfg.trial_started, unix_now())
+    }
+
     pub fn snapshot(&self) -> StateSnapshot {
         let log = self.aap.lock().unwrap().packet_log();
         let s = self.shared.lock().unwrap();
         let dev = Self::pick_device(&s.devices, &s.active_mac).cloned();
-        let entitlements = Entitlements::from_key(&s.cfg.license_key);
+        let entitlements = Entitlements::evaluate(&s.cfg.license_key, s.cfg.trial_started, unix_now());
 
         let mut aap_st = s.aap_state.clone();
         // Hydrate cached case battery transparently when lid is closed
@@ -560,10 +571,20 @@ impl LinuxPodStudioService {
                 json!({ "ok": ok, "state": self.snapshot() })
             }
             DaemonCommand::SetHeadTracking { enabled } => {
+                if enabled {
+                    if let Err(e) = self.entitlements().require(FeatureGate::HeadTrackingImu) {
+                        return json!({ "ok": false, "error": e, "state": self.snapshot() });
+                    }
+                }
                 let ok = self.aap.lock().unwrap().set_head_tracking(enabled);
                 json!({ "ok": ok, "state": self.snapshot() })
             }
             DaemonCommand::SetOpenTrack { enabled, target } => {
+                if enabled {
+                    if let Err(e) = self.entitlements().require(FeatureGate::OpenTrackBridge) {
+                        return json!({ "ok": false, "error": e, "state": self.snapshot() });
+                    }
+                }
                 if let Some(ref t) = target {
                     let mut s = self.shared.lock().unwrap();
                     s.cfg.opentrack_target = t.clone();
@@ -577,10 +598,18 @@ impl LinuxPodStudioService {
                 json!({ "ok": ok, "state": self.snapshot() })
             }
             DaemonCommand::SetCustomTransparency { config: ct } => {
+                if let Err(e) = self.entitlements().require(FeatureGate::CustomTransparency) {
+                    return json!({ "ok": false, "error": e, "state": self.snapshot() });
+                }
                 let ok = self.aap.lock().unwrap().set_custom_transparency(ct);
                 json!({ "ok": ok, "state": self.snapshot() })
             }
             DaemonCommand::SetEq { config: eq } => {
+                if eq.enabled {
+                    if let Err(e) = self.entitlements().require(FeatureGate::CustomEqStudio) {
+                        return json!({ "ok": false, "error": e, "state": self.snapshot() });
+                    }
+                }
                 let eq_clone = eq.clone();
                 let ok = tokio::task::spawn_blocking(move || audio::sync_pipewire_eq(&eq_clone))
                     .await
@@ -648,13 +677,24 @@ impl LinuxPodStudioService {
                 json!({ "ok": true, "state": self.snapshot() })
             }
             DaemonCommand::SetLicenseKey { key } => {
+                let key: String = key.chars().filter(|c| !c.is_whitespace()).collect();
+                let message = if key.is_empty() {
+                    "License removed".to_string()
+                } else {
+                    match verify_license(&key) {
+                        Ok(lic) => format!("PodStudio Pro is now active. Thanks, {}!", lic.name),
+                        Err(e) => {
+                            return json!({ "ok": false, "error": e.to_string(), "state": self.snapshot() })
+                        }
+                    }
+                };
                 {
                     let mut s = self.shared.lock().unwrap();
-                    s.cfg.license_key = key.trim().to_string();
+                    s.cfg.license_key = key;
                     config::save_config(&s.cfg);
                 }
                 self.publish_state();
-                json!({ "ok": true, "state": self.snapshot() })
+                json!({ "ok": true, "message": message, "state": self.snapshot() })
             }
             DaemonCommand::SetCodec { profile } => {
                 let card = audio_now.card_name.clone();
