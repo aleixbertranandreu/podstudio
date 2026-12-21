@@ -49,7 +49,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.png"],
+    "icon": ["icons/icon.png", "icons/icon.ico"],
     "category": "Utility",
     "shortDescription": "Apple AirPods & Beats Control Center for Linux and Windows",
     "longDescription": "Reverse-engineered Apple Accessory Protocol (AAP) and BLE Continuity 0x004C companion for AirPods 1-4, AirPods Pro 1-3, AirPods Max, and Beats."
