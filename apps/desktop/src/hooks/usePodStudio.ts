@@ -294,13 +294,34 @@ export function makeDemoSnapshot(
   };
 }
 
+/**
+ * Browser demo knobs, for design review and screenshots:
+ * ?connected=0 · ?tier=free · ?platform=windows · ?driver=ble
+ */
+function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): StateSnapshot {
+  if (!params) return snap;
+  if (params.get("connected") === "0" && snap.device) {
+    snap.device = { ...snap.device, connected: false };
+    snap.devices = snap.devices.map((d) => ({ ...d, connected: false }));
+    snap.aap = { ...snap.aap, aap_connected: false };
+  }
+  if (params.get("tier") === "free") {
+    snap.entitlements = { ...snap.entitlements, tier: "free", features: [] };
+  }
+  if (params.get("platform") === "windows") {
+    snap.platform = "windows";
+    snap.driver_status = params.get("driver") === "ble" ? "windows_ble_only" : "windows_kmdf_active";
+  }
+  return snap;
+}
+
 export function usePodStudio() {
   const urlParams =
     typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   const themeParam = urlParams?.get("theme") as "dark" | "light" | "auto" | null;
   const deviceParam = urlParams?.get("device");
   const [snapshot, setSnapshot] = useState<StateSnapshot>(() =>
-    makeDemoSnapshot(themeParam || "dark", deviceParam)
+    applyDemoParams(makeDemoSnapshot(themeParam || "dark", deviceParam), urlParams)
   );
   const [micTest, setMicTest] = useState<MicTestProgress>({
     phase: "idle",
