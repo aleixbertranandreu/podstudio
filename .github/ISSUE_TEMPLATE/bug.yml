@@ -1,0 +1,27 @@
+name: Something doesn't work
+description: A problem with PodStudio
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: input
+    id: device
+    attributes:
+      label: Headphones
+      placeholder: AirPods Pro 2 (USB-C)
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Fedora 42, Hyprland, PipeWire 1.4 / Windows 11 24H2
+    validations: { required: true }
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Settings → Diagnostics → Copy report. It leaves out your address, serial number and names.
+      render: text
