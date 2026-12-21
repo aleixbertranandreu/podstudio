@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/aleixbertranandreu/podstudio/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI" />
+    <img src="https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" />
   </a>
   <img src="https://img.shields.io/badge/Rust-Daemon%20%C2%B7%202%20MB%20RAM-0A84FF?style=flat-square&logo=rust&logoColor=white" alt="Rust Daemon" />
   <img src="https://img.shields.io/badge/Protocol-AAP%20L2CAP%200x1001-1F1F21?style=flat-square&logo=bluetooth&logoColor=white" alt="AAP Protocol" />
