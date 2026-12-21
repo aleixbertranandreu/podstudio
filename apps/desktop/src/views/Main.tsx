@@ -1,18 +1,9 @@
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Mic,
-  MicOff,
-  Settings,
-  Volume1,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+import { Check, ChevronDown, Mic, MicOff, Settings, Volume1, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { artFamily } from "../components/DeviceArt";
 import { Hero } from "../components/Hero";
+import { ModeIcon } from "../components/ModeIcon";
 import { Button, IconButton, Segmented, Slider, cx, ease } from "../components/ui";
 import {
   BTDevice,
@@ -22,7 +13,6 @@ import {
   MODE_TRANSPARENCY,
   MicTestProgress,
   StateSnapshot,
-  codecLabel,
 } from "../types/podstudio";
 
 type Dispatch = (cmd: Record<string, unknown>) => void;
@@ -32,80 +22,6 @@ export function shortName(model?: string): string {
   if (model.startsWith("Beats")) return "Beats";
   if (model.startsWith("AirPods")) return "AirPods";
   return "Headphones";
-}
-
-const MODE_LABELS: Record<number, string> = {
-  [MODE_OFF]: "Off",
-  [MODE_ANC]: "Noise Cancellation",
-  [MODE_TRANSPARENCY]: "Transparency",
-  [MODE_ADAPTIVE]: "Adaptive",
-};
-
-function ModeGlyph({ mode, active }: { mode: number; active: boolean }) {
-  const stroke = active ? "var(--c-on-accent, #ffffff)" : "currentColor";
-  if (mode === MODE_OFF) {
-    return (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden>
-        <circle cx="10" cy="10" r="6.2" stroke={stroke} strokeWidth="1.65" />
-        <circle cx="10" cy="10" r="1.9" fill={stroke} />
-      </svg>
-    );
-  }
-  if (mode === MODE_ANC) {
-    return (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden>
-        <circle cx="10" cy="10" r="6.2" stroke={stroke} strokeWidth="1.65" />
-        <path d="M7.2 12.8L12.8 7.2" stroke={stroke} strokeWidth="1.65" strokeLinecap="round" />
-        <path
-          d="M7.8 12.2A3 3 0 0 0 12.2 12.2"
-          stroke={stroke}
-          strokeWidth="1.25"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-  if (mode === MODE_TRANSPARENCY) {
-    return (
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden>
-        <circle cx="6.4" cy="10" r="1.8" fill={stroke} />
-        <path
-          d="M9.6 6.8C11.4 8.5 11.4 11.5 9.6 13.2"
-          stroke={stroke}
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-        <path
-          d="M12.4 4.5C15.3 7.5 15.3 12.5 12.4 15.5"
-          stroke={stroke}
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-  return (
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden>
-      {[
-        [4.8, 7, 13],
-        [7.4, 3.8, 16.2],
-        [10, 5.8, 14.2],
-        [12.6, 3.2, 16.8],
-        [15.2, 7, 13],
-      ].map(([x, y1, y2], idx) => (
-        <line
-          key={idx}
-          x1={x}
-          y1={y1}
-          x2={x}
-          y2={y2}
-          stroke={stroke}
-          strokeWidth="1.8"
-          strokeLinecap="round"
-        />
-      ))}
-    </svg>
-  );
 }
 
 /* ── Device menu ─────────────────────────────────────── */
@@ -149,11 +65,11 @@ function DeviceMenu({
     <motion.div
       ref={ref}
       role="menu"
-      initial={{ opacity: 0, y: -4, scale: 0.98 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -4, scale: 0.98 }}
-      transition={{ duration: 0.13 }}
-      className="absolute left-0 top-full z-30 mt-1 flex w-[248px] flex-col rounded-group border border-edge p-1 shadow-[0_10px_28px_rgba(0,0,0,0.28)]"
+      initial={{ opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -4 }}
+      transition={{ duration: 0.12 }}
+      className="absolute left-0 top-full z-30 mt-1 flex w-[248px] flex-col rounded-group border border-edge p-1 shadow-[var(--shadow-menu)]"
       style={{ background: "var(--c-menu)" }}
     >
       {devices.map((d) => {
@@ -174,7 +90,7 @@ function DeviceMenu({
               <span className="truncate text-body text-fg">{d.name}</span>
               <span className="truncate text-small text-fg-2">{d.model_name}</span>
             </span>
-            {isCurrent && <Check size={14} className="shrink-0 text-accent" aria-hidden />}
+            {isCurrent && <Check size={14} className="shrink-0 text-fg" aria-hidden />}
           </button>
         );
       })}
@@ -198,7 +114,7 @@ function DeviceMenu({
   );
 }
 
-/* ── Main view (Hybrid Apple Control Center) ─────────── */
+/* ── Main view ───────────────────────────────────────── */
 
 export function MainView({
   snapshot,
@@ -215,7 +131,7 @@ export function MainView({
   runMicTest: () => void;
   onOpenSettings: () => void;
 }) {
-  const { device, devices, aap, audio, driver_status, entitlements } = snapshot;
+  const { device, devices, aap, audio, driver_status } = snapshot;
   const [menuOpen, setMenuOpen] = useState(false);
 
   const connected = Boolean(device?.connected);
@@ -230,22 +146,22 @@ export function MainView({
       ? `${device.model_name} · Not connected`
       : aap.speaking_detected
         ? "Conversation detected · volume lowered"
-        : `${device.model_name} · ${codecLabel(audio.active_profile)}`;
+        : device.name === device.model_name
+          ? "Connected"
+          : device.model_name;
 
   const modeOptions = [
     { value: MODE_OFF, label: "Off" },
-    { value: MODE_ANC, label: "ANC" },
+    { value: MODE_ANC, label: "Noise Cancel" },
     ...(caps?.has_transparency !== false ? [{ value: MODE_TRANSPARENCY, label: "Transparency" }] : []),
     ...(caps?.has_adaptive ? [{ value: MODE_ADAPTIVE, label: "Adaptive" }] : []),
-  ];
+  ].map((o) => ({ ...o, icon: <ModeIcon mode={o.value} /> }));
 
   const volume = audio.muted ? 0 : audio.volume_pct;
   const VolumeIcon = audio.muted || volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
 
   const micOnHeadphones = connected && audio.active_profile.toLowerCase().includes("headset");
   const testing = micTest.phase === "recording" || micTest.phase === "playing";
-  const meterColor =
-    micTest.level > 0.82 ? "var(--c-bad)" : micTest.level > 0.56 ? "#FFD60A" : "var(--c-ok)";
 
   const pieces = [
     { part: "left" as const, label: "Left", info: aap.left },
@@ -253,19 +169,10 @@ export function MainView({
     { part: "right" as const, label: "Right", info: aap.right },
   ];
 
-  const footerStatus =
-    entitlements.tier === "trial" && entitlements.trial_days_left !== null
-      ? `Trial · ${entitlements.trial_days_left}d left`
-      : driver_status === "windows_ble_only"
-        ? "BLE Mode"
-        : aap.aap_connected
-          ? "AAP Live"
-          : "Standby";
-
   return (
-    <div className="flex flex-col gap-3 p-3.5">
+    <div className="flex flex-col gap-4 p-4">
       {/* Header */}
-      <header className="flex items-center gap-2">
+      <header className="flex items-start gap-2">
         <div className="relative min-w-0 flex-1">
           <button
             type="button"
@@ -278,9 +185,7 @@ export function MainView({
             <span className="truncate text-title font-semibold text-fg">
               {device ? device.name : "PodStudio"}
             </span>
-            {devices.length > 0 && (
-              <ChevronDown size={13} className="shrink-0 text-fg-3" aria-hidden />
-            )}
+            <ChevronDown size={14} className="shrink-0 text-fg-3" aria-hidden />
           </button>
           <p className="m-0 truncate text-small text-fg-2">{subtitle}</p>
           <AnimatePresence>
@@ -292,107 +197,43 @@ export function MainView({
                 onClose={() => setMenuOpen(false)}
                 onSelect={(mac) => dispatch({ action: "select_device", mac })}
                 onToggleConnection={() =>
-                  dispatch({
-                    action: connected ? "disconnect" : "connect",
-                    mac: device?.mac ?? null,
-                  })
+                  dispatch({ action: connected ? "disconnect" : "connect", mac: device?.mac ?? null })
                 }
               />
             )}
           </AnimatePresence>
         </div>
-
-        {device && (
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.94 }}
-            onClick={() =>
-              dispatch({
-                action: connected ? "disconnect" : "connect",
-                mac: device.mac,
-              })
-            }
-            className={cx(
-              "h-[26px] shrink-0 rounded-full border-0 px-3 text-small font-medium transition-colors",
-              connected
-                ? "bg-fill text-fg hover:bg-fill-2"
-                : "bg-accent text-on-accent hover:brightness-110"
-            )}
-          >
-            {connected ? "Disconnect" : "Connect"}
-          </motion.button>
-        )}
-
-        <IconButton label="Settings" onClick={onOpenSettings} className="-mr-1">
-          <Settings size={15} />
+        <IconButton label="Settings" onClick={onOpenSettings} className="-mr-1.5 -mt-0.5">
+          <Settings size={16} />
         </IconButton>
       </header>
 
-      {/* Studio Hardware Hero + Battery Capsules */}
+      {/* Hardware & battery */}
       {device && (
-        <div className="py-0.5">
+        <div className="card px-2 py-3.5">
           <Hero
             family={artFamily(device.product_id, device.asset_key)}
             live={connected}
-            mode={aap.listening_mode}
+            mode={caps?.has_anc ? aap.listening_mode : null}
             pieces={pieces}
           />
         </div>
       )}
 
       {connected ? (
-        <div className="flex flex-col gap-2.5">
-          {/* 1. Apple Control Center Noise Control */}
+        <div className="flex flex-col gap-3">
+          {/* Listening mode */}
           {caps?.has_anc && (
-            <section className="cc-tile flex flex-col gap-2.5 px-3 py-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-small font-semibold text-fg-2">Noise Control</span>
-                <span className="text-small font-medium text-fg-2">
-                  {(aap.listening_mode && MODE_LABELS[aap.listening_mode]) || "—"}
-                </span>
-              </div>
-
-              <div
-                className="grid gap-1"
-                style={{ gridTemplateColumns: `repeat(${modeOptions.length}, minmax(0, 1fr))` }}
-              >
-                {modeOptions.map((opt) => {
-                  const active = canWrite && aap.listening_mode === opt.value;
-                  return (
-                    <div key={opt.value} className="flex flex-col items-center gap-1.5">
-                      <motion.button
-                        type="button"
-                        disabled={!canWrite}
-                        whileTap={canWrite ? { scale: 0.91 } : undefined}
-                        whileHover={canWrite ? { scale: 1.04 } : undefined}
-                        transition={{ type: "spring", stiffness: 460, damping: 26 }}
-                        onClick={() => dispatch({ action: "set_mode", mode: opt.value })}
-                        className={cx(
-                          "flex h-[42px] w-[42px] items-center justify-center rounded-full border-0 transition-colors disabled:opacity-40",
-                          active
-                            ? "bg-accent text-on-accent shadow-[0_4px_14px_rgba(10,132,255,0.34)]"
-                            : "bg-fill text-fg hover:bg-fill-2"
-                        )}
-                      >
-                        <ModeGlyph mode={opt.value} active={active} />
-                      </motion.button>
-                      <span
-                        className={cx(
-                          "text-[10px] transition-colors",
-                          !canWrite
-                            ? "text-fg-3"
-                            : active
-                              ? "font-semibold text-fg"
-                              : "font-medium text-fg-2"
-                        )}
-                      >
-                        {opt.label}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-
+            <div className="flex flex-col gap-2">
+              <Segmented
+                label="Noise control"
+                size="lg"
+                strong
+                options={modeOptions}
+                value={aap.listening_mode}
+                disabled={!canWrite}
+                onChange={(mode) => dispatch({ action: "set_mode", mode })}
+              />
               <AnimatePresence initial={false}>
                 {canWrite && aap.listening_mode === MODE_ADAPTIVE && (
                   <motion.div
@@ -402,7 +243,7 @@ export function MainView({
                     transition={ease}
                     className="overflow-hidden"
                   >
-                    <div className="flex items-center gap-2.5 pt-1">
+                    <div className="flex items-center gap-3 px-1 pt-1">
                       <span className="shrink-0 text-small text-fg-2">Less noise</span>
                       <Slider
                         label="Adaptive strength"
@@ -414,9 +255,8 @@ export function MainView({
                   </motion.div>
                 )}
               </AnimatePresence>
-
               {bleOnly && (
-                <p className="m-0 text-small text-fg-2">
+                <p className="m-0 px-1 text-small text-fg-2">
                   Mode changes need the PodStudio driver.{" "}
                   <button
                     type="button"
@@ -427,164 +267,132 @@ export function MainView({
                   </button>
                 </p>
               )}
-            </section>
+            </div>
           )}
 
-          {/* 2. Iconic macOS Control Center White Capsule Volume */}
-          <section className="cc-tile flex flex-col gap-2 px-3 py-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-small font-semibold text-fg-2">Sound</span>
-              <span className="text-small font-medium text-fg-2 tabular-nums">
-                {audio.muted ? "Muted" : `${volume}%`}
-              </span>
-            </div>
-
-            <div className="vol-capsule relative flex h-[26px] w-full items-center overflow-hidden rounded-full">
-              <motion.div
-                className="pointer-events-none absolute bottom-0 left-0 top-0 rounded-full"
-                initial={false}
-                animate={{ width: `${Math.max(volume > 0 ? 11 : 0, volume)}%` }}
-                transition={{ type: "spring", stiffness: 420, damping: 36 }}
-                style={{
-                  background: "var(--c-vol-fill)",
-                  boxShadow: volume > 0 ? "0 1px 4px rgba(0,0,0,0.16)" : "none",
-                }}
-              />
-              <input
-                type="range"
-                min={0}
-                max={100}
-                aria-label="Volume"
-                value={volume}
-                onChange={(e) => dispatch({ action: "set_volume", value: Number(e.target.value) })}
-                className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
-              />
-              <button
-                type="button"
-                aria-label={audio.muted ? "Unmute" : "Mute"}
+          {/* Output + mic */}
+          <div className="card flex flex-col gap-1 px-2 py-1.5">
+            <div className="flex items-center gap-2">
+              <IconButton
+                label={audio.muted ? "Unmute" : "Mute"}
                 onClick={() => dispatch({ action: "toggle_mute" })}
-                className="relative z-20 ml-1 flex h-[20px] w-[20px] items-center justify-center rounded-full border-0 bg-transparent transition-opacity hover:opacity-80"
-                style={{
-                  color: volume >= 14 ? "var(--c-vol-icon-filled)" : "var(--c-vol-icon-empty)",
-                }}
               >
-                <VolumeIcon size={13} />
-              </button>
-            </div>
-
-            {!audio.is_default_sink && audio.sink_name && (
-              <Button
-                variant="secondary"
-                className="mt-0.5 h-7 w-full text-small"
-                onClick={() => dispatch({ action: "set_default_sink" })}
-              >
-                Use {short} as Audio Output
-              </Button>
-            )}
-          </section>
-
-          {/* 3. Microphone Switcher + Always-Ready RMS Level Bar + Test 3s */}
-          <section className="cc-tile flex flex-col gap-2 px-3 py-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-small font-semibold text-fg-2">Microphone</span>
-              <div className="flex items-center gap-1.5">
-                <Segmented
-                  label="Microphone"
-                  options={[
-                    { value: "laptop", label: "Laptop" },
-                    { value: "airpods", label: short },
-                  ]}
-                  value={micOnHeadphones ? "airpods" : "laptop"}
-                  onChange={(target) => dispatch({ action: "set_mic_target", target })}
-                />
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.9 }}
-                  aria-label={audio.mic_muted ? "Unmute microphone" : "Mute microphone"}
-                  onClick={() => dispatch({ action: "toggle_mic_mute" })}
-                  className={cx(
-                    "flex h-6 w-6 items-center justify-center rounded-full border-0 transition-colors",
-                    audio.mic_muted ? "bg-bad/20 text-bad" : "bg-fill text-fg hover:bg-fill-2"
-                  )}
-                >
-                  {audio.mic_muted ? <MicOff size={12} /> : <Mic size={12} />}
-                </motion.button>
-              </div>
+                <VolumeIcon size={16} />
+              </IconButton>
+              <Slider
+                label="Volume"
+                value={volume}
+                onChange={(value) => dispatch({ action: "set_volume", value })}
+              />
+              <span className="w-8 shrink-0 text-right text-small text-fg-2 tabular-nums">{volume}</span>
             </div>
 
             <div className="flex items-center gap-2">
-              <div className="relative h-[7px] flex-1 overflow-hidden rounded-full bg-fill-2">
-                <motion.div
-                  className="h-full rounded-full"
-                  initial={false}
-                  animate={{
-                    width: `${Math.round(micTest.level * 100)}%`,
-                    backgroundColor: meterColor,
-                  }}
-                  transition={{ duration: 0.06, ease: "linear" }}
-                />
-              </div>
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.94 }}
-                disabled={testing}
-                onClick={runMicTest}
-                className={cx(
-                  "rounded-full border-0 px-2.5 py-[3px] text-[10.5px] font-medium transition-colors",
-                  micTest.phase === "recording"
-                    ? "bg-bad/20 text-bad"
-                    : micTest.phase === "playing"
-                      ? "bg-ok/20 text-ok"
-                      : "bg-fill text-fg hover:bg-fill-2"
-                )}
+              <IconButton
+                label={audio.mic_muted ? "Unmute microphone" : "Mute microphone"}
+                tone={audio.mic_muted ? "danger" : "default"}
+                onClick={() => dispatch({ action: "toggle_mic_mute" })}
               >
-                {micTest.phase === "recording"
-                  ? "Rec 3s…"
-                  : micTest.phase === "playing"
-                    ? "Playing…"
-                    : "Test 3s"}
-              </motion.button>
+                {audio.mic_muted ? <MicOff size={16} /> : <Mic size={16} />}
+              </IconButton>
+              <Segmented
+                label="Microphone"
+                className="flex-1"
+                options={[
+                  { value: "laptop", label: "This device" },
+                  { value: "airpods", label: short },
+                ]}
+                value={micOnHeadphones ? "airpods" : "laptop"}
+                onChange={(target) => dispatch({ action: "set_mic_target", target })}
+              />
+              <button
+                type="button"
+                onClick={runMicTest}
+                disabled={testing}
+                className="h-7 w-8 shrink-0 border-0 bg-transparent p-0 text-right text-small font-medium text-accent disabled:text-fg-3"
+              >
+                Test
+              </button>
             </div>
 
-            {micOnHeadphones && (
-              <p className="m-0 text-[10px] text-fg-3">
-                Call quality while in use. Stereo returns when switched to Laptop.
-              </p>
-            )}
-          </section>
+            <AnimatePresence initial={false}>
+              {(testing || micOnHeadphones) && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={ease}
+                  className="overflow-hidden pl-10 pr-1"
+                >
+                  {testing ? (
+                    <div className="flex items-center gap-3 py-1">
+                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-fill-2">
+                        <div
+                          className={cx(
+                            "h-full rounded-full transition-[width] duration-75",
+                            micTest.level > 0.85
+                              ? "bg-bad"
+                              : micTest.level > 0.6
+                                ? "bg-warn"
+                                : "bg-fg"
+                          )}
+                          style={{ width: `${Math.round(micTest.level * 100)}%` }}
+                        />
+                      </div>
+                      <span className="w-[88px] text-right text-small text-fg-2">
+                        {micTest.phase === "recording" ? "Recording…" : "Playing back…"}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="m-0 py-1 text-small text-fg-3">
+                      Call quality while in use. Music switches to headset mode.
+                    </p>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {!audio.is_default_sink && audio.sink_name && (
+            <div className="flex items-center justify-between gap-3 rounded-control bg-fill py-1.5 pl-3 pr-1.5">
+              <span className="text-small text-fg-2">Sound is playing on another output</span>
+              <Button
+                variant="plain"
+                className="h-7 px-2 text-small"
+                onClick={() => dispatch({ action: "set_default_sink" })}
+              >
+                Use {short}
+              </Button>
+            </div>
+          )}
         </div>
       ) : (
-        <div className="cc-tile flex flex-col items-center gap-2 px-3 py-3 text-center">
-          <p className="m-0 text-small text-fg-2">
+        <div className="flex flex-col items-center gap-2">
+          <Button
+            variant="primary"
+            className="h-9 w-full"
+            disabled={!device}
+            onClick={() => dispatch({ action: "connect", mac: device?.mac ?? null })}
+          >
+            Connect
+          </Button>
+          <p className="m-0 text-center text-small text-fg-3">
             {device
-              ? `Open the case near this computer, or click Connect above.`
+              ? `Open the case near this computer, or take your ${short} out.`
               : "Pair your headphones in your system's Bluetooth settings first."}
           </p>
         </div>
       )}
 
-      {/* Footer */}
-      <footer className="flex items-center justify-between pt-0.5">
-        <span className="text-[10.5px] text-fg-3">PodStudio · {footerStatus}</span>
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="flex items-center gap-0.5 rounded-control border-0 bg-transparent px-1.5 py-0.5 text-small font-medium text-fg-2 hover:bg-fill hover:text-fg"
-        >
-          Settings
-          <ChevronRight size={13} aria-hidden />
-        </button>
-      </footer>
-
       <AnimatePresence>
         {notice && (
           <motion.p
             role="status"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             transition={ease}
-            className="m-0 overflow-hidden rounded-control bg-fill px-2.5 py-1.5 text-center text-small text-fg-2"
+            className="-mt-1 mb-0 text-center text-small text-fg-2"
           >
             {notice}
           </motion.p>
