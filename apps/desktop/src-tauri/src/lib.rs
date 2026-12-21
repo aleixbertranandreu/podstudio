@@ -6,10 +6,12 @@ use podstudio_core::{
     DaemonCommand, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
 
 #[cfg(target_os = "linux")]
 type PlatformService = Arc<podstudio_linux::LinuxPodStudioService>;
@@ -81,15 +83,62 @@ fn show_open_lid_popup(app: AppHandle) {
     }
 }
 
-fn toggle_main_popover(app: &AppHandle) {
+/// When the popover last hid itself because it lost focus.
+static LAST_BLUR_HIDE_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Shows or hides the popover. `anchor` is the tray click position, when known.
+fn toggle_main_popover(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>) {
     if let Some(win) = app.get_webview_window("main") {
         if win.is_visible().unwrap_or(false) {
             let _ = win.hide();
-        } else {
-            let _ = win.show();
-            let _ = win.set_focus();
+            return;
         }
+        // Clicking the tray icon first blurs (and so hides) the open popover;
+        // that same click must not reopen it.
+        if now_ms().saturating_sub(LAST_BLUR_HIDE_MS.load(Ordering::Relaxed)) < 250 {
+            return;
+        }
+        if let Some(click) = anchor {
+            place_near_tray(&win, click);
+        }
+        let _ = win.show();
+        let _ = win.set_focus();
     }
+}
+
+/// Anchors the popover to the tray icon, inside the monitor's work area.
+/// Works on Windows and X11; Wayland compositors ignore client positioning
+/// (on Hyprland, use the window rule in docs/hyprland.md).
+fn place_near_tray(win: &WebviewWindow, click: PhysicalPosition<f64>) {
+    let Ok(Some(monitor)) = win.monitor_from_point(click.x, click.y) else {
+        return;
+    };
+    let Ok(size) = win.outer_size() else {
+        return;
+    };
+    let area = monitor.work_area();
+    let margin = (12.0 * monitor.scale_factor()) as i32;
+    let (ax, ay) = (area.position.x, area.position.y);
+    let (aw, ah) = (area.size.width as i32, area.size.height as i32);
+    let (w, h) = (size.width as i32, size.height as i32);
+
+    let x = (click.x as i32 - w / 2)
+        .min(ax + aw - w - margin)
+        .max(ax + margin);
+    // Tray in the top half (GNOME/KDE top bar): open below it; otherwise above.
+    let y = if (click.y as i32) < ay + ah / 2 {
+        ay + margin
+    } else {
+        ay + ah - h - margin
+    };
+    let _ = win.set_position(PhysicalPosition::new(x, y));
 }
 
 fn update_tray_tooltip(app: &AppHandle, snap: &StateSnapshot) {
@@ -150,7 +199,7 @@ pub fn run() {
                                 let _ = app_ev.emit("podstudio://mic-test", &prog);
                             }
                             podstudio_linux::PodStudioEvent::TogglePopover => {
-                                toggle_main_popover(&app_ev);
+                                toggle_main_popover(&app_ev, None);
                             }
                         }
                     }
@@ -216,14 +265,15 @@ pub fn run() {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
+                        position,
                         ..
                     } = event
                     {
-                        toggle_main_popover(tray.app_handle());
+                        toggle_main_popover(tray.app_handle(), Some(position));
                     }
                 })
                 .on_menu_event(move |app, ev| match ev.id().as_ref() {
-                    "open" => toggle_main_popover(app),
+                    "open" => toggle_main_popover(app, None),
                     "quit" => app.exit(0),
                     mode_id @ ("anc" | "trans" | "adapt" | "off") => {
                         let mode = match mode_id {
@@ -246,7 +296,24 @@ pub fn run() {
                 })
                 .build(app)?;
 
+            // Start in the tray when launched by autostart (`--hidden`);
+            // an explicit launch opens the popover right away.
+            if !std::env::args().any(|a| a == "--hidden") {
+                toggle_main_popover(app.handle(), None);
+            }
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Behave like a popover: dismiss when focus moves elsewhere.
+            if window.label() == "main" {
+                if let WindowEvent::Focused(false) = event {
+                    if window.is_visible().unwrap_or(false) {
+                        LAST_BLUR_HIDE_MS.store(now_ms(), Ordering::Relaxed);
+                        let _ = window.hide();
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
