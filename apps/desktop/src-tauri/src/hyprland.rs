@@ -44,6 +44,60 @@ pub fn is_mapped(title: &str) -> bool {
     })
 }
 
+/// Tells Hyprland to add nothing of its own to a window that draws everything itself:
+/// its animation, border and shadow would show around the transparent part. Lasts until
+/// the configuration is reloaded; docs/hyprland.md has the same rules.
+pub fn leave_alone(title: &str) {
+    let rules = [
+        "float",
+        "pin",
+        "noanim",
+        "noborder",
+        "noshadow",
+        "noblur",
+        "noinitialfocus",
+        "opacity 1 override 1 override",
+    ];
+    let rules: String = rules
+        .iter()
+        .map(|r| format!("keyword windowrule {r}, title:^({title})$;"))
+        .collect();
+    let _ = request(&format!("[[BATCH]]{rules}"));
+}
+
+/// Moves this process's window to the bottom centre of its monitor, above any bar.
+/// Returns false when the window isn't mapped yet.
+pub fn place_at_bottom(title: &str) -> bool {
+    let json = |cmd| request(cmd).and_then(|r| serde_json::from_str::<Value>(&r).ok());
+    let pid = std::process::id() as u64;
+    let clients = json("j/clients").unwrap_or_default();
+    let Some(client) = clients.as_array().into_iter().flatten().find(|c| {
+        c["pid"].as_u64() == Some(pid) && c["title"].as_str() == Some(title) && c["mapped"] == true
+    }) else {
+        return false;
+    };
+    let monitors = json("j/monitors").unwrap_or_default();
+    let Some(m) = monitors.as_array().into_iter().flatten().find(|m| m["id"] == client["monitor"])
+    else {
+        return false;
+    };
+    let num = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let scale = m["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0);
+    // Turned a quarter: Hyprland reports the size before rotating.
+    let turned = m["transform"].as_u64().unwrap_or(0) % 2 == 1;
+    let (mw, mh) = if turned { ("height", "width") } else { ("width", "height") };
+    // `reserved` is left, top, right, bottom.
+    let x = num(&m["x"]) + (num(&m[mw]) / scale - num(&client["size"][0])) / 2.0;
+    let y = num(&m["y"]) + num(&m[mh]) / scale - num(&m["reserved"][3]) - num(&client["size"][1]);
+    let address = client["address"].as_str().unwrap_or_default();
+    request(&format!(
+        "dispatch movewindowpixel exact {} {},address:{address}",
+        x.round(),
+        y.round()
+    ))
+    .is_some()
+}
+
 /// Resizes this process's window titled `title` to `w`×`h` logical pixels.
 /// Returns false when the window isn't mapped yet.
 pub fn fit(title: &str, w: f64, h: f64) -> bool {

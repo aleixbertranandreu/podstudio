@@ -106,13 +106,23 @@ const SINGLE_HEIGHT = 92;
 /* ── Public API ───────────────────────────────────────── */
 
 /** Decorative: the label and battery next to it say the same in text. */
-export function DeviceArt({ family, part, led }: { family: ArtFamily; part: Part; led?: boolean }) {
+export function DeviceArt({
+  family,
+  part,
+  led,
+  scale = 1,
+}: {
+  family: ArtFamily;
+  part: Part;
+  led?: boolean;
+  scale?: number;
+}) {
   if (isSingle(family)) {
     return (
       <img
         src={image(`${family}-single`)}
         alt=""
-        style={{ height: SINGLE_HEIGHT }}
+        style={{ height: SINGLE_HEIGHT * scale }}
         className="illo-drop max-w-none"
         draggable={false}
       />
@@ -122,7 +132,7 @@ export function DeviceArt({ family, part, led }: { family: ArtFamily; part: Part
   if (part === "case" || part === "single") {
     return (
       <span className="relative block illo-drop">
-        <img src={image(`${family}-case`)} alt="" style={{ height: size.case }} className="max-w-none" draggable={false} />
+        <img src={image(`${family}-case`)} alt="" style={{ height: size.case * scale }} className="max-w-none" draggable={false} />
         {led && (
           <span
             className="absolute left-1/2 h-[3px] w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#30d158]"
@@ -136,7 +146,7 @@ export function DeviceArt({ family, part, led }: { family: ArtFamily; part: Part
     <img
       src={image(`${family}-bud`)}
       alt=""
-      style={{ height: size.bud }}
+      style={{ height: size.bud * scale }}
       className={cx("illo-drop max-w-none", part === "right" && "-scale-x-100")}
       draggable={false}
     />
