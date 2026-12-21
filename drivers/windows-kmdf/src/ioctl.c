@@ -95,34 +95,16 @@ PodStudioEvtIoDeviceControl(
     case IOCTL_PODSTUDIO_RECV_AAP: {
         PVOID outBuf = NULL;
         size_t outLen = 0;
+        ULONG bytesRead = 0;
         status = WdfRequestRetrieveOutputBuffer(Request, 1, &outBuf, &outLen);
-        if (!NT_SUCCESS(status)) {
-            break;
-        }
-
-        WdfSpinLockAcquire(devCtx->StateLock);
-        if (devCtx->RxCount > 0) {
-            PPODSTUDIO_RX_SLOT slot = &devCtx->RxRing[devCtx->RxHead];
-            if (outLen < slot->Length) {
-                WdfSpinLockRelease(devCtx->StateLock);
-                status = STATUS_BUFFER_TOO_SMALL;
-                break;
-            }
-            ULONG copyLen = slot->Length;
-            RtlCopyMemory(outBuf, slot->Data, copyLen);
-            devCtx->RxHead = (devCtx->RxHead + 1) % PODSTUDIO_RX_RING_SLOTS;
-            devCtx->RxCount--;
-            WdfSpinLockRelease(devCtx->StateLock);
-            info = copyLen;
-            status = STATUS_SUCCESS;
-            break;
-        }
-        WdfSpinLockRelease(devCtx->StateLock);
-
-        // No queued packet yet: park request asynchronously until L2CAP IndicationRecvPacket
-        status = WdfRequestForwardToIoQueue(Request, devCtx->PendingRecvQueue);
         if (NT_SUCCESS(status)) {
-            return; // Completed asynchronously
+            ULONG capped = (outLen > PODSTUDIO_MAX_PACKET_SIZE)
+                ? PODSTUDIO_MAX_PACKET_SIZE
+                : (ULONG)outLen;
+            status = PodStudioL2capRecv(devCtx, outBuf, capped, &bytesRead);
+            if (NT_SUCCESS(status)) {
+                info = bytesRead;
+            }
         }
         break;
     }

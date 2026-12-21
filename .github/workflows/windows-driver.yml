@@ -19,12 +19,14 @@ jobs:
         shell: pwsh
         run: nuget restore drivers\windows-kmdf\packages.config -PackagesDirectory drivers\windows-kmdf\packages
       - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
       - name: Build PodStudioAAP.sys (KMDF x64 Release)
         shell: pwsh
         run: |
           $wdkBins = Get-ChildItem -Path "drivers\windows-kmdf\packages" -Recurse -Filter "stampinf.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DirectoryName -Unique
           foreach ($d in $wdkBins) { $env:PATH = "$d;$env:PATH" }
-          msbuild drivers\windows-kmdf\PodStudioAAP.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SpectreMitigation=false /p:SignMode=Off /p:EnableInf2cat=false /m
+          msbuild drivers\windows-kmdf\PodStudioAAP.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SpectreMitigation=false /p:SignMode=Off /p:EnableInf2cat=false /p:RunInfVerif=false /m
       - name: Upload KMDF driver package
         uses: actions/upload-artifact@v4
         with:

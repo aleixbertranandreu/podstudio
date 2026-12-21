@@ -12,7 +12,8 @@ Abstract:
 static NTSTATUS
 PodStudioSubmitBrbSync(
     _In_ PPODSTUDIO_DEVICE_CONTEXT DevCtx,
-    _In_ PBRB Brb
+    _In_ PBRB Brb,
+    _In_ LONG TimeoutSec
 )
 {
     WDF_MEMORY_DESCRIPTOR memDesc;
@@ -20,7 +21,7 @@ PodStudioSubmitBrbSync(
 
     WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&memDesc, Brb, Brb->BrbHeader.Length);
     WDF_REQUEST_SEND_OPTIONS_INIT(&opts, WDF_REQUEST_SEND_OPTION_SYNCHRONOUS);
-    WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&opts, WDF_REL_TIMEOUT_IN_SEC(5));
+    WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&opts, WDF_REL_TIMEOUT_IN_SEC(TimeoutSec));
 
     return WdfIoTargetSendInternalIoctlOthersSynchronously(
         DevCtx->IoTarget,
@@ -68,20 +69,17 @@ PodStudioL2capConnect(
     brb->BrbL2caOpenChannel.ConfigIn.Mtu.Max = L2CAP_DEFAULT_MTU;
     brb->BrbL2caOpenChannel.ConfigIn.Mtu.Min = L2CAP_MIN_MTU;
     brb->BrbL2caOpenChannel.ConfigIn.Mtu.Preferred = L2CAP_DEFAULT_MTU;
-    brb->BrbL2caOpenChannel.CallbackFlags = CALLBACK_DISCONNECT | CALLBACK_RECV_PACKET;
+    brb->BrbL2caOpenChannel.CallbackFlags = CALLBACK_DISCONNECT;
     brb->BrbL2caOpenChannel.Callback = PodStudioL2capIndicationCallback;
     brb->BrbL2caOpenChannel.CallbackContext = DevCtx;
     brb->BrbL2caOpenChannel.ReferenceObject = WdfDeviceWdmGetDeviceObject(DevCtx->Device);
 
-    status = PodStudioSubmitBrbSync(DevCtx, brb);
+    status = PodStudioSubmitBrbSync(DevCtx, brb, 5);
     if (NT_SUCCESS(status)) {
         WdfSpinLockAcquire(DevCtx->StateLock);
         DevCtx->ChannelHandle = brb->BrbL2caOpenChannel.ChannelHandle;
         DevCtx->RemoteAddress = RemoteAddr;
         DevCtx->ChannelConnected = TRUE;
-        DevCtx->RxHead = 0;
-        DevCtx->RxTail = 0;
-        DevCtx->RxCount = 0;
         WdfSpinLockRelease(DevCtx->StateLock);
     }
 
@@ -118,7 +116,7 @@ PodStudioL2capDisconnect(
     brb->BrbL2caCloseChannel.BtAddress = remoteAddr;
     brb->BrbL2caCloseChannel.ChannelHandle = handle;
 
-    NTSTATUS status = PodStudioSubmitBrbSync(DevCtx, brb);
+    NTSTATUS status = PodStudioSubmitBrbSync(DevCtx, brb, 3);
     DevCtx->ProfileDrvInterface.BthFreeBrb(brb);
     return status;
 }
@@ -158,10 +156,59 @@ PodStudioL2capSend(
     brb->BrbL2caAclTransfer.Buffer = Buffer;
     brb->BrbL2caAclTransfer.BufferMDL = NULL;
 
-    NTSTATUS status = PodStudioSubmitBrbSync(DevCtx, brb);
+    NTSTATUS status = PodStudioSubmitBrbSync(DevCtx, brb, 4);
     if (NT_SUCCESS(status)) {
         WdfSpinLockAcquire(DevCtx->StateLock);
         DevCtx->TotalTxPackets++;
+        WdfSpinLockRelease(DevCtx->StateLock);
+    }
+
+    DevCtx->ProfileDrvInterface.BthFreeBrb(brb);
+    return status;
+}
+
+NTSTATUS
+PodStudioL2capRecv(
+    _In_ PPODSTUDIO_DEVICE_CONTEXT DevCtx,
+    _Out_writes_bytes_to_(Length, *BytesRead) PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG BytesRead
+)
+{
+    L2CAP_CHANNEL_HANDLE handle;
+    BTH_ADDR remoteAddr;
+
+    *BytesRead = 0;
+    if (Length == 0 || Length > PODSTUDIO_MAX_PACKET_SIZE) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    WdfSpinLockAcquire(DevCtx->StateLock);
+    if (!DevCtx->ChannelConnected || DevCtx->ChannelHandle == NULL) {
+        WdfSpinLockRelease(DevCtx->StateLock);
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
+    handle = DevCtx->ChannelHandle;
+    remoteAddr = DevCtx->RemoteAddress;
+    WdfSpinLockRelease(DevCtx->StateLock);
+
+    PBRB brb = DevCtx->ProfileDrvInterface.BthAllocateBrb(BRB_L2CA_ACL_TRANSFER, 'SDOP');
+    if (brb == NULL) {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    brb->BrbL2caAclTransfer.BtAddress = remoteAddr;
+    brb->BrbL2caAclTransfer.ChannelHandle = handle;
+    brb->BrbL2caAclTransfer.TransferFlags = ACL_TRANSFER_DIRECTION_IN | ACL_SHORT_TRANSFER_OK;
+    brb->BrbL2caAclTransfer.BufferSize = Length;
+    brb->BrbL2caAclTransfer.Buffer = Buffer;
+    brb->BrbL2caAclTransfer.BufferMDL = NULL;
+
+    NTSTATUS status = PodStudioSubmitBrbSync(DevCtx, brb, 2);
+    if (NT_SUCCESS(status)) {
+        *BytesRead = brb->BrbL2caAclTransfer.BufferSize;
+        WdfSpinLockAcquire(DevCtx->StateLock);
+        DevCtx->TotalRxPackets++;
         WdfSpinLockRelease(DevCtx->StateLock);
     }
 
@@ -176,6 +223,8 @@ PodStudioL2capIndicationCallback(
     _In_ PINDICATION_PARAMETERS Parameters
 )
 {
+    UNREFERENCED_PARAMETER(Parameters);
+
     PPODSTUDIO_DEVICE_CONTEXT devCtx = (PPODSTUDIO_DEVICE_CONTEXT)Context;
     if (devCtx == NULL) {
         return;
@@ -185,43 +234,6 @@ PodStudioL2capIndicationCallback(
         WdfSpinLockAcquire(devCtx->StateLock);
         devCtx->ChannelConnected = FALSE;
         devCtx->ChannelHandle = NULL;
-        WdfSpinLockRelease(devCtx->StateLock);
-        return;
-    }
-
-    if (Indication == IndicationRecvPacket && Parameters != NULL) {
-        ULONG pktLen = Parameters->Parameters.RecvPacket.PacketLength;
-        if (pktLen == 0 || pktLen > PODSTUDIO_MAX_PACKET_SIZE) {
-            return;
-        }
-
-        // Complete a waiting user-mode IOCTL_PODSTUDIO_RECV_AAP request immediately if present
-        WDFREQUEST pendingReq = NULL;
-        NTSTATUS qStatus = WdfIoQueueRetrieveNextRequest(devCtx->PendingRecvQueue, &pendingReq);
-        if (NT_SUCCESS(qStatus) && pendingReq != NULL) {
-            PVOID outBuf = NULL;
-            size_t outLen = 0;
-            if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(pendingReq, pktLen, &outBuf, &outLen))) {
-                RtlCopyMemory(outBuf, Parameters->Parameters.RecvPacket.Packet, pktLen);
-                WdfSpinLockAcquire(devCtx->StateLock);
-                devCtx->TotalRxPackets++;
-                WdfSpinLockRelease(devCtx->StateLock);
-                WdfRequestCompleteWithInformation(pendingReq, STATUS_SUCCESS, pktLen);
-                return;
-            }
-            WdfRequestComplete(pendingReq, STATUS_BUFFER_TOO_SMALL);
-        }
-
-        // Otherwise buffer in fixed ring for the next IOCTL_PODSTUDIO_RECV_AAP
-        WdfSpinLockAcquire(devCtx->StateLock);
-        if (devCtx->RxCount < PODSTUDIO_RX_RING_SLOTS) {
-            PPODSTUDIO_RX_SLOT slot = &devCtx->RxRing[devCtx->RxTail];
-            slot->Length = pktLen;
-            RtlCopyMemory(slot->Data, Parameters->Parameters.RecvPacket.Packet, pktLen);
-            devCtx->RxTail = (devCtx->RxTail + 1) % PODSTUDIO_RX_RING_SLOTS;
-            devCtx->RxCount++;
-            devCtx->TotalRxPackets++;
-        }
         WdfSpinLockRelease(devCtx->StateLock);
     }
 }
