@@ -13,8 +13,7 @@
 //! lose about a quarter of what they hear.
 //!
 //! Turning it off is delicate. If something is playing at that moment, one earbud can go
-//! silent until the stream restarts. So we wait for a quiet moment, and if none comes we
-//! pause the stream for an instant.
+//! silent until the stream restarts. So if it isn't quiet, we pause the stream for an instant.
 
 use crate::audio::{self, Playback};
 use podstudio_core::aap::{mic_frames, PKT_MIC_START, PKT_MIC_STOP};
@@ -31,7 +30,11 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// Name of the source in PipeWire.
+#[cfg(not(test))]
 pub const NODE: &str = "podstudio_mic";
+/// Tests don't get mixed up with a PodStudio that's running.
+#[cfg(test)]
+pub const NODE: &str = "podstudio_mic_test";
 
 const RATE: u32 = 64_000;
 /// Samples per AAC frame (7.5 ms).
@@ -54,8 +57,9 @@ const AHEAD: Duration = Duration::from_millis(120);
 /// A pipe that stays full this long: the recording ended.
 const ENDED: Duration = Duration::from_millis(700);
 const START_ATTEMPTS: u32 = 5;
-/// Longest wait for a quiet moment to turn the microphone off.
-const MAX_LINGER: Duration = Duration::from_secs(60);
+/// Longest wait for a quiet moment to turn the microphone off. Short, because the headphones
+/// play worse while it's on, and people listen to what they've just recorded.
+const MAX_LINGER: Duration = Duration::from_secs(2);
 /// What the headphones take to turn it off.
 const STOPPING: Duration = Duration::from_millis(250);
 
@@ -636,5 +640,31 @@ mod tests {
         assert!(source.wait_for_reader(Duration::from_millis(20)));
         drop(source);
         assert!(!path.exists());
+    }
+
+    /// Replays packets (`f64` seconds, `u16` size, packet) as if the headphones sent them:
+    /// `PS_MIC_DUMP=file cargo test -p podstudio-linux mic_replay -- --ignored`
+    #[test]
+    #[ignore]
+    fn mic_replay() {
+        let dump = std::fs::read(std::env::var("PS_MIC_DUMP").unwrap()).unwrap();
+        let (started, on_start) = mpsc::channel();
+        let mic = StereoMic::start("none", "PodStudio replay", move |pkt| {
+            if pkt == PKT_MIC_START {
+                let _ = started.send(Instant::now());
+            }
+        })
+        .unwrap();
+        let start = on_start.recv_timeout(Duration::from_secs(20)).unwrap();
+        let mut rest = &dump[..];
+        while let Some((head, tail)) = rest.split_at_checked(10) {
+            let at = f64::from_le_bytes(head[..8].try_into().unwrap());
+            let len = usize::from(u16::from_le_bytes([head[8], head[9]]));
+            let due = start + Duration::from_secs_f64(0.4 + at);
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            assert!(mic.feed(&tail[..len]));
+            rest = &tail[len..];
+        }
+        std::thread::sleep(Duration::from_secs(1));
     }
 }

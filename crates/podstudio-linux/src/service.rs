@@ -571,11 +571,6 @@ impl LinuxPodStudioService {
                         notify_low = Some((name, min_b));
                     } else if min_b > threshold.saturating_add(5) {
                         s.warned_low_bat = false;
-                        let now = now_ts();
-                        // Already connected when we started: nobody opened anything.
-                        if s.seen_disconnected && now >= s.popup_quiet_until {
-                            s.popup_due_until = now + 20.0;
-                        }
                     }
                 }
             }
@@ -656,6 +651,11 @@ impl LinuxPodStudioService {
                     s.prev_connected = true;
                     if newly {
                         s.warned_low_bat = false;
+                        let now = now_ts();
+                        // Already connected when we started: nobody opened anything.
+                        if s.seen_disconnected && now >= s.popup_quiet_until {
+                            s.popup_due_until = now + 20.0;
+                        }
                     }
                     s.set_audio(au.clone());
                     let last_a2dp = s.last_a2dp.get(&au.card_name).cloned();
@@ -1438,6 +1438,8 @@ mod tests {
         let mut rx = svc.events.subscribe();
         svc.shared.lock().unwrap().remember_case(MAC, 40);
         svc.shared.lock().unwrap().popup_due_until = now_ts() + 20.0;
+        // They were away before: later reports mustn't bring it back.
+        svc.shared.lock().unwrap().seen_disconnected = true;
 
         // Linked, but no levels yet.
         svc.on_aap_state(AAPState::default());
