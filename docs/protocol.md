@@ -37,6 +37,11 @@ Each frame decodes to 480 mono samples. The decoder has to be told 48 kHz
 bytes and that last detail were first published by [WPods](https://github.com/FPNDev/wpods)
 and [linpods](https://github.com/DriftDeV/linpods). No code from them is used here.
 
+Sending the stop message while audio is playing sometimes leaves one earbud silent until the
+A2DP stream restarts ([several reports](https://github.com/FPNDev/wpods/issues/10), and seen
+on AirPods Pro 3 here). Send it while the stream is suspended. Waiting for that moment is an
+idea from [pods](https://github.com/superultrainc/pods).
+
 ## Models
 
 | Family | Supported Models (`PID`) | Capabilities |

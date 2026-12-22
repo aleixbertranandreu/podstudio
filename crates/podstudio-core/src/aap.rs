@@ -89,6 +89,10 @@ const BAT_RIGHT: u8 = 0x02;
 const BAT_LEFT: u8 = 0x04;
 const BAT_CASE: u8 = 0x08;
 
+pub fn is_battery(pkt: &[u8]) -> bool {
+    pkt.len() >= 6 && pkt[..4] == AAP_HEADER && u16::from_le_bytes([pkt[4], pkt[5]]) == OP_BATTERY
+}
+
 /// Microphone audio, as opposed to the replies to start and stop.
 pub fn is_mic_audio(pkt: &[u8]) -> bool {
     pkt.len() >= 8

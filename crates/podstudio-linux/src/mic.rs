@@ -5,10 +5,15 @@
 //! while they keep playing in stereo. This decodes it and offers it to every app as a
 //! normal PipeWire source, which runs in its own process like the equalizer.
 //!
-//! The headphones' microphone is only on while some app is recording. Nobody has to watch
-//! for that: the source reads from a pipe we keep full of silence, so the pipe drains
-//! exactly when a recording starts.
+//! The headphones' microphone only turns on when some app records. Nobody has to watch for
+//! that: the source reads from a pipe we keep full of silence, so the pipe drains exactly
+//! when a recording starts.
+//!
+//! Turning it off is delicate. If something is playing at that moment, one earbud can go
+//! silent until the stream restarts. So we wait for a quiet moment, and if none comes we
+//! pause the stream for an instant.
 
+use crate::audio::{self, Playback};
 use podstudio_core::aap::{mic_frames, PKT_MIC_START, PKT_MIC_STOP};
 use std::ffi::{c_char, c_int, c_uint, c_void, CString};
 use std::io;
@@ -46,6 +51,10 @@ const AHEAD: Duration = Duration::from_millis(120);
 /// A pipe that stays full this long: the recording ended.
 const ENDED: Duration = Duration::from_millis(700);
 const START_ATTEMPTS: u32 = 5;
+/// Longest wait for a quiet moment to turn the microphone off.
+const MAX_LINGER: Duration = Duration::from_secs(60);
+/// What the headphones take to turn it off.
+const STOPPING: Duration = Duration::from_millis(250);
 
 /// A running source. Dropping it turns the microphone off and removes it.
 pub struct StereoMic {
@@ -54,18 +63,18 @@ pub struct StereoMic {
 
 impl StereoMic {
     /// `send` writes to the headphones. `None` if the source can't be created.
-    pub fn start(name: &str, send: impl Fn(&[u8]) + Send + 'static) -> Option<Self> {
+    pub fn start(mac: &str, name: &str, send: impl Fn(&[u8]) + Send + 'static) -> Option<Self> {
         fdk()?;
         // About two seconds. If we ever fall that far behind, better to lose some.
         let (packets, rx) = mpsc::sync_channel(64);
         let (ready, is_ready) = mpsc::channel();
-        let name = name.to_string();
+        let (mac, name) = (mac.to_string(), name.to_string());
         // This thread starts the source, so it has to live as long as it (`PR_SET_PDEATHSIG`).
         std::thread::spawn(move || {
             let source = Source::new(&name);
             let _ = ready.send(source.is_ok());
             if let Ok(source) = source {
-                Feeder { source, rx, send }.run();
+                Feeder { mac, source, rx, send }.run();
             }
         });
         is_ready.recv().unwrap_or(false).then_some(Self { packets })
@@ -87,6 +96,7 @@ pub fn is_available() -> bool {
 }
 
 struct Feeder<S: Fn(&[u8])> {
+    mac: String,
     source: Source,
     rx: Receiver<Vec<u8>>,
     send: S,
@@ -95,24 +105,66 @@ struct Feeder<S: Fn(&[u8])> {
 impl<S: Fn(&[u8])> Feeder<S> {
     fn run(mut self) {
         loop {
-            // Anything here arrived after the last recording.
-            loop {
-                match self.rx.try_recv() {
-                    Ok(_) => {}
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => return,
-                }
+            if !self.discard() {
+                return;
             }
             if self.source.wait_for_reader(IDLE_TICK) {
                 (self.send)(&PKT_MIC_START);
-                let connected = self.record();
-                (self.send)(&PKT_MIC_STOP);
-                if !connected {
+                if !self.record_until_quiet() {
                     return;
                 }
-                self.source.renew();
             }
             self.source.revive();
+        }
+    }
+
+    /// Throws away what arrived while nobody records. `false` if the headphones went away.
+    fn discard(&self) -> bool {
+        loop {
+            match self.rx.try_recv() {
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+    }
+
+    /// Serves recordings until there's a good moment to turn the microphone off.
+    fn record_until_quiet(&mut self) -> bool {
+        loop {
+            if !self.record() {
+                return false;
+            }
+            self.source.renew();
+            let ended = Instant::now();
+            loop {
+                if self.source.wait_for_reader(IDLE_TICK) {
+                    // Another recording: the microphone is still on.
+                    if !self.discard() {
+                        return false;
+                    }
+                    break;
+                }
+                if !self.discard() {
+                    return false;
+                }
+                let output = audio::headphone_output(&self.mac);
+                match turn_off(output.as_ref().map(|o| o.1), ended.elapsed()) {
+                    TurnOff::Wait => {}
+                    TurnOff::Now => {
+                        (self.send)(&PKT_MIC_STOP);
+                        return true;
+                    }
+                    TurnOff::PausingSound => {
+                        let sink = output.map(|o| o.0).unwrap_or_default();
+                        audio::with_output_paused(&sink, || {
+                            (self.send)(&PKT_MIC_STOP);
+                            std::thread::sleep(STOPPING);
+                        });
+                        return true;
+                    }
+                }
+            }
         }
     }
 
@@ -160,6 +212,21 @@ impl<S: Fn(&[u8])> Feeder<S> {
                 return true;
             }
         }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TurnOff {
+    Wait,
+    Now,
+    PausingSound,
+}
+
+fn turn_off(output: Option<Playback>, waited: Duration) -> TurnOff {
+    match output {
+        None | Some(Playback::Quiet) => TurnOff::Now,
+        Some(Playback::Active) if waited < MAX_LINGER => TurnOff::Wait,
+        Some(Playback::Active) => TurnOff::PausingSound,
     }
 }
 
@@ -498,6 +565,15 @@ mod tests {
         let conf = render_config("Ana's \"Pods\"\n\\ }", Path::new("/run/x.pipe"));
         assert!(conf.contains(r#"node.description = "Ana's Pods } (stereo)""#));
         assert!(conf.contains(r#"pipe.filename = "/run/x.pipe""#));
+    }
+
+    #[test]
+    fn never_turns_off_under_playing_sound() {
+        let soon = Duration::from_secs(1);
+        assert_eq!(turn_off(Some(Playback::Active), soon), TurnOff::Wait);
+        assert_eq!(turn_off(Some(Playback::Active), MAX_LINGER), TurnOff::PausingSound);
+        assert_eq!(turn_off(Some(Playback::Quiet), soon), TurnOff::Now);
+        assert_eq!(turn_off(None, soon), TurnOff::Now);
     }
 
     #[test]

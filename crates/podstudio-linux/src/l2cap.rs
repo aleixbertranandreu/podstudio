@@ -7,6 +7,7 @@ use podstudio_core::aap::{
     CMD_CONVERSATION_DETECT, CMD_CROWN_DIRECTION, CMD_HEAD_GESTURES, CMD_LISTENING_MODE,
     CMD_LISTENING_MODE_CONFIGS, CMD_LOUD_SOUND_REDUCTION, CMD_MIC_MODE, CMD_ONE_BUD_ANC,
     CMD_STEM_HOLD_LEFT, CMD_STEM_HOLD_RIGHT, PKT_HEAD_TRACKING_START, PKT_HEAD_TRACKING_STOP,
+    PKT_REQUEST_NOTIFICATIONS,
 };
 use crate::mic::StereoMic;
 use podstudio_core::{
@@ -139,6 +140,10 @@ impl PacketLog {
         q.iter().skip(q.len().saturating_sub(n)).cloned().collect()
     }
 }
+
+/// How long to wait for the battery, which they send as soon as they accept the subscription.
+const SUBSCRIBE_WAIT: Duration = Duration::from_secs(2);
+const SUBSCRIBE_ATTEMPTS: u32 = 6;
 
 /// How often head-tracking frames (about 100 a second) reach the UI.
 /// OpenTrack still gets every frame.
@@ -584,7 +589,7 @@ impl Session {
 
         let mic = self.stereo_mic.as_deref().and_then(|name| {
             let (fd, log) = (fd.clone(), self.log.clone());
-            StereoMic::start(name, move |pkt| {
+            StereoMic::start(&self.mac, name, move |pkt| {
                 if send_fd(fd.as_raw_fd(), pkt).is_ok() {
                     log.push("TX", pkt);
                 }
@@ -592,12 +597,25 @@ impl Session {
         });
 
         let mut buf = [0u8; 2048];
+        // Right after connecting they sometimes ignore the subscription. Without it there's
+        // no battery and no ear detection until the next connection.
+        let mut subscribed = false;
+        let mut asked = Instant::now();
+        let mut attempts = 1;
         let mut last_imu: Option<Instant> = None;
         let mut error = String::new();
         while !self.stopped() {
+            if !subscribed && attempts < SUBSCRIBE_ATTEMPTS && asked.elapsed() > SUBSCRIBE_WAIT {
+                if send_fd(fd.as_raw_fd(), &PKT_REQUEST_NOTIFICATIONS).is_ok() {
+                    self.log.push("TX", &PKT_REQUEST_NOTIFICATIONS);
+                }
+                asked = Instant::now();
+                attempts += 1;
+            }
             let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
             if n > 0 {
                 let pkt = &buf[..n as usize];
+                subscribed |= aap::is_battery(pkt);
                 // What the microphone hears never reaches the log or the state.
                 if !mic.as_ref().is_some_and(|m| m.feed(pkt)) {
                     self.on_packet(pkt, &mut last_imu);
@@ -664,6 +682,7 @@ impl L2capAapClient {
         assert_eq!(rc, 0);
         let (ours, theirs) =
             unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        set_socket_timeout(ours.as_raw_fd(), 1);
         self.active_mac = Some(mac.into());
         self.stop_flag = Arc::default();
         self.state = Arc::default();
@@ -683,5 +702,39 @@ impl L2capAapClient {
         *self.link.lock().unwrap() = Some(ours.clone());
         thread::spawn(move || session.serve(ours));
         theirs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Subscriptions received by headphones that answer the `answer_at`th one, or never.
+    fn subscriptions(answer_at: usize, wait: Duration) -> usize {
+        let mut client = L2capAapClient::new(Arc::new(|_| {}), PacketLog::default());
+        let peer = client.start_over_socketpair("AA:BB:CC:DD:EE:FF");
+        set_socket_timeout(peer.as_raw_fd(), 1);
+        let start = Instant::now();
+        let mut count = 0;
+        let mut buf = [0u8; 256];
+        while start.elapsed() < wait {
+            let n = unsafe { libc::recv(peer.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if n > 0 && buf[..n as usize] == PKT_REQUEST_NOTIFICATIONS {
+                count += 1;
+                if count == answer_at {
+                    let battery = [4, 0, 4, 0, 4, 0, 1, 2, 1, 90, 2, 1];
+                    send_fd(peer.as_raw_fd(), &battery).unwrap();
+                }
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn asks_again_until_the_headphones_answer() {
+        let ignored = thread::spawn(|| subscriptions(0, Duration::from_secs(7)));
+        let answered = thread::spawn(|| subscriptions(1, Duration::from_secs(7)));
+        assert!(ignored.join().unwrap() >= 3);
+        assert_eq!(answered.join().unwrap(), 1);
     }
 }
