@@ -9,12 +9,13 @@
 
 ### Your AirPods and Beats, at home on Linux.
 
-Battery, noise control, ear detection and an equalizer, in a small app that lives in your tray.<br>
-Free and open source. No account, no telemetry, no network access.
+See the battery, switch noise control, and let the music pause when you take a bud out.<br>
+A small app that lives in your tray. Free and open source, with no account and no telemetry.
 
-[**Download**](https://github.com/aleixbertranandreu/podstudio/releases) &nbsp;·&nbsp; [What works where](#what-works-where) &nbsp;·&nbsp; [Build it](#building) &nbsp;·&nbsp; [Help out](CONTRIBUTING.md)
+[**Try it in your browser**](https://aleixbertranandreu.github.io/podstudio/) &nbsp;·&nbsp; [**Install**](#install) &nbsp;·&nbsp; [What works](#what-works) &nbsp;·&nbsp; [Help out](CONTRIBUTING.md)
 
 [![CI](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml/badge.svg)](https://github.com/aleixbertranandreu/podstudio/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/aleixbertranandreu/podstudio)](https://github.com/aleixbertranandreu/podstudio/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 <br>
@@ -35,7 +36,58 @@ Free and open source. No account, no telemetry, no network access.
 
 </div>
 
-## What works where
+## Install
+
+Pair your headphones in your Bluetooth settings first. You need a 64-bit PC with BlueZ and
+PipeWire.
+
+**Fedora**
+
+```sh
+sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.0/PodStudio-2.0.0-1.x86_64.rpm
+```
+
+**Debian and Ubuntu**
+
+```sh
+curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.0/PodStudio_2.0.0_amd64.deb
+sudo apt install ./PodStudio_2.0.0_amd64.deb
+```
+
+**Arch**
+
+```sh
+git clone https://github.com/aleixbertranandreu/podstudio
+cd podstudio/packaging/aur
+makepkg -si
+```
+
+**Any other distribution:** the `.AppImage` in [Releases](https://github.com/aleixbertranandreu/podstudio/releases/latest).
+**Windows 10 and 11 (beta):** the `.msi` or `-setup.exe` there. They aren't signed, so
+SmartScreen warns you.
+
+### Waybar, Hyprland and scripts
+
+The `podstudio` command controls the running app. The Arch package includes it; elsewhere,
+add it with:
+
+```sh
+curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.0/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
+```
+
+```sh
+podstudio status          # JSON for Waybar
+podstudio toggle          # open or close the window
+podstudio popup           # show the battery pop-up
+podstudio cycle           # next noise control mode
+podstudio transparency    # or anc, adaptive, off
+podstudio chime left      # play a sound to find a bud
+```
+
+[docs/hyprland.md](docs/hyprland.md) has the Waybar module, window rules and autostart.
+If the pop-up only shows after connecting, see [docs/bluetooth.md](docs/bluetooth.md).
+
+## What works
 
 | | Linux | Windows (beta) |
 | --- | :---: | :---: |
@@ -57,7 +109,24 @@ developers, not connected to the app yet.
 
 The interface follows your system's language: English, Spanish or Catalan.
 
-### Alternatives
+## Does it work with mine?
+
+It's developed and tested on **AirPods Pro 3**. The other 25 models follow the same protocol,
+but nobody has confirmed them yet, and the app only shows what your model supports.
+
+| | |
+| --- | --- |
+| **AirPods** | 1, 2, 3, 4 and 4 with noise cancellation |
+| **AirPods Pro** | 1, 2 (Lightning and USB-C) and 3 |
+| **AirPods Max** | Lightning and USB-C |
+| **Beats, in-ear** | Fit Pro, Studio Buds, Studio Buds+, Solo Buds, Powerbeats Pro 1 and 2, Powerbeats, Powerbeats³, Flex, BeatsX |
+| **Beats, over-ear** | Studio Pro, Studio³, Solo 4, Solo³, Solo Pro |
+
+**Have one of these? [Tell us how it goes](https://github.com/aleixbertranandreu/podstudio/discussions/5)**, even if everything works.
+It's the most useful thing you can do for the project. The details of each model and message
+are in [docs/protocol.md](docs/protocol.md).
+
+## Alternatives
 
 - **[LibrePods](https://github.com/librepods-org/librepods)** covers Android and Linux,
   has a large community and goes further with the protocol, including hearing aid features.
@@ -65,69 +134,6 @@ The interface follows your system's language: English, Spanish or Catalan.
 
 PodStudio's focus is a small, native-feeling app for the Linux desktop, with a CLI for bars
 and shortcuts and an equalizer that only touches your headphones.
-
-## Install
-
-Download from [Releases](https://github.com/aleixbertranandreu/podstudio/releases):
-
-| | |
-| --- | --- |
-| **Linux** | `.AppImage`, `.deb` or `.rpm`, plus the `podstudio` CLI |
-| **Windows 10 / 11** | `.msi` or `-setup.exe`. Not signed yet, so SmartScreen warns you |
-
-You need BlueZ and PipeWire on Linux. For Hyprland and other tiling compositors, see
-[docs/hyprland.md](docs/hyprland.md) for window rules, the Waybar module and autostart. If the case pop-up
-only shows after connecting, see [docs/bluetooth.md](docs/bluetooth.md).
-
-```sh
-podstudio status          # JSON for Waybar
-podstudio toggle          # open or close the window
-podstudio popup           # show the battery pop-up
-podstudio cycle           # next noise control mode
-podstudio transparency    # or anc, adaptive, off
-podstudio chime left      # play a sound to find a bud
-```
-
-## Supported devices
-
-The app only shows what your model supports. Development happens on **AirPods Pro 3**. The
-others follow the documented protocol and need confirmation: please send a
-[device report](https://github.com/aleixbertranandreu/podstudio/issues/new/choose).
-
-| Family | Supported Models (`PID`) | Capabilities |
-|---|---|---|
-| **AirPods Pro** | Pro 1 (`0x200E`), Pro 2 Lightning (`0x2014`), Pro 2 USB-C (`0x2024`), **Pro 3 (`0x2027`)** | ANC, Transparency, Adaptive, Off Unlock (`0x34`), Conversation Awareness, Head Gestures, IMU Head Tracking, Custom Transparency, Case Battery |
-| **AirPods** | Gen 1 (`0x2002`), Gen 2 (`0x200F`), Gen 3 (`0x2013`), AirPods 4 (`0x2019`), **AirPods 4 ANC (`0x201B`)** | Ear Detection, Auto-Pause, Stem Controls, Head Tracking (Gen 3/4), Full ANC/Adaptive/Head Gestures on 4 ANC |
-| **AirPods Max** | Lightning (`0x200A`), **USB-C (`0x201F`)** | Single Battery, ANC / Transparency / Off, Digital Crown Direction (`0x1C`), Head Tracking IMU |
-| **Beats In-Ear** | Powerbeats³ (`0x2003`), BeatsX (`0x2005`), Powerbeats Pro (`0x200B`), Powerbeats (`0x200D`), Beats Flex (`0x2010`), Studio Buds (`0x2011`), **Beats Fit Pro (`0x2012`)**, Studio Buds+ (`0x2016`), Solo Buds (`0x2026`), **Powerbeats Pro 2 (`0x2028`)** | Model-specific ANC/Transparency, Adaptive (Powerbeats Pro 2), Ear Detection, Case Battery |
-| **Beats Over-Ear** | Solo³ (`0x2006`), Studio³ (`0x2009`), Solo Pro (`0x200C`), **Studio Pro (`0x2017`)**, **Solo 4 (`0x2025`)** | Single Battery, ANC/Transparency (ANC models), Head Tracking IMU (Studio Pro / Solo 4) |
-
-## Protocol
-
-<details>
-<summary>What PodStudio reads and writes, message by message</summary>
-
-PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP `PSM 0x1001`, and reads Apple Continuity BLE advertisements (`0x004C`, type `0x07`) without root:
-
-| Transport | Opcode / ID | Function |
-|---|---|---|
-| **L2CAP `0x1001`** | `0x0001` / `0x004D` / `0x000F` | Session handshake, H1/H2 extended feature flags, notification subscription |
-| **L2CAP `0x1001`** | `0x0004` | Real-time Left / Right / Case / Single battery levels & charging state (with closed-case `status=0x04` caching) |
-| **L2CAP `0x1001`** | `0x0006` | Optical in-ear detection (auto-pause and resume) |
-| **L2CAP `0x1001`** | `0x0009` (`0x0D`, `0x1A`, `0x1B`, `0x1C`, `0x1F`, `0x26`, `0x28`, `0x2E`, `0x34`, `0x36`, `0x38`) | Listening Mode, Cycle Mask, One-Bud ANC, Digital Crown, Chime Volume, Adaptive Volume, Conversation Awareness, Auto-ANC Strength, **Pro 3 Off-Mode Unlock (`0x34`)**, Head Gestures (`0x36`), Loud Sound Reduction (`0x38`), Stem Remapping (`0x16`/`0x17`) |
-| **L2CAP `0x1001`** | `0x0017` | **Live Head-Tracking IMU stream** (Yaw / Pitch / Roll + 6-DOF OpenTrack UDP bridge `127.0.0.1:4242`) |
-| **L2CAP `0x1001`** | `0x001A` | **On-chip device rename** (UTF-8 up to 64 bytes) |
-| **L2CAP `0x1001`** | `0x001D` | Hardware model number (`A3064`), real firmware version, serial & device metadata |
-| **L2CAP `0x1001`** | `0x004B` | Live Conversation Awareness voice activity alerts |
-| **L2CAP `0x1001`** | `0x0053` | Custom Transparency Amplification, Balance, Tone, Ambient NR & Conversation Boost |
-| **BLE `0x004C`** | Type `0x07` | Proximity Pairing broadcast (battery in steps of 10%, in-ear flags, lid counter) |
-
-</details>
-
-**About broadcasts.** Headphones announce their battery from a random address, so there's
-no way to check whose they are. PodStudio only accepts broadcasts from a model you've
-paired, close to your computer. Someone with the same model right next to you can still be
-mistaken for you while yours are disconnected.
 
 ## Building
 
@@ -148,6 +154,7 @@ npm run tauri dev
 | `crates/podstudio-cli` | The `podstudio` command |
 | `apps/desktop` | The app (Tauri and React) |
 | `art` | 3D models and scripts behind the pictures |
+| `site` | The website |
 | `drivers/windows-kmdf` | Experimental Windows driver |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the interface demo, the checks and what's most

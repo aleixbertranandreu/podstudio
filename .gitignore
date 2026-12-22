@@ -7,3 +7,5 @@ apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
 drivers/windows-kmdf/x64/
 drivers/windows-kmdf/packages/
+__pycache__/
+site/dist/
