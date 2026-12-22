@@ -9,7 +9,7 @@
 
 ### Your AirPods and Beats, at home on Linux.
 
-See the battery, switch noise control, and let the music pause when you take a bud out.<br>
+Battery, noise control, and a microphone that doesn't ruin your music.<br>
 A small app that lives in your tray. Free and open source, with no account and no telemetry.
 
 [**Try it in your browser**](https://aleixbertranandreu.github.io/podstudio/) &nbsp;·&nbsp; [**Install**](#install) &nbsp;·&nbsp; [What works](#what-works) &nbsp;·&nbsp; [Help out](CONTRIBUTING.md)
@@ -21,6 +21,8 @@ A small app that lives in your tray. Free and open source, with no account and n
 <br>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/modes-dark.svg"><img src="docs/readme/modes-light.svg" width="100%" alt="The app switching between Off, Cancellation, Transparency and Adaptive, and what each one does to the sound around you"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/mic-dark.svg"><img src="docs/readme/mic-light.svg" width="100%" alt="When the microphone turns on, usual Bluetooth drops to call quality. With PodStudio the music stays in stereo."></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/popup-dark.svg"><img src="docs/readme/popup-light.svg" width="49%" alt="A battery pop-up slides in when you open the case"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/ear-dark.svg"><img src="docs/readme/ear-light.svg" width="49%" alt="Music pauses when you take an earbud out and resumes when you put it back"></picture>
@@ -98,6 +100,7 @@ If the pop-up only shows after connecting, see [docs/bluetooth.md](docs/bluetoot
 | Noise control | ✓ | – |
 | Settings stored in the headphones | ✓ | – |
 | Equalizer | ✓ (WirePlumber 0.5+) | – |
+| Microphone in stereo (AirPods with the H2 chip) | ✓ (needs libfdk-aac) | – |
 | Codec, microphone choice and test | ✓ | – |
 | Head tracking, with OpenTrack output | ✓ | – |
 | Connect and disconnect from the app | ✓ | – |
@@ -106,6 +109,13 @@ Windows only lets kernel drivers open the channel that noise control needs, and 
 drivers signed by Microsoft. PodStudio doesn't ask you to turn off Secure Boot to get
 around that. There's an [experimental driver](drivers/windows-kmdf/README.md) for
 developers, not connected to the app yet.
+
+**Microphone in stereo:** over Bluetooth, using a headset's microphone normally drops
+your music to call quality. AirPods Pro 2 and 3 and AirPods 4 can also send it another way,
+and PodStudio offers it to every app as one more microphone. It's only on while something
+records. It needs `libfdk-aac`, which Fedora and Arch install with PipeWire; on Ubuntu it's
+`libfdk-aac2`, and on Debian that package is in `non-free`. Without it you get the usual call
+mode. So far it's only been tried on AirPods Pro 3.
 
 The interface follows your system's language: English, Spanish or Catalan.
 
@@ -163,7 +173,8 @@ needed.
 ## Credits
 
 The protocol work builds on the reverse engineering and documentation of
-[LibrePods](https://github.com/librepods-org/librepods).
+[LibrePods](https://github.com/librepods-org/librepods). The details of the stereo microphone come
+from [WPods](https://github.com/FPNDev/wpods) and [linpods](https://github.com/DriftDeV/linpods).
 
 The pictures are renders of [our own 3D models](art/README.md), not product photos.
 
