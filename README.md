@@ -43,6 +43,16 @@ A small app that lives in your tray. Free and open source, with no account and n
 Pair your headphones in your Bluetooth settings first. You need a 64-bit PC with BlueZ and
 PipeWire.
 
+```sh
+curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
+```
+
+[The script](site/install.sh) finds your distribution, installs the right package and the
+`podstudio` command, and updates them when you run it again. We've tried it on clean Ubuntu
+24.04, Debian 12, Fedora 43, Arch and openSUSE Tumbleweed.
+
+<details><summary>Install the package yourself</summary>
+
 **Fedora**
 
 ```sh
@@ -65,13 +75,17 @@ makepkg -si
 ```
 
 **Any other distribution:** the `.AppImage` in [Releases](https://github.com/aleixbertranandreu/podstudio/releases/latest).
-**Windows 10 and 11 (beta):** the `.msi` or `-setup.exe` there. They aren't signed, so
+
+</details>
+
+**Windows 10 and 11 (beta):** the `.msi` or `-setup.exe` in
+[Releases](https://github.com/aleixbertranandreu/podstudio/releases/latest). They aren't signed, so
 SmartScreen warns you.
 
 ### Waybar, Hyprland and scripts
 
-The `podstudio` command controls the running app. The Arch package includes it; elsewhere,
-add it with:
+The `podstudio` command controls the running app. The installer and the Arch
+package include it; with the other packages, add it with:
 
 ```sh
 curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
