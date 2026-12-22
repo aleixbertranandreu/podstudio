@@ -366,6 +366,7 @@ export function makeDemoSnapshot(
     config: {
       preferred_mac: active.mac,
       auto_pause: true,
+      pause_on_mic: true,
       auto_popup: true,
       ble_open_lid_popup: true,
       notifications: true,
@@ -682,6 +683,9 @@ export function usePodStudio() {
           break;
         case "set_auto_pause":
           next.config.auto_pause = Boolean(cmd.enabled);
+          break;
+        case "set_pause_on_mic":
+          next.config.pause_on_mic = Boolean(cmd.enabled);
           break;
         case "set_ble_open_lid_popup":
           next.config.ble_open_lid_popup = Boolean(cmd.enabled);

@@ -258,6 +258,9 @@ impl WindowsPodStudioService {
                 self.reply(ok.then_some(()).ok_or(Failure::AudioFailed))
             }
             DaemonCommand::SetTheme { theme } => self.update_config(|cfg| cfg.theme = theme),
+            DaemonCommand::SetPauseOnMic { enabled } => {
+                self.update_config(|cfg| cfg.pause_on_mic = enabled)
+            }
             DaemonCommand::SetAutoPause { enabled } => {
                 self.update_config(|cfg| cfg.auto_pause = enabled)
             }

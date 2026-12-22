@@ -113,9 +113,14 @@ developers, not connected to the app yet.
 **Microphone in stereo:** over Bluetooth, using a headset's microphone normally drops
 your music to call quality. AirPods Pro 2 and 3 and AirPods 4 can also send it another way,
 and PodStudio offers it to every app as one more microphone. It turns on when something
-records, and off two seconds after. If something is playing then, you'll hear a very short gap:
-without it, one earbud can go silent. The headphones may sound a bit worse while the
-microphone is on, though far from call mode. It needs `libfdk-aac`, which Fedora and Arch install with PipeWire; on Ubuntu it's
+records, and off two seconds after.
+
+Your music pauses while you record and starts again afterwards, because browsers remove the
+echo of what they play and can take part of your voice with it. You can turn that off in
+Settings and keep listening while you talk. The headphones may then sound a bit worse, though
+far from call mode, and you'll hear a very short gap when the microphone turns off.
+
+It needs `libfdk-aac`, which Fedora and Arch install with PipeWire; on Ubuntu it's
 `libfdk-aac2`, and on Debian that package is in `non-free`. Without it you get the usual call
 mode. So far it's only been tried on AirPods Pro 3.
 

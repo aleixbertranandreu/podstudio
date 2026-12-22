@@ -157,6 +157,15 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPo
               />
             </Row>
           )}
+          {audio.stereo_mic && (
+            <Row label={t.pauseOnMic} detail={t.pauseOnMicDetail}>
+              <Switch
+                label={t.pauseOnMic}
+                checked={config.pause_on_mic}
+                onChange={(enabled) => dispatch({ action: "set_pause_on_mic", enabled })}
+              />
+            </Row>
+          )}
           {features.controls && (
             <>
               {caps.has_stem_controls && (

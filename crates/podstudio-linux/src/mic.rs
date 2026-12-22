@@ -69,8 +69,14 @@ pub struct StereoMic {
 }
 
 impl StereoMic {
-    /// `send` writes to the headphones. `None` if the source can't be created.
-    pub fn start(mac: &str, name: &str, send: impl Fn(&[u8]) + Send + 'static) -> Option<Self> {
+    /// `send` writes to the headphones and `on_use` hears when the microphone turns on and off.
+    /// `None` if the source can't be created.
+    pub fn start(
+        mac: &str,
+        name: &str,
+        send: impl Fn(&[u8]) + Send + 'static,
+        on_use: impl Fn(bool) + Send + 'static,
+    ) -> Option<Self> {
         fdk()?;
         // About two seconds. If we ever fall that far behind, better to lose some.
         let (packets, rx) = mpsc::sync_channel(64);
@@ -81,7 +87,7 @@ impl StereoMic {
             let source = Source::new(&name);
             let _ = ready.send(source.is_ok());
             if let Ok(source) = source {
-                Feeder { mac, source, rx, send }.run();
+                Feeder { mac, source, rx, send, on_use }.run();
             }
         });
         is_ready.recv().unwrap_or(false).then_some(Self { packets })
@@ -102,14 +108,15 @@ pub fn is_available() -> bool {
     fdk().is_some()
 }
 
-struct Feeder<S: Fn(&[u8])> {
+struct Feeder<S: Fn(&[u8]), U: Fn(bool)> {
     mac: String,
     source: Source,
     rx: Receiver<Vec<u8>>,
     send: S,
+    on_use: U,
 }
 
-impl<S: Fn(&[u8])> Feeder<S> {
+impl<S: Fn(&[u8]), U: Fn(bool)> Feeder<S, U> {
     fn run(mut self) {
         loop {
             if !self.discard() {
@@ -117,9 +124,11 @@ impl<S: Fn(&[u8])> Feeder<S> {
             }
             if self.source.wait_for_reader(IDLE_TICK) {
                 (self.send)(&PKT_MIC_START);
+                (self.on_use)(true);
                 if !self.record_until_quiet() {
                     return;
                 }
+                (self.on_use)(false);
             }
             self.source.revive();
         }
@@ -653,7 +662,7 @@ mod tests {
             if pkt == PKT_MIC_START {
                 let _ = started.send(Instant::now());
             }
-        })
+        }, |_| {})
         .unwrap();
         let start = on_start.recv_timeout(Duration::from_secs(20)).unwrap();
         let mut rest = &dump[..];

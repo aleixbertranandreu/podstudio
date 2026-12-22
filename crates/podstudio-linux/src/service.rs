@@ -61,6 +61,9 @@ struct SharedState {
     lid_detector: OpenLidDetector,
     prev_in_ear_count: Option<u8>,
     paused_players: Vec<String>,
+    /// Paused because an app is using the microphone, and how many were in the ears then.
+    mic_paused: Vec<String>,
+    in_ear_on_mic: u8,
     prev_connected: bool,
     warned_low_bat: bool,
     /// Last battery seen per device this session: left, right, case.
@@ -108,6 +111,62 @@ impl SharedState {
         }
         self.audio = audio;
     }
+}
+
+impl SharedState {
+    /// What to play again now that the microphone is off.
+    fn take_mic_paused(&mut self) -> Vec<String> {
+        if self.aap_state.mic_in_use {
+            return Vec::new();
+        }
+        let players = std::mem::take(&mut self.mic_paused);
+        let st = &self.aap_state;
+        if self.cfg.auto_pause && st.ear_data_received && st.in_ear_count() < self.in_ear_on_mic {
+            // One came out meanwhile: when it's back in.
+            self.paused_players.extend(players);
+            return Vec::new();
+        }
+        players
+    }
+}
+
+/// Browsers cancel the echo of what they play, and take part of the voice with it.
+async fn pause_for_mic(shared: Arc<Mutex<SharedState>>) {
+    let playing = mpris::get_playing_players().await;
+    {
+        let mut s = shared.lock().unwrap();
+        if !s.aap_state.mic_in_use {
+            return;
+        }
+        for player in &playing {
+            if !s.mic_paused.contains(player) {
+                s.mic_paused.push(player.clone());
+            }
+        }
+    }
+    mpris::pause_players(&playing).await;
+}
+
+/// Waits for whatever is playing now, such as the voice message just recorded.
+async fn resume_after_mic(shared: Arc<Mutex<SharedState>>) {
+    for _ in 0..600 {
+        let playing = mpris::get_playing_players().await;
+        let players = {
+            let mut s = shared.lock().unwrap();
+            // Somebody already started these again: they're no longer ours.
+            s.mic_paused.retain(|p| !playing.contains(p));
+            if s.aap_state.mic_in_use || s.mic_paused.is_empty() {
+                return;
+            }
+            if playing.is_empty() { s.take_mic_paused() } else { Vec::new() }
+        };
+        if playing.is_empty() {
+            mpris::resume_players(&players).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    shared.lock().unwrap().mic_paused.clear();
 }
 
 pub struct LinuxPodStudioService {
@@ -244,6 +303,8 @@ impl LinuxPodStudioService {
             lid_detector: OpenLidDetector::new(-68, 8.0),
             prev_in_ear_count: None,
             paused_players: Vec::new(),
+            mic_paused: Vec::new(),
+            in_ear_on_mic: 0,
             prev_connected: false,
             warned_low_bat: false,
             last_battery: HashMap::new(),
@@ -525,6 +586,8 @@ impl LinuxPodStudioService {
         let mut to_resume: Vec<String> = Vec::new();
         let mut notify_low: Option<(String, u8)> = None;
         let mut popup = None;
+        let mut mic_started = false;
+        let mut mic_ended = false;
 
         {
             let mut s = self.shared.lock().unwrap();
@@ -550,10 +613,27 @@ impl LinuxPodStudioService {
                         to_pause = true;
                         before_pause = prev;
                     } else if now_count > prev && !s.paused_players.is_empty() {
-                        to_resume = std::mem::take(&mut s.paused_players);
+                        let players = std::mem::take(&mut s.paused_players);
+                        if st.mic_in_use {
+                            // Not over a recording: when it ends.
+                            s.mic_paused.extend(players);
+                        } else {
+                            to_resume = players;
+                        }
                     }
                 }
                 s.prev_in_ear_count = Some(now_count);
+            }
+
+            if st.mic_in_use && !s.aap_state.mic_in_use {
+                mic_started = s.cfg.pause_on_mic;
+                s.in_ear_on_mic = st.in_ear_count();
+            } else if !st.mic_in_use && s.aap_state.mic_in_use {
+                if !st.aap_connected {
+                    // They're gone: it would play on the speakers.
+                    s.mic_paused.clear();
+                }
+                mic_ended = !s.mic_paused.is_empty();
             }
 
             let threshold = s.cfg.low_battery_warn;
@@ -596,6 +676,12 @@ impl LinuxPodStudioService {
             let _ = self.events.send(PodStudioEvent::OpenLidPopup(ev));
         }
 
+        if mic_started {
+            self.rt_handle.spawn(pause_for_mic(self.shared.clone()));
+        }
+        if mic_ended {
+            self.rt_handle.spawn(resume_after_mic(self.shared.clone()));
+        }
         if to_pause {
             let shared = self.shared.clone();
             self.rt_handle.spawn(async move {
@@ -707,6 +793,7 @@ impl LinuxPodStudioService {
             s.popup_due_until = 0.0;
             s.prev_in_ear_count = None;
             s.paused_players.clear();
+            s.mic_paused.clear();
             s.audio = AudioStatus {
                 autoswitch_headset: autoswitch,
                 ..Default::default()
@@ -832,6 +919,7 @@ impl LinuxPodStudioService {
                     s.prev_in_ear_count = None;
                     s.prev_connected = false;
                     s.paused_players.clear();
+                    s.mic_paused.clear();
                     s.aap_state = AAPState::default();
                     config::save_config(&s.cfg);
                 }
@@ -967,6 +1055,9 @@ impl LinuxPodStudioService {
                 self.update_config(|cfg| cfg.eq = eq);
                 let ok = self.sync_eq().await;
                 self.reply(ok.then_some(()).ok_or(Failure::EqFailed))
+            }
+            DaemonCommand::SetPauseOnMic { enabled } => {
+                self.update_config(|cfg| cfg.pause_on_mic = enabled)
             }
             DaemonCommand::SetAutoPause { enabled } => {
                 self.update_config(|cfg| cfg.auto_pause = enabled)
@@ -1270,6 +1361,7 @@ impl LinuxPodStudioService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use podstudio_core::state::{EAR_IN_EAR, EAR_OUT_OF_EAR};
     use podstudio_core::{FormFactor, MODE_ANC, MODE_TRANSPARENCY};
     use std::os::fd::OwnedFd;
 
@@ -1458,6 +1550,32 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert!(shown[0].connected);
         assert_eq!(shown[0].case_bat.level, Some(40));
+    }
+
+    #[test]
+    fn music_comes_back_after_the_microphone_unless_an_earbud_is_out() {
+        let (_rt, svc) = service(true);
+        let ears = |secondary_ear, mic_in_use| AAPState {
+            aap_connected: true,
+            ear_data_received: true,
+            primary_ear: EAR_IN_EAR,
+            secondary_ear,
+            mic_in_use,
+            ..Default::default()
+        };
+        let mut s = svc.shared.lock().unwrap();
+        s.in_ear_on_mic = 2;
+        s.mic_paused = vec!["music".into()];
+
+        s.aap_state = ears(EAR_IN_EAR, true);
+        assert!(s.take_mic_paused().is_empty());
+        s.aap_state = ears(EAR_IN_EAR, false);
+        assert_eq!(s.take_mic_paused(), ["music"]);
+
+        s.mic_paused = vec!["music".into()];
+        s.aap_state = ears(EAR_OUT_OF_EAR, false);
+        assert!(s.take_mic_paused().is_empty());
+        assert_eq!(s.paused_players, ["music"]);
     }
 
     #[test]

@@ -194,6 +194,7 @@ export interface CommandResult {
 export interface AppConfig {
   preferred_mac: string;
   auto_pause: boolean;
+  pause_on_mic: boolean;
   auto_popup: boolean;
   ble_open_lid_popup: boolean;
   notifications: boolean;

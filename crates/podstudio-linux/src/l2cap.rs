@@ -223,6 +223,7 @@ impl L2capAapClient {
             if !std::mem::replace(&mut st.aap_connected, false) {
                 return;
             }
+            st.mic_in_use = false;
             st.clone()
         };
         (self.on_change)(snap);
@@ -589,11 +590,25 @@ impl Session {
 
         let mic = self.stereo_mic.as_deref().and_then(|name| {
             let (fd, log) = (fd.clone(), self.log.clone());
-            StereoMic::start(&self.mac, name, move |pkt| {
+            let send = move |pkt: &[u8]| {
                 if send_fd(fd.as_raw_fd(), pkt).is_ok() {
                     log.push("TX", pkt);
                 }
-            })
+            };
+            let (stop, state) = (self.stop.clone(), self.state.clone());
+            let on_change = self.on_change.clone();
+            let on_use = move |in_use: bool| {
+                let snap = {
+                    let mut st = state.lock().unwrap();
+                    if stop.load(Ordering::Relaxed) || !st.aap_connected {
+                        return;
+                    }
+                    st.mic_in_use = in_use;
+                    st.clone()
+                };
+                on_change(snap);
+            };
+            StereoMic::start(&self.mac, name, send, on_use)
         });
 
         let mut buf = [0u8; 2048];
@@ -641,6 +656,7 @@ impl Session {
             st.last_error = error;
             // The headphones forget the stream when the link drops.
             st.imu.enabled = false;
+            st.mic_in_use = false;
         });
     }
 

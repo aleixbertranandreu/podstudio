@@ -198,6 +198,9 @@ pub struct AppConfig {
     pub preferred_mac: String,
     #[serde(default = "default_true")]
     pub auto_pause: bool,
+    /// Pause what's playing while an app uses the headphones' microphone.
+    #[serde(default = "default_true")]
+    pub pause_on_mic: bool,
     #[serde(default = "default_true")]
     pub auto_popup: bool,
     #[serde(default = "default_true")]
@@ -235,6 +238,7 @@ impl Default for AppConfig {
         Self {
             preferred_mac: String::new(),
             auto_pause: true,
+            pause_on_mic: true,
             auto_popup: true,
             ble_open_lid_popup: true,
             notifications: true,
@@ -511,6 +515,8 @@ pub struct AAPState {
     pub loud_sound_reduction: Option<bool>,
     pub head_gestures: Option<bool>,
     pub mic_mode: Option<u8>,
+    /// An app is using the stereo microphone.
+    pub mic_in_use: bool,
     pub stem_left: StemAction,
     pub stem_right: StemAction,
     pub crown_direction: CrownDirection,
@@ -545,6 +551,7 @@ impl Default for AAPState {
             loud_sound_reduction: None,
             head_gestures: None,
             mic_mode: None,
+            mic_in_use: false,
             stem_left: StemAction::NoiseControl,
             stem_right: StemAction::NoiseControl,
             crown_direction: CrownDirection::FrontToBack,
@@ -656,6 +663,7 @@ pub enum DaemonCommand {
     SetEq { config: EqConfig },
     PlayFindMyChime { side: String },
     SetAutoPause { enabled: bool },
+    SetPauseOnMic { enabled: bool },
     SetNotifications { enabled: bool },
     SetAutoPopup { enabled: bool },
     SetBleOpenLidPopup { enabled: bool },
@@ -731,5 +739,6 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.theme, "light");
         assert!(!cfg.auto_pause);
+        assert!(cfg.pause_on_mic);
     }
 }
