@@ -18,7 +18,32 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x001D` | Hardware model number (`A3064`), real firmware version, serial & device metadata |
 | **L2CAP `0x1001`** | `0x004B` | Live Conversation Awareness voice activity alerts |
 | **L2CAP `0x1001`** | `0x0053` | Custom Transparency Amplification, Balance, Tone, Ambient NR & Conversation Boost |
+| **L2CAP `0x1001`** | `0x0058` | **Microphone while in stereo** (H2 chip): start, stop, and audio in 30 ms packets |
 | **BLE `0x004C`** | Type `0x07` | Proximity Pairing broadcast (battery in steps of 10%, in-ear flags, lid counter) |
+
+## Microphone
+
+Checked on AirPods Pro 3. After the start message, the headphones answer and send packets
+like this while there's something to hear, and nothing during silence:
+
+| Bytes | |
+|---|---|
+| 0–7 | `04 00 04 00 58 00 01 00` |
+| 8–21 | Lengths and a clock in milliseconds |
+| 22– | Usually four frames: time (`u32`, 1/24000 s, 180 apart), size (`u8`) and AAC-ELD data |
+
+Each frame decodes to 480 mono samples. The decoder has to be told 48 kHz
+(`AudioSpecificConfig` `F8 E6 30 00`), but the audio is 64 kHz: 7.5 ms per frame. The message
+bytes and that last detail were first published by [WPods](https://github.com/FPNDev/wpods)
+and [linpods](https://github.com/DriftDeV/linpods). No code from them is used here.
+
+With nothing playing for about two seconds, a quarter of the microphone packets are lost
+([measurements](https://github.com/superultrainc/pods/issues/88)), so play silence meanwhile.
+
+Sending the stop message while audio is playing sometimes leaves one earbud silent until the
+A2DP stream restarts ([several reports](https://github.com/FPNDev/wpods/issues/10), and seen
+on AirPods Pro 3 here). Send it while the stream is suspended. Waiting for that moment is an
+idea from [pods](https://github.com/superultrainc/pods).
 
 ## Models
 

@@ -1,5 +1,6 @@
 //! Volume, codec and microphone control through PipeWire (`pactl`, `wpctl`).
 
+use crate::mic::NODE as STEREO_MIC;
 use podstudio_core::{AudioStatus, CodecOption, Failure};
 use serde_json::Value;
 use std::process::Command;
@@ -144,7 +145,10 @@ pub fn get_audio_status(mac: &str) -> AudioStatus {
                 }
             }
             au.laptop_source_name = computer_mic(&sources, &def_src);
-            if au.source_name.is_empty() {
+            au.stereo_mic = sources
+                .iter()
+                .any(|s| s.get("name").and_then(Value::as_str) == Some(STEREO_MIC));
+            if au.source_name.is_empty() || def_src == STEREO_MIC {
                 for s in &sources {
                     let name = s.get("name").and_then(Value::as_str).unwrap_or("");
                     if name == def_src {
@@ -157,7 +161,7 @@ pub fn get_audio_status(mac: &str) -> AudioStatus {
         }
     }
 
-    au.mic_on_headphones = au.in_mic_profile();
+    au.mic_on_headphones = au.in_mic_profile() || (au.stereo_mic && def_src == STEREO_MIC);
     au
 }
 
@@ -169,7 +173,7 @@ fn computer_mic(sources: &[Value], default: &str) -> String {
         .iter()
         .filter(|s| {
             let n = name(s);
-            !n.starts_with("bluez") && !n.ends_with(".monitor") && !n.is_empty()
+            !n.starts_with("bluez") && n != STEREO_MIC && !n.ends_with(".monitor") && !n.is_empty()
         })
         .collect();
     let plugged = |s: &Value| {
@@ -240,6 +244,37 @@ pub fn toggle_source_mute(source_name: &str) -> bool {
     run_cmd("pactl", &["set-source-mute", source_name, "toggle"]).0 == 0
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Playback {
+    /// Something is playing, or was a few seconds ago.
+    Active,
+    Quiet,
+}
+
+/// The headphones' output and whether it's in use.
+pub fn headphone_output(mac: &str) -> Option<(String, Playback)> {
+    let (_, sinks) = run_cmd("pactl", &["list", "sinks", "short"]);
+    find_output(&sinks, mac)
+}
+
+fn find_output(sinks: &str, mac: &str) -> Option<(String, Playback)> {
+    let mac = mac.to_ascii_uppercase().replace(':', "_");
+    let line = sinks.lines().find(|l| l.contains("bluez_output") && l.contains(&mac))?;
+    let name = line.split('\t').nth(1)?.to_string();
+    // "IDLE" still has the Bluetooth stream open; the system closes it after a few seconds.
+    let quiet = line.trim_end().ends_with("SUSPENDED");
+    Some((name, if quiet { Playback::Quiet } else { Playback::Active }))
+}
+
+/// Closes the headphones' Bluetooth stream while `change` runs. Apps keep playing: they
+/// only hear a gap.
+pub fn with_output_paused(sink_name: &str, change: impl FnOnce()) {
+    run_cmd("pactl", &["suspend-sink", sink_name, "1"]);
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    change();
+    run_cmd("pactl", &["suspend-sink", sink_name, "0"]);
+}
+
 /// Headphones send their own, older volume just after a new stream opens. Set ours
 /// and correct it if it moves during the first second.
 fn hold_volume(sink_name: &str, pct: u8) {
@@ -292,7 +327,12 @@ fn wait_for(mac: &str, ready: impl Fn(&AudioStatus) -> bool) -> Option<AudioStat
     None
 }
 
-/// Switches to call mode, the only one where Bluetooth headphones have a microphone.
+/// The headphones' microphone, staying in stereo (or going back to it).
+pub fn use_stereo_mic(mac: &str, a2dp: Option<&str>) -> Result<(), Failure> {
+    use_computer_mic(mac, a2dp, Some(STEREO_MIC))
+}
+
+/// Switches to call mode, the only one where most Bluetooth headphones have a microphone.
 pub fn use_headphone_mic(mac: &str) -> Result<(), Failure> {
     let au = get_audio_status(mac);
     if !au.in_mic_profile() && !set_card_profile(&au.card_name, au.best_hfp_profile()) {
@@ -364,10 +404,24 @@ mod tests {
             src("alsa_input.internal", "availability unknown"),
             src("alsa_input.usb", "available"),
             src("bluez_input.X", "available"),
+            src(STEREO_MIC, "available"),
         ];
         assert_eq!(computer_mic(&all, "bluez_input.X"), "alsa_input.internal");
         assert_eq!(computer_mic(&all, "alsa_input.usb"), "alsa_input.usb", "keeps the user's choice");
         assert_eq!(computer_mic(&all[4..], "bluez_input.X"), "");
+    }
+
+    #[test]
+    fn knows_when_the_headphones_are_quiet() {
+        let list = |state: &str| {
+            format!("53\talsa_output.pci\tPipeWire\ts32le 2ch 48000Hz\tRUNNING\n\
+                     60\tbluez_output.AA_BB_CC_DD_EE_FF.1\tPipeWire\ts16le 2ch 48000Hz\t{state}\n")
+        };
+        let find = |state| find_output(&list(state), "aa:bb:cc:dd:ee:ff").unwrap();
+        assert_eq!(find("RUNNING"), ("bluez_output.AA_BB_CC_DD_EE_FF.1".into(), Playback::Active));
+        assert_eq!(find("IDLE").1, Playback::Active);
+        assert_eq!(find("SUSPENDED").1, Playback::Quiet);
+        assert_eq!(find_output(&list("RUNNING"), "00:00:00:00:00:00"), None);
     }
 
     #[test]

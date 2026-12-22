@@ -6,7 +6,8 @@ arch=('x86_64')
 url="https://github.com/aleixbertranandreu/podstudio"
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'libappindicator' 'bluez' 'pipewire' 'libpulse' 'wireplumber')
-optdepends=('pipewire-pulse: audio controls when PulseAudio is not used')
+optdepends=('pipewire-pulse: audio controls when PulseAudio is not used'
+            'libfdk-aac: AirPods microphone without leaving stereo')
 provides=('podstudio')
 conflicts=('podstudio')
 options=('!strip')

@@ -1,6 +1,6 @@
 //! Shared domain state, configuration, telemetry snapshots, and IPC commands for PodStudio v2.
 
-use crate::models::{
+use crate::models::{ChipFamily, 
     lookup_by_name, lookup_by_product_id_str, AppleModelSpec, DeviceCapabilities, FormFactor,
 };
 use serde::{Deserialize, Serialize};
@@ -198,6 +198,9 @@ pub struct AppConfig {
     pub preferred_mac: String,
     #[serde(default = "default_true")]
     pub auto_pause: bool,
+    /// Pause what's playing while an app uses the headphones' microphone.
+    #[serde(default = "default_true")]
+    pub pause_on_mic: bool,
     #[serde(default = "default_true")]
     pub auto_popup: bool,
     #[serde(default = "default_true")]
@@ -235,6 +238,7 @@ impl Default for AppConfig {
         Self {
             preferred_mac: String::new(),
             auto_pause: true,
+            pause_on_mic: true,
             auto_popup: true,
             ble_open_lid_popup: true,
             notifications: true,
@@ -270,6 +274,14 @@ pub struct BTDevice {
 }
 
 impl BTDevice {
+    /// AirPods with the H2 chip can send their microphone while they play in stereo.
+    pub fn has_stereo_mic(&self) -> bool {
+        let spec = lookup_by_product_id_str(&self.product_id)
+            .copied()
+            .unwrap_or_else(|| lookup_by_name(&self.name));
+        spec.chip == ChipFamily::H2 && spec.name.starts_with("AirPods")
+    }
+
     pub fn hydrate_capabilities(&mut self) {
         let spec: AppleModelSpec = lookup_by_product_id_str(&self.product_id)
             .copied()
@@ -336,6 +348,9 @@ pub struct AudioStatus {
     pub mic_muted: bool,
     pub laptop_source_name: String,
     pub autoswitch_headset: bool,
+    /// The headphones' microphone can be used without leaving stereo.
+    #[serde(default)]
+    pub stereo_mic: bool,
 }
 
 impl AudioStatus {
@@ -500,6 +515,8 @@ pub struct AAPState {
     pub loud_sound_reduction: Option<bool>,
     pub head_gestures: Option<bool>,
     pub mic_mode: Option<u8>,
+    /// An app is using the stereo microphone.
+    pub mic_in_use: bool,
     pub stem_left: StemAction,
     pub stem_right: StemAction,
     pub crown_direction: CrownDirection,
@@ -534,6 +551,7 @@ impl Default for AAPState {
             loud_sound_reduction: None,
             head_gestures: None,
             mic_mode: None,
+            mic_in_use: false,
             stem_left: StemAction::NoiseControl,
             stem_right: StemAction::NoiseControl,
             crown_direction: CrownDirection::FrontToBack,
@@ -645,6 +663,7 @@ pub enum DaemonCommand {
     SetEq { config: EqConfig },
     PlayFindMyChime { side: String },
     SetAutoPause { enabled: bool },
+    SetPauseOnMic { enabled: bool },
     SetNotifications { enabled: bool },
     SetAutoPopup { enabled: bool },
     SetBleOpenLidPopup { enabled: bool },
@@ -720,5 +739,6 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.theme, "light");
         assert!(!cfg.auto_pause);
+        assert!(cfg.pause_on_mic);
     }
 }

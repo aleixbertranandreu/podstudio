@@ -249,6 +249,46 @@ def equalizer(c):
     return svg("equalizer", W, H, "".join(body) + TITLE("An equalizer you can hear", "Runs in PipeWire, only on your headphones."), css, "Equalizer moving between presets", c)
 
 
+def mic(c):
+    """Turning the microphone on: call mode loses the music, PodStudio doesn't."""
+    T, w, h = 8, 1000, 330
+    on, off = 30, 92
+    fade = lambda name, before, after: (keys(name, "opacity", [(0, before), (on, before), (on + 3, after), (off, after), (off + 3, before), (100, before)])
+                                        + f".{name}{{animation:{name} {T}s linear infinite}}")
+    css = (keys("lost", "transform", [(0, "none"), (on, "none"), (on + 4, "scaleY(.05)"), (off, "scaleY(.05)"), (off + 4, "none"), (100, "none")])
+           + f".lost{{animation:lost {T}s ease infinite}}"
+           + keys("dull", "transform", [(0, "none"), (on, "none"), (on + 4, "scaleY(.42)"), (off, "scaleY(.42)"), (off + 4, "none"), (100, "none")])
+           + f".dull{{animation:dull {T}s ease infinite}}" + fade("idle", 1, 0) + fade("live", 0, 1)
+           + "@keyframes w{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}.w{animation:w 1.1s ease-in-out infinite}")
+    rnd = random.Random(11)
+    n, gap, x0 = 46, 11.2, 440
+
+    def lane(cy, colour, falls):
+        groups = {"dull": [], "lost": []}
+        for i in range(n):
+            size = (18 + 48 * abs(math.sin(i * .7 + 1)) * (.5 + .5 * rnd.random())) * (1 - .35 * i / n)
+            groups["dull" if i < 15 else "lost"].append(
+                f'<rect class="w" x="{i * gap:.1f}" y="{-size / 2:.1f}" width="5" height="{size:.1f}" rx="2.5" style="animation-delay:{-rnd.random() * 1.1:.2f}s"/>')
+        bars = "".join(f'<g class="{k if falls else ""}">{"".join(v)}</g>' for k, v in groups.items())
+        return f'<g transform="translate({x0} {cy})" fill="{colour}">{bars}</g>'
+
+    def label(y, name, usual, talking):
+        return (f'<text class="b" x="{x0}" y="{y}" font-size="14">{name}</text>'
+                f'<text class="e s idle" x="{x0 + n * gap - 6:.0f}" y="{y}" font-size="13">{usual}</text>'
+                f'<text class="e s live" x="{x0 + n * gap - 6:.0f}" y="{y}" font-size="13" opacity="0">{talking}</text>')
+
+    glyph = '<rect x="-7" y="-19" width="14" height="25" rx="7"/><path d="M-13 -2a13 13 0 0 0 26 0M0 11v8M-7 19h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>'
+    body = (f'<g transform="translate(76 92)"><circle r="40" fill="{c["fill"]}"/><g class="idle" fill="{c["fg2"]}" color="{c["fg2"]}">{glyph}</g>'
+            f'<g class="live" opacity="0"><circle r="40" fill="{c["accent"]}"/><g fill="#fff" color="#fff">{glyph}</g></g></g>'
+            f'<text class="b idle" x="134" y="98" font-size="15">Microphone off</text><text class="b live" x="134" y="98" font-size="15" opacity="0">You\'re talking</text>'
+            f'<text class="h" x="36" y="194" style="font-size:27px">Talk without losing</text><text class="h" x="36" y="226" style="font-size:27px">the sound</text>'
+            f'<text class="p" x="36" y="260" style="font-size:14.5px">The AirPods microphone, in every app,</text><text class="p" x="36" y="281" style="font-size:14.5px">while your music stays in stereo.</text>'
+            + label(54, "Usual Bluetooth", "Stereo", "Mono, call quality") + lane(104, c["wave"], True)
+            + f'<path d="M{x0} 168H{x0 + n * gap - 6:.0f}" stroke="{c["fill"]}" stroke-width="1.5"/>'
+            + label(204, "PodStudio", "Stereo", "Stereo") + lane(254, c["accent"], False))
+    return svg("mic", w, h, body, css, "When the microphone turns on, usual Bluetooth drops to call quality and PodStudio stays in stereo", c)
+
+
 def terminal(c):
     T = 9
     lines = [("podstudio anc", 6), ("podstudio chime left", 30), ("podstudio toggle", 56)]
@@ -291,7 +331,7 @@ def family(c):
 
 OUT.mkdir(parents=True, exist_ok=True)
 for theme, c in THEMES.items():
-    for f in (modes, popup, ear, equalizer, terminal, family):
+    for f in (modes, mic, popup, ear, equalizer, terminal, family):
         path = OUT / f"{f.__name__}-{theme}.svg"
         path.write_text(f(c))
         print(path.name, path.stat().st_size // 1024, "KB")

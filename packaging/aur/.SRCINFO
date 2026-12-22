@@ -13,6 +13,7 @@ pkgbase = podstudio-bin
 	depends = libpulse
 	depends = wireplumber
 	optdepends = pipewire-pulse: audio controls when PulseAudio is not used
+	optdepends = libfdk-aac: AirPods microphone without leaving stereo
 	provides = podstudio
 	conflicts = podstudio
 	options = !strip
