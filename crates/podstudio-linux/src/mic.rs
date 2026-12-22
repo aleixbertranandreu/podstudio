@@ -9,6 +9,9 @@
 //! that: the source reads from a pipe we keep full of silence, so the pipe drains exactly
 //! when a recording starts.
 //!
+//! While it's on we also play silence. With nothing playing for two seconds, the headphones
+//! lose about a quarter of what they hear.
+//!
 //! Turning it off is delicate. If something is playing at that moment, one earbud can go
 //! silent until the stream restarts. So we wait for a quiet moment, and if none comes we
 //! pause the stream for an instant.
@@ -132,7 +135,11 @@ impl<S: Fn(&[u8])> Feeder<S> {
     /// Serves recordings until there's a good moment to turn the microphone off.
     fn record_until_quiet(&mut self) -> bool {
         loop {
-            if !self.record() {
+            let silence = Silence::play(&self.mac);
+            let connected = self.record();
+            // It would keep the headphones from ever going quiet.
+            drop(silence);
+            if !connected {
                 return false;
             }
             self.source.renew();
@@ -212,6 +219,31 @@ impl<S: Fn(&[u8])> Feeder<S> {
                 return true;
             }
         }
+    }
+}
+
+/// Keeps the headphones' stream busy without a sound, until dropped.
+struct Silence(Child);
+
+impl Silence {
+    fn play(mac: &str) -> Option<Self> {
+        let (sink, _) = audio::headphone_output(mac)?;
+        let zeros = std::fs::File::open("/dev/zero").ok()?;
+        let mut cmd = Command::new("pacat");
+        cmd.args(["--playback", "--raw", "--format=s16le", "--rate=48000", "--channels=2"])
+            .args(["--latency-msec=100", "--client-name=PodStudio", "--stream-name=Microphone"])
+            .arg(format!("--device={sink}"))
+            .stdin(zeros)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        end_with_us(&mut cmd);
+        cmd.spawn().ok().map(Self)
+    }
+}
+
+impl Drop for Silence {
+    fn drop(&mut self) {
+        end(&mut self.0);
     }
 }
 
@@ -339,6 +371,16 @@ impl Drop for Source {
     }
 }
 
+/// The kernel ends the process when the thread that starts it does.
+fn end_with_us(cmd: &mut Command) {
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+}
+
 fn end(child: &mut Child) {
     unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
     let _ = child.wait();
@@ -377,12 +419,7 @@ fn spawn(config: &Path) -> io::Result<Child> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            Ok(())
-        });
-    }
+    end_with_us(&mut cmd);
     let mut child = cmd.spawn()?;
     // A bad config or an unreachable PipeWire ends the process right away.
     std::thread::sleep(Duration::from_millis(250));
