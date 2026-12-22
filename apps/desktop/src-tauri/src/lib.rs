@@ -353,6 +353,7 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             if hyprland::is_running() {
                 hyprland::leave_alone(POPUP_TITLE);
+                hyprland::keep_floating("PodStudio");
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.set_resizable(true);
                     let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
@@ -409,6 +410,7 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             if hyprland::is_running() {
                 hyprland::leave_alone(POPUP_TITLE);
+                hyprland::keep_floating("PodStudio");
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.set_resizable(true);
                     let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));

@@ -177,21 +177,34 @@ fn opened_case(dev: &BTDevice, st: &AAPState, now: f64) -> BleProximityEvent {
 }
 
 /// Right after connecting, AirPods sometimes refuse the stereo channel and BlueZ
-/// doesn't try again, which leaves them with call quality sound. Ask for it again.
+/// doesn't try again. That leaves them with call quality sound, or with no sound
+/// output at all. Ask for it again.
 async fn restore_stereo(mac: String, last_a2dp: Option<String>, audio_lock: Arc<tokio::sync::Mutex<()>>) {
-    for wait in [2, 3, 5] {
+    for (attempt, wait) in [2, 4, 6, 10].into_iter().enumerate() {
         tokio::time::sleep(Duration::from_secs(wait)).await;
         let _busy = audio_lock.lock().await;
-        if !lacks_stereo(&audio_status(&mac).await) || bluez::connect_stereo(&mac).await.is_err() {
+        // The output normally takes a few seconds to show up: give it time the first round.
+        let missing = |audio: &AudioStatus| lacks_stereo(audio) || (attempt > 0 && lacks_output(audio));
+        if !missing(&audio_status(&mac).await) {
             continue;
         }
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        if !lacks_stereo(&audio_status(&mac).await) {
-            let _ = keep_playing(tokio::task::spawn_blocking(move || {
-                audio::use_computer_mic(&mac, last_a2dp.as_deref(), None)
-            }))
-            .await;
+        // Asking for a channel connects the headphones: don't undo a disconnection.
+        if !bluez::list_paired_devices().await.iter().any(|d| d.mac == mac && d.connected) {
             return;
+        }
+        if bluez::connect_stereo(&mac).await.is_err() {
+            continue;
+        }
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let audio = audio_status(&mac).await;
+            if !lacks_stereo(&audio) && !lacks_output(&audio) {
+                let _ = keep_playing(tokio::task::spawn_blocking(move || {
+                    audio::use_computer_mic(&mac, last_a2dp.as_deref(), None)
+                }))
+                .await;
+                return;
+            }
         }
     }
 }
@@ -201,6 +214,11 @@ async fn audio_status(mac: &str) -> AudioStatus {
     tokio::task::spawn_blocking(move || audio::get_audio_status(&mac))
         .await
         .unwrap_or_default()
+}
+
+/// Connected, but the system has no sound card for them.
+fn lacks_output(audio: &AudioStatus) -> bool {
+    audio.card_name.is_empty()
 }
 
 /// Connected for calls only: there's a card, but no stereo codec to choose.
@@ -1469,8 +1487,9 @@ mod tests {
     #[test]
     fn notices_headphones_connected_without_stereo() {
         let mut audio = AudioStatus::default();
-        assert!(!lacks_stereo(&audio), "no card yet: nothing to repair");
+        assert!(lacks_output(&audio) && !lacks_stereo(&audio), "no card at all");
         audio.card_name = "bluez_card.X".into();
+        assert!(!lacks_output(&audio));
         audio.active_profile = "headset-head-unit".into();
         assert!(lacks_stereo(&audio));
         // Using the headphone microphone on purpose is fine.

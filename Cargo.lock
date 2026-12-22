@@ -308,7 +308,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "podstudio-cli"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "podstudio-core",
  "podstudio-linux",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-linux"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "futures-util",
  "libc",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-windows"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "podstudio-core",
  "serde",
