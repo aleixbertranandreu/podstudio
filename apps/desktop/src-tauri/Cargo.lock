@@ -2501,7 +2501,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-core"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-desktop"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "podstudio-core",
  "podstudio-linux",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-linux"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "futures-util",
  "libc",
@@ -2540,7 +2540,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-windows"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "podstudio-core",
  "serde",
