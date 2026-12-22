@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 fn socket() -> Option<PathBuf> {
@@ -44,25 +45,110 @@ pub fn is_mapped(title: &str) -> bool {
     })
 }
 
+/// How this Hyprland takes commands. It has changed twice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Dialect {
+    /// Up to 0.52: `windowrule float, title:…`.
+    Old,
+    /// 0.53 on: `windowrule match:title …, float on`.
+    Match,
+    /// The configuration is in Lua (0.55 on, and the only option in recent versions).
+    Lua,
+}
+
+/// Minor version, from Hyprland's `version` reply ("0.57.2" is 57).
+fn minor_version(reply: &str) -> Option<u32> {
+    let json: Value = serde_json::from_str(reply).ok()?;
+    let version = ["version", "tag"].iter().find_map(|k| json[*k].as_str().filter(|v| !v.is_empty()))?;
+    let mut parts = version.trim_start_matches('v').split('.');
+    match parts.next()?.parse::<u32>().ok()? {
+        0 => parts.next()?.parse().ok(),
+        _ => Some(u32::MAX),
+    }
+}
+
+fn dialect() -> Dialect {
+    static DIALECT: OnceLock<Dialect> = OnceLock::new();
+    *DIALECT.get_or_init(|| {
+        let minor = request("j/version").and_then(|r| minor_version(&r)).unwrap_or(0);
+        if minor >= 55 && eval("return true") {
+            Dialect::Lua
+        } else if minor >= 53 {
+            Dialect::Match
+        } else {
+            Dialect::Old
+        }
+    })
+}
+
+fn eval(lua: &str) -> bool {
+    request(&format!("eval {lua}")).is_some_and(|r| r.trim() == "ok")
+}
+
+/// Commands that make Hyprland add nothing of its own to the window titled `title`.
+fn bare_window_rules(dialect: Dialect, title: &str) -> String {
+    match dialect {
+        Dialect::Lua => format!(
+            "eval hl.window_rule({{ name = \"podstudio-popup\", match = {{ title = \"^({title})$\" }}, \
+             float = true, pin = true, no_anim = true, border_size = 0, no_shadow = true, \
+             no_blur = true, no_initial_focus = true, opacity = \"1 override 1 override\" }})"
+        ),
+        Dialect::Match => format!(
+            "keyword windowrule match:title ^({title})$, float on, pin on, no_anim on, \
+             border_size 0, no_shadow on, no_blur on, no_initial_focus on, \
+             opacity 1 override 1 override"
+        ),
+        Dialect::Old => {
+            let rules: String = [
+                "float",
+                "pin",
+                "noanim",
+                "noborder",
+                "noshadow",
+                "noblur",
+                "noinitialfocus",
+                "opacity 1 override 1 override",
+            ]
+            .iter()
+            .map(|r| format!("keyword windowrule {r}, title:^({title})$;"))
+            .collect();
+            format!("[[BATCH]]{rules}")
+        }
+    }
+}
+
+/// Command that makes the window titled `title` float instead of being tiled.
+fn float_rule(dialect: Dialect, title: &str) -> String {
+    match dialect {
+        Dialect::Lua => format!(
+            "eval hl.window_rule({{ name = \"podstudio-window\", match = {{ title = \"^({title})$\" }}, float = true }})"
+        ),
+        Dialect::Match => format!("keyword windowrule match:title ^({title})$, float on"),
+        Dialect::Old => format!("keyword windowrule float, title:^({title})$"),
+    }
+}
+
+/// Command that moves or resizes a window: `action` is "move" or "resize".
+fn place(dialect: Dialect, action: &str, x: f64, y: f64, address: &str) -> String {
+    match dialect {
+        Dialect::Lua => format!(
+            "eval hl.dispatch(hl.dsp.window.{action}({{ x = {x}, y = {y}, window = \"address:{address}\" }}))"
+        ),
+        _ => format!("dispatch {action}windowpixel exact {x} {y},address:{address}"),
+    }
+}
+
+/// The popover follows the size of its content, which a tiled window can't. Where it goes
+/// is up to the user's own rules.
+pub fn keep_floating(title: &str) {
+    let _ = request(&float_rule(dialect(), title));
+}
+
 /// Tells Hyprland to add nothing of its own to a window that draws everything itself:
 /// its animation, border and shadow would show around the transparent part. Lasts until
 /// the configuration is reloaded; docs/hyprland.md has the same rules.
 pub fn leave_alone(title: &str) {
-    let rules = [
-        "float",
-        "pin",
-        "noanim",
-        "noborder",
-        "noshadow",
-        "noblur",
-        "noinitialfocus",
-        "opacity 1 override 1 override",
-    ];
-    let rules: String = rules
-        .iter()
-        .map(|r| format!("keyword windowrule {r}, title:^({title})$;"))
-        .collect();
-    let _ = request(&format!("[[BATCH]]{rules}"));
+    let _ = request(&bare_window_rules(dialect(), title));
 }
 
 /// Moves this process's window to the bottom centre of its monitor, above any bar.
@@ -90,12 +176,7 @@ pub fn place_at_bottom(title: &str) -> bool {
     let x = num(&m["x"]) + (num(&m[mw]) / scale - num(&client["size"][0])) / 2.0;
     let y = num(&m["y"]) + num(&m[mh]) / scale - num(&m["reserved"][3]) - num(&client["size"][1]);
     let address = client["address"].as_str().unwrap_or_default();
-    request(&format!(
-        "dispatch movewindowpixel exact {} {},address:{address}",
-        x.round(),
-        y.round()
-    ))
-    .is_some()
+    request(&place(dialect(), "move", x.round(), y.round(), address)).is_some()
 }
 
 /// Resizes this process's window titled `title` to `w`×`h` logical pixels.
@@ -132,9 +213,39 @@ pub fn fit(title: &str, w: f64, h: f64) -> bool {
             }
         }
     }
+    let dialect = dialect();
     request(&format!(
-        "[[BATCH]]dispatch resizewindowpixel exact {w} {h},address:{address};\
-         dispatch movewindowpixel exact {x} {new_y},address:{address}"
+        "[[BATCH]]{};{}",
+        place(dialect, "resize", w, h, address),
+        place(dialect, "move", x, new_y, address)
     ))
     .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_version() {
+        assert_eq!(minor_version(r#"{"version":"0.51.1","tag":"v0.51.1"}"#), Some(51));
+        assert_eq!(minor_version(r#"{"tag":"v0.57.2"}"#), Some(57));
+        assert_eq!(minor_version(r#"{"version":"","tag":"v0.53.0-12-gabc"}"#), Some(53));
+        assert_eq!(minor_version("unknown request"), None);
+    }
+
+    #[test]
+    fn speaks_each_dialect() {
+        assert_eq!(
+            place(Dialect::Old, "move", 10.0, 20.0, "0xa"),
+            "dispatch movewindowpixel exact 10 20,address:0xa"
+        );
+        assert_eq!(
+            place(Dialect::Lua, "resize", 420.0, 400.0, "0xa"),
+            "eval hl.dispatch(hl.dsp.window.resize({ x = 420, y = 400, window = \"address:0xa\" }))"
+        );
+        assert!(bare_window_rules(Dialect::Match, "A").starts_with("keyword windowrule match:title ^(A)$, float on"));
+        assert_eq!(float_rule(Dialect::Old, "A"), "keyword windowrule float, title:^(A)$");
+        assert!(bare_window_rules(Dialect::Old, "A").contains("keyword windowrule noanim, title:^(A)$;"));
+    }
 }
