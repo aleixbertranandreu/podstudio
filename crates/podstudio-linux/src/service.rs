@@ -11,6 +11,7 @@ use crate::eq::{self, Equalizer};
 use crate::l2cap::{L2capAapClient, PacketLog};
 use crate::mic;
 use crate::mpris;
+use crate::system_battery;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::{
     AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo, BleProximityEvent, CachedBattery,
@@ -26,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 fn now_ts() -> f64 {
     SystemTime::now()
@@ -183,6 +184,7 @@ pub struct LinuxPodStudioService {
     mic_choice: AtomicU64,
     connecting: AtomicBool,
     events: broadcast::Sender<PodStudioEvent>,
+    system_battery: watch::Sender<system_battery::Level>,
     stop: Arc<AtomicBool>,
     rt_handle: tokio::runtime::Handle,
 }
@@ -327,6 +329,7 @@ impl LinuxPodStudioService {
             mic_choice: AtomicU64::new(0),
             connecting: AtomicBool::new(false),
             events,
+            system_battery: watch::Sender::new(None),
             stop: Arc::new(AtomicBool::new(false)),
             rt_handle,
         });
@@ -356,6 +359,8 @@ impl LinuxPodStudioService {
             })
             .await;
         });
+
+        rt_handle.spawn(system_battery::share(svc.system_battery.subscribe()));
 
         // Low-frequency audio-status heartbeat (keeps volume/sink synced if user adjusts OS mixer)
         let svc_hb = svc.clone();
@@ -502,6 +507,16 @@ impl LinuxPodStudioService {
 
     fn publish_state(&self) {
         let snap = self.snapshot();
+        let level = snap
+            .device
+            .as_ref()
+            .filter(|d| d.connected && snap.aap.aap_connected)
+            .and_then(|d| Some((d.mac.clone(), snap.aap.min_bud_battery()?)));
+        self.system_battery.send_if_modified(|now| {
+            let changed = *now != level;
+            *now = level;
+            changed
+        });
         let dir = config::runtime_dir();
         if fs::create_dir_all(&dir).is_ok() {
             if let Ok(json_str) = serde_json::to_string(&snap) {
