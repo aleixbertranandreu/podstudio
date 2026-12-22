@@ -10,150 +10,157 @@
 <link rel="icon" href="icon.png">
 <meta property="og:type" content="website">
 <meta property="og:title" content="PodStudio: AirPods and Beats on Linux">
-<meta property="og:description" content="Battery, noise control, ear detection and an equalizer in a small tray app. Free and open source.">
+<meta property="og:description" content="Battery, noise control, ear detection, an equalizer and the microphone without call quality. Free and open source.">
 <meta property="og:url" content="https://aleixbertranandreu.github.io/podstudio/">
 <meta property="og:image" content="https://aleixbertranandreu.github.io/podstudio/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<style>
-@font-face{font-family:Inter;src:url(inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1117);--ink:light-dark(#19191b,#f0f1f3);--soft:light-dark(#55565b,#a6abb3);--line:light-dark(#dfe1e5,#2a313b);--panel:light-dark(#f3f4f6,#161b22);--link:light-dark(#1a5fce,#7db0ff);--blue:#1d5fd6;--deep:#0c3c96}
-*{box-sizing:border-box;min-width:0}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-a{color:var(--link)}
-:focus-visible{outline:3px solid #7db0ff;outline-offset:3px}
-h1,h2,h3{line-height:1.08;letter-spacing:-.025em;margin:0;text-wrap:balance}
-h2{font-size:clamp(28px,4vw,42px)}
-h3{font-size:19px;letter-spacing:-.01em;line-height:1.3}
-p{margin:0}
-.wrap{max-width:1160px;margin:auto;padding-inline:max(5vw,16px)}
-.hero{background:linear-gradient(160deg,var(--blue),var(--deep));color:#fff}
-.hero a{color:#fff}
-nav{display:flex;align-items:center;gap:8px 26px;padding-block:18px;font-size:15px}
-nav a{text-decoration:none;padding-block:10px}
-nav a:hover{text-decoration:underline}
-nav b{margin-right:auto;font-size:18px;letter-spacing:-.02em}
-.top{display:grid;grid-template-columns:minmax(0,1fr) 408px;gap:40px;align-items:start;padding-block:24px 0}
-h1{font-size:clamp(40px,5.6vw,68px)}
-.top>:first-child{padding-block:clamp(16px,6vw,84px) 24px}
-.lead{font-size:clamp(18px,1.7vw,21px);margin-top:22px;max-width:31em;color:#e3ecff}
-.go{display:flex;flex-wrap:wrap;gap:12px;margin-top:32px}
-.go a{min-height:48px;padding:11px 22px;border-radius:10px;font-weight:600;text-decoration:none;border:1px solid #ffffff80}
-.go a:first-child{background:#fff;color:#0c3c96;border-color:#fff}
-.fine{font-size:15px;color:#cfdefd;margin-top:20px}
-.app{width:408px;margin-inline:auto}
-.app iframe{display:block;width:408px;height:644px;border:0;color-scheme:light dark}
-.app p{text-align:center;font-size:15px;color:#cfdefd}
-.band{padding-block:clamp(56px,8vw,104px)}
-.pics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:36px}
-.pics img{display:block;width:100%;height:auto}
-.wide{grid-column:1/-1}
-.alt{background:var(--panel)}
-.sub{color:var(--soft);margin-top:14px;max-width:44em}
-.ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 32px;margin-top:36px}
-.cmd{display:flex;margin-top:10px;background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-pre{margin:0;padding:14px 16px;overflow-x:auto;flex:1;font:14px/1.6 "JetBrains Mono",ui-monospace,monospace}
-.cmd button{font:600 14px Inter,system-ui,sans-serif;color:var(--link);background:none;border:0;border-left:1px solid var(--line);min-width:74px;cursor:pointer}
-.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:32px 64px}
-dl{margin:0}
-dt{font-weight:600;font-size:18px}
-dd{margin:6px 0 28px;color:var(--soft)}
-footer{border-top:1px solid var(--line);padding-block:32px;font-size:15px;color:var(--soft)}
-footer p+p{margin-top:8px}
-@media(max-width:920px){.top{grid-template-columns:minmax(0,1fr)}.two{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:700px){.pics,.ways{grid-template-columns:minmax(0,1fr)}nav{gap:18px}nav a.x{display:none}}
-@media(max-width:440px){.app{width:328px}.app iframe{transform:scale(.8);transform-origin:0 0;margin-bottom:-129px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-</style>
+<meta name="theme-color" content="#ff5426">
+<link rel="preload" href="archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" type="module"></script>
 </head>
 <body>
 <header class="hero">
-  <div class="wrap">
-    <nav><b>PodStudio</b><a class="x" href="#what">What it does</a><a href="#install">Install</a><a href="https://github.com/aleixbertranandreu/podstudio">GitHub</a></nav>
-    <div class="top">
-      <div>
-        <h1>Your AirPods and Beats, at home on Linux.</h1>
-        <p class="lead">Battery, noise control, and a microphone that doesn't ruin your music. A small app that lives in your tray.</p>
-        <div class="go"><a href="#install">Install</a><a href="https://github.com/aleixbertranandreu/podstudio">See the code</a></div>
-        <p class="fine">Free and open source. No account, no telemetry.</p>
-      </div>
-      <div class="app">
-        <p>The real interface, with sample data. Click around.</p>
-        <iframe src="demo/index.html?theme=auto" title="PodStudio's interface, with sample data"></iframe>
-      </div>
-    </div>
+  <nav>
+    <a class="name" href="#top">PodStudio</a>
+    <a class="x" href="#listen">What it does</a>
+    <a class="x" href="#models">Models</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/aleixbertranandreu/podstudio">GitHub</a>
+  </nav>
+  <div class="intro" id="top">
+    <h1>AirPods, <br>meet Linux.</h1>
+    <p>Open the case and see the battery. Take one out and the music waits. Record without the sound falling apart. PodStudio is a free, open source app for the Linux desktop.</p>
+    <div class="cmd" data-copy><code>curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh</code></div>
+    <p class="small"><a href="install.sh">Read the script first</a>, or <a href="#install">pick your package</a>.</p>
   </div>
+  <div class="stage">
+    <canvas id="case" width="1280" height="870" role="img" aria-label="A white charging case with two earbuds"></canvas>
+    <button id="lid" type="button" aria-pressed="false"><span>Open the case</span></button>
+    <noscript><img src="case/s23.webp" alt="An open charging case with two earbuds"></noscript>
+  </div>
+  <div id="popup"></div>
 </header>
 
 <main>
-<section class="band wrap" id="what">
-  <h2>The things you miss when you leave the iPhone</h2>
-  <div class="pics">
-    <picture class="wide"><source media="(prefers-color-scheme: dark)" srcset="img/mic-dark.svg"><img src="img/mic-light.svg" width="1000" height="330" alt="When the microphone turns on, usual Bluetooth drops to call quality. With PodStudio the music stays in stereo."></picture>
-    <picture><source media="(prefers-color-scheme: dark)" srcset="img/popup-dark.svg"><img src="img/popup-light.svg" width="490" height="328" alt="Open the case, see the battery. A pop-up slides in with the level of each bud and the case."></picture>
-    <picture><source media="(prefers-color-scheme: dark)" srcset="img/ear-dark.svg"><img src="img/ear-light.svg" width="490" height="328" alt="Music pauses when you take an earbud out and resumes when you put it back."></picture>
-    <picture><source media="(prefers-color-scheme: dark)" srcset="img/equalizer-dark.svg"><img src="img/equalizer-light.svg" width="490" height="328" loading="lazy" alt="A five-band equalizer that only touches your headphones."></picture>
-    <picture><source media="(prefers-color-scheme: dark)" srcset="img/terminal-dark.svg"><img src="img/terminal-light.svg" width="490" height="328" loading="lazy" alt="The podstudio command, for Waybar, shortcuts and scripts."></picture>
-    <picture class="wide"><source media="(prefers-color-scheme: dark)" srcset="img/family-dark.svg"><img src="img/family-light.svg" width="1000" height="300" loading="lazy" alt="AirPods, AirPods Pro, AirPods Max and Beats models."></picture>
+<section class="ear" id="listen">
+  <div class="text">
+    <h2>Take one out. The music waits.</h2>
+    <p>Turn your sound on, press play and click an earbud.</p>
+    <button class="play" type="button" data-play="Play some music" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg><span>Play some music</span></button>
+    <p id="ear-state" role="status">Both in. Click one to take it out.</p>
   </div>
+  <div class="ears">
+    <button class="bud" type="button" data-side="left" aria-pressed="false" aria-label="Take the left earbud out"><img src="bud.webp" alt="" width="628" height="900"></button>
+    <button class="bud right" type="button" data-side="right" aria-pressed="false" aria-label="Take the right earbud out"><img src="bud.webp" alt="" width="628" height="900"></button>
+  </div>
+  <canvas data-draw="tape" aria-hidden="true"></canvas>
 </section>
 
-<section class="band alt" id="install">
-  <div class="wrap">
-    <h2>Install</h2>
-    <p class="sub">Version 2.1.0, for 64-bit PCs with BlueZ and PipeWire. Pair your headphones in your Bluetooth settings first, then open PodStudio.</p>
-    <div class="ways">
-      <div><h3>Fedora</h3><div class="cmd"><pre>sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/PodStudio-2.1.0-1.x86_64.rpm</pre></div></div>
-      <div><h3>Debian and Ubuntu</h3><div class="cmd"><pre>curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/PodStudio_2.1.0_amd64.deb
-sudo apt install ./PodStudio_2.1.0_amd64.deb</pre></div></div>
-      <div><h3>Arch</h3><div class="cmd"><pre>git clone https://github.com/aleixbertranandreu/podstudio
+<section class="mic">
+  <div class="text">
+    <h2>What a microphone does to your music</h2>
+    <p>When an app uses a Bluetooth headset's microphone, everything you hear usually drops to call quality. AirPods can also send their voice another way, and PodStudio uses it. Press play and switch.</p>
+    <button class="play" type="button" data-play="Play some music" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg><span>Play some music</span></button>
+  </div>
+  <fieldset class="ways">
+    <legend class="hide">How the microphone is used</legend>
+    <label><input type="radio" name="way" id="way-call"><span><b>Usual Bluetooth</b>One channel. Nothing above 7 kHz.</span></label>
+    <label><input type="radio" name="way" id="way-pod" checked><span><b>PodStudio</b>Stereo. Everything still there.</span></label>
+    <canvas data-draw="bars" aria-hidden="true"></canvas>
+  </fieldset>
+  <p class="note">A simulation of call mode, made in your browser. In the app, your music pauses while you record unless you ask it not to. It needs AirPods Pro 2 or 3, or AirPods 4.</p>
+</section>
+
+<section class="eq">
+  <div class="text">
+    <h2>An equalizer you can hear</h2>
+    <p>Drag it. In the app it changes your headphones and nothing else.</p>
+    <button class="play" type="button" data-play="Play and drag" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg><span>Play and drag</span></button>
+  </div>
+  <div class="board">
+    <svg viewBox="0 0 1000 400" preserveAspectRatio="none" aria-hidden="true"><path id="eq-area"/><path id="eq-line"/></svg>
+    <div class="bands"><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="60 Hz"><output>0</output><span>60 Hz</span></label><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="230 Hz"><output>0</output><span>230 Hz</span></label><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="910 Hz"><output>0</output><span>910 Hz</span></label><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="3.6 kHz"><output>0</output><span>3.6 kHz</span></label><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="14 kHz"><output>0</output><span>14 kHz</span></label></div>
+  </div>
+  <div class="presets"><button type="button" data-preset="Flat">Flat</button><button type="button" data-preset="Bass boost">Bass boost</button><button type="button" data-preset="Vocal boost">Vocal boost</button><button type="button" data-preset="Late night">Late night</button></div>
+</section>
+
+<section class="whole">
+  <div class="text">
+    <h2>This is the app. All of it.</h2>
+    <p>It lives in your tray and opens when you want it. The one here is the real interface with sample data: change the mode, open the settings, rename the headphones.</p>
+    <p>For your keyboard and your bar there's a command, too:</p>
+    <dl class="cli">
+      <div><dt>podstudio cycle</dt><dd>next noise control mode</dd></div>
+      <div><dt>podstudio toggle</dt><dd>open or close the window</dd></div>
+      <div><dt>podstudio chime left</dt><dd>find the one under the sofa</dd></div>
+      <div><dt>podstudio status</dt><dd>JSON for Waybar</dd></div>
+    </dl>
+    <p><a href="https://github.com/aleixbertranandreu/podstudio/blob/main/docs/hyprland.md">Set it up on Hyprland and Waybar</a></p>
+  </div>
+  <iframe id="app" data-src="demo/index.html?theme=auto&lang=en" title="PodStudio's interface, with sample data"></iframe>
+</section>
+
+<section class="air">
+  <h2>Apple never documented this</h2>
+  <p>Noise control travels over a private Bluetooth channel. People took it apart byte by byte, and PodStudio builds on their work. Pick a mode and see what your headphones receive.</p>
+  <fieldset class="modes">
+    <legend class="hide">Noise control mode</legend>
+    <label><input type="radio" name="mode" value="01"><span>Off</span></label>
+    <label><input type="radio" name="mode" value="02" checked><span>Noise cancellation</span></label>
+    <label><input type="radio" name="mode" value="03"><span>Transparency</span></label>
+    <label><input type="radio" name="mode" value="04"><span>Adaptive</span></label>
+  </fieldset>
+  <div class="bytes">
+    <div><code>04 00 04 00</code><span>the header every message has</span></div>
+    <div><code>09 00</code><span>change a setting</span></div>
+    <div><code>0d</code><span>noise control</span></div>
+    <div class="hot"><code id="byte" aria-live="polite">02</code><span>the mode</span></div>
+    <div class="dim"><code>00 00 00</code><span>padding</span></div>
+  </div>
+  <p><a href="https://github.com/aleixbertranandreu/podstudio/blob/main/docs/protocol.md">Read the protocol notes</a>. Thanks to <a href="https://github.com/librepods-org/librepods">LibrePods</a>, <a href="https://github.com/FPNDev/wpods">WPods</a> and <a href="https://github.com/DriftDeV/linpods">linpods</a>.</p>
+</section>
+
+<section class="models" id="models">
+  <div class="text">
+    <h2>One pair tested. 25 to go.</h2>
+    <p>PodStudio is developed on AirPods Pro 3. The rest speak the same language, but nobody has confirmed them yet. <a href="https://github.com/aleixbertranandreu/podstudio/discussions/5">Tell us how yours does</a>, even if everything just works.</p>
+  </div>
+  <ul><li><img src="devices/airpods_pro-case.webp" alt="" loading="lazy"><h3>AirPods Pro</h3><p>AirPods Pro 3 <b>tested</b><br>AirPods Pro 2 (USB-C)<br>AirPods Pro 2 (Lightning)<br>AirPods Pro</p></li><li><img src="devices/airpods-bud.webp" alt="" loading="lazy"><h3>AirPods</h3><p>AirPods 4 (ANC)<br>AirPods 4<br>AirPods 3<br>AirPods 2<br>AirPods 1</p></li><li><img src="devices/airpods_max-single.webp" alt="" loading="lazy"><h3>AirPods Max</h3><p>USB-C<br>Lightning</p></li><li><img src="devices/beats_studio-single.webp" alt="" loading="lazy"><h3>Beats headphones</h3><p>Studio Pro<br>Studio³<br>Solo 4<br>Solo Pro<br>Solo³</p></li><li><img src="devices/beats_fit-bud.webp" alt="" loading="lazy"><h3>Beats earbuds</h3><p>Fit Pro<br>Studio Buds +<br>Studio Buds<br>Solo Buds</p></li><li><img src="devices/powerbeats_pro-bud.webp" alt="" loading="lazy"><h3>Powerbeats and neckbands</h3><p>Powerbeats Pro 2<br>Powerbeats Pro<br>Powerbeats<br>Powerbeats³<br>Beats Flex<br>BeatsX</p></li></ul>
+</section>
+
+<section class="install" id="install">
+  <h2>Install it</h2>
+  <div class="cmd big" data-copy><code>curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh</code></div>
+  <p>It finds your distribution, installs the right package and adds the <code>podstudio</code> command. Run it again to update. You need a 64-bit PC with BlueZ and PipeWire, and your headphones already paired.</p>
+  <div class="other">
+    <details><summary>Fedora</summary><div class="cmd" data-copy><code>sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/PodStudio-2.1.0-1.x86_64.rpm</code></div></details>
+    <details><summary>Debian and Ubuntu</summary><div class="cmd" data-copy><code>curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/PodStudio_2.1.0_amd64.deb
+sudo apt install ./PodStudio_2.1.0_amd64.deb</code></div></details>
+    <details><summary>Arch</summary><div class="cmd" data-copy><code>git clone https://github.com/aleixbertranandreu/podstudio
 cd podstudio/packaging/aur
-makepkg -si</pre></div></div>
-      <div><h3>Any other distribution</h3><div class="cmd"><pre>curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/PodStudio_2.1.0_amd64.AppImage
+makepkg -si</code></div></details>
+    <details><summary>Any other distribution</summary><div class="cmd" data-copy><code>curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/PodStudio_2.1.0_amd64.AppImage
 chmod +x PodStudio_2.1.0_amd64.AppImage
-./PodStudio_2.1.0_amd64.AppImage</pre></div></div>
-      <div><h3>The command, for Waybar and shortcuts</h3><div class="cmd"><pre>curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio</pre></div><p class="sub">The Arch package already includes it. <a href="https://github.com/aleixbertranandreu/podstudio/blob/main/docs/hyprland.md">Hyprland and Waybar setup</a></p></div>
-      <div><h3>Windows 10 and 11, beta</h3><p class="sub">Battery, volume and auto-pause, without noise control. It isn't signed and hasn't been tried on a real PC yet. <a href="https://github.com/aleixbertranandreu/podstudio/releases/latest">Get the installer</a></p></div>
-    </div>
+./PodStudio_2.1.0_amd64.AppImage</code></div></details>
+    <details><summary>Windows 10 and 11, beta</summary><p>Battery, volume and auto-pause, without noise control. It isn't signed and hasn't been tried on a real PC yet. <a href="https://github.com/aleixbertranandreu/podstudio/releases/latest">Get the installer</a></p></details>
   </div>
 </section>
 
-<section class="band wrap two">
-  <h2>Before you install</h2>
+<section class="ask">
+  <h2>Fair questions</h2>
   <dl>
-    <dt>Will it work with mine?</dt>
-    <dd>It's developed and tested on AirPods Pro 3. The other 25 models follow the same protocol but nobody has confirmed them yet. <a href="https://github.com/aleixbertranandreu/podstudio/discussions/5">Tell us how yours does</a>, even if everything works.</dd>
-    <dt>The pop-up only shows once they connect. Why?</dt>
-    <dd>Seeing a case nearby needs Bluetooth Low Energy, and some AirPods guides turn it off. <a href="https://github.com/aleixbertranandreu/podstudio/blob/main/docs/bluetooth.md">Here's how to turn it back on</a>.</dd>
-    <dt>How is it different from LibrePods?</dt>
-    <dd><a href="https://github.com/librepods-org/librepods">LibrePods</a> also covers Android and has hearing aid features, and its protocol research made this project possible. PodStudio concentrates on the Linux desktop: a small native-feeling app, an equalizer and a command for your bar.</dd>
-    <dt>What does it cost?</dt>
-    <dd>Nothing. It's MIT licensed and there's no paid version.</dd>
+    <div><dt>What does it cost?</dt><dd>Nothing. It's MIT licensed, there's no paid version, no account and no telemetry.</dd></div>
+    <div><dt>Who makes it?</dt><dd>Aleix Bertran, with AI help. All the code is <a href="https://github.com/aleixbertranandreu/podstudio">on GitHub</a>, along with what's been tested and what hasn't.</dd></div>
+    <div><dt>Are there others?</dt><dd>Yes, and they're good. <a href="https://github.com/librepods-org/librepods">LibrePods</a> also covers Android and has hearing aid features. <a href="https://github.com/superultrainc/pods">Pods</a> has panels for GNOME, KDE and Omarchy, and runs on ARM. PodStudio is one window that works on any desktop, with an equalizer and support for Beats.</dd></div>
+    <div><dt>The pop-up only shows once they connect. Why?</dt><dd>Seeing a case nearby needs Bluetooth Low Energy, and some AirPods guides turn it off. <a href="https://github.com/aleixbertranandreu/podstudio/blob/main/docs/bluetooth.md">Turn it back on</a>.</dd></div>
   </dl>
 </section>
 </main>
 
-<footer><div class="wrap">
-  <p><a href="https://github.com/aleixbertranandreu/podstudio">Source code</a> · <a href="https://github.com/aleixbertranandreu/podstudio/issues/new/choose">Report a problem</a> · <a href="https://github.com/aleixbertranandreu/podstudio/discussions">Discussions</a></p>
-  <p>Not affiliated with, or endorsed by, Apple or Beats. AirPods and Beats are trademarks of Apple Inc. The pictures are renders of our own 3D models.</p>
-</div></footer>
-<script>
-for (const box of document.querySelectorAll('.cmd')) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = 'Copy';
-  button.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(box.querySelector('pre').textContent);
-      button.textContent = 'Copied';
-    } catch {
-      getSelection().selectAllChildren(box.querySelector('pre'));
-      button.textContent = 'Selected';
-    }
-    setTimeout(() => (button.textContent = 'Copy'), 1800);
-  };
-  box.append(button);
-}
-</script>
+<footer>
+  <p><a href="https://github.com/aleixbertranandreu/podstudio">Source code</a> <a href="https://github.com/aleixbertranandreu/podstudio/issues/new/choose">Report a problem</a> <a href="https://github.com/aleixbertranandreu/podstudio/discussions">Discussions</a></p>
+  <p>Not affiliated with, or endorsed by, Apple or Beats. AirPods and Beats are trademarks of Apple Inc. The headphones on this page are our own 3D models, and the music was written in code for it.</p>
+</footer>
 </body>
 </html>
