@@ -128,7 +128,7 @@ pub async fn list_paired_devices() -> Vec<BTDevice> {
     devices
 }
 
-async fn find_device_path(conn: &Connection, mac: &str) -> Option<OwnedObjectPath> {
+pub(crate) async fn find_device_path(conn: &Connection, mac: &str) -> Option<OwnedObjectPath> {
     let target = mac.to_ascii_uppercase();
     let proxy = Proxy::new(
         conn,
