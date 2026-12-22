@@ -9,6 +9,7 @@ use crate::bluez::{self, BluezSignal, Scanner};
 use crate::config;
 use crate::eq::{self, Equalizer};
 use crate::l2cap::{L2capAapClient, PacketLog};
+use crate::mic;
 use crate::mpris;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::{
@@ -96,7 +97,8 @@ impl SharedState {
         if self.pending_mic.is_some() || self.pending_codec.is_some() {
             return;
         }
-        let from_headphones = audio.default_source.starts_with("bluez");
+        let from_headphones =
+            audio.default_source.starts_with("bluez") || audio.default_source == mic::NODE;
         if !audio.default_source.is_empty() && !from_headphones {
             self.last_mic = Some(audio.default_source.clone());
         }
@@ -671,7 +673,8 @@ impl LinuxPodStudioService {
                 {
                     let mut aap = self.aap.lock().unwrap();
                     if aap.mac() != Some(dev.mac.as_str()) {
-                        aap.start(&dev.mac, dev.capabilities.requires_off_mode_unlock);
+                        let stereo_mic = dev.has_stereo_mic().then(|| dev.display_name());
+                        aap.start(&dev.mac, dev.capabilities.requires_off_mode_unlock, stereo_mic);
                     }
                 }
                 self.sync_eq().await;
@@ -1039,14 +1042,20 @@ impl LinuxPodStudioService {
                     let a2dp = s.last_a2dp.get(&s.audio.card_name).cloned();
                     (a2dp, s.last_mic.clone())
                 };
-                if audio_status(&dev.mac).await.in_mic_profile() == headphones {
+                let now = audio_status(&dev.mac).await;
+                let stereo_mic = now.stereo_mic;
+                // In call mode with a better microphone to offer: change to that one.
+                let improvable = headphones && stereo_mic && now.in_mic_profile();
+                if now.mic_on_headphones == headphones && !improvable {
                     self.shared.lock().unwrap().pending_mic = None;
                     self.refresh_audio_only().await;
                     self.publish_state();
                     return self.reply(Ok(()));
                 }
                 let result = keep_playing(tokio::task::spawn_blocking(move || {
-                    if headphones {
+                    if headphones && stereo_mic {
+                        audio::use_stereo_mic(&dev.mac, a2dp.as_deref())
+                    } else if headphones {
                         audio::use_headphone_mic(&dev.mac)
                     } else {
                         audio::use_computer_mic(&dev.mac, a2dp.as_deref(), mic.as_deref())

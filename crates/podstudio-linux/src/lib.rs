@@ -15,6 +15,8 @@ pub mod eq;
 #[cfg(target_os = "linux")]
 pub mod l2cap;
 #[cfg(target_os = "linux")]
+pub mod mic;
+#[cfg(target_os = "linux")]
 pub mod mpris;
 #[cfg(target_os = "linux")]
 pub mod service;

@@ -277,7 +277,7 @@ function SoundCard({
                 </div>
               ) : (
                 <p className={cx("m-0 text-small", failed ? "text-bad" : "text-fg-2")}>
-                  {failed ? t.micFailed : t.micQuality}
+                  {failed ? t.micFailed : audio.stereo_mic ? t.micStereo : t.micQuality}
                 </p>
               )}
             </div>

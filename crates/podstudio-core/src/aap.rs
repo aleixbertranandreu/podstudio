@@ -38,6 +38,17 @@ pub const PKT_HEAD_TRACKING_STOP: [u8; 29] = [
     0x42, 0x0B, 0x08, 0x4E, 0x10, 0x02, 0x1A, 0x05, 0x01, 0x00, 0x00, 0x00, 0x00,
 ];
 
+/// Start sending the microphone over this channel (H2 headphones), leaving stereo sound alone.
+pub const PKT_MIC_START: [u8; 19] = [
+    0x04, 0x00, 0x04, 0x00, 0x58, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x01, 0x82, 0x00, 0x00, 0x00,
+    0x04, 0x96, 0x00,
+];
+
+/// Turn that microphone off.
+pub const PKT_MIC_STOP: [u8; 12] = [
+    0x04, 0x00, 0x04, 0x00, 0x58, 0x00, 0x00, 0x00, 0x02, 0x00, 0x03, 0x01,
+];
+
 // Opcodes (little-endian u16 at bytes 4..6)
 pub const OP_BATTERY: u16 = 0x0004;
 pub const OP_EAR_DETECTION: u16 = 0x0006;
@@ -47,6 +58,7 @@ pub const OP_RENAME: u16 = 0x001A;
 pub const OP_METADATA: u16 = 0x001D;
 pub const OP_CONVERSATION_ALERT: u16 = 0x004B;
 pub const OP_HEARING_ACCOMMODATION: u16 = 0x0053;
+pub const OP_MICROPHONE: u16 = 0x0058;
 
 // Control command identifiers (byte 6 when opcode == OP_CONTROL)
 pub const CMD_MIC_MODE: u8 = 0x01;
@@ -76,6 +88,28 @@ const BAT_SINGLE: u8 = 0x01;
 const BAT_RIGHT: u8 = 0x02;
 const BAT_LEFT: u8 = 0x04;
 const BAT_CASE: u8 = 0x08;
+
+/// Microphone audio, as opposed to the replies to start and stop.
+pub fn is_mic_audio(pkt: &[u8]) -> bool {
+    pkt.len() >= 8
+        && pkt[..4] == AAP_HEADER
+        && u16::from_le_bytes([pkt[4], pkt[5]]) == OP_MICROPHONE
+        && pkt[6..8] == [0x01, 0x00]
+}
+
+/// The AAC-ELD frames in a microphone packet, each with its time in 1/24000 s.
+/// Stops at the first one that doesn't fit.
+pub fn mic_frames(pkt: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
+    const HEADER: usize = 22;
+    let mut rest = if is_mic_audio(pkt) { pkt.get(HEADER..) } else { None }.unwrap_or_default();
+    std::iter::from_fn(move || {
+        let (head, tail) = rest.split_at_checked(5)?;
+        let len = usize::from(head[4]);
+        let (frame, next) = tail.split_at_checked(len).filter(|_| len > 0)?;
+        rest = next;
+        Some((u32::from_le_bytes([head[0], head[1], head[2], head[3]]), frame))
+    })
+}
 
 /// Build a standard 11-byte AAP control packet (`04 00 04 00 09 00 <ident> <val> 00 00 00`).
 pub fn build_control_packet(ident: u8, data1: u8) -> [u8; 11] {
@@ -405,6 +439,22 @@ pub fn next_cycle_mode(state: &AAPState) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_microphone_packets() {
+        let mut pkt = vec![0x04, 0x00, 0x04, 0x00, 0x58, 0x00, 0x01, 0x00];
+        pkt.resize(22, 0);
+        pkt.extend([0xD0, 0x02, 0, 0, 2, 0xAA, 0xBB]);
+        pkt.extend([0x84, 0x03, 0, 0, 1, 0xCC]);
+        let frames: Vec<_> = mic_frames(&pkt).collect();
+        assert_eq!(frames, [(720, &[0xAA, 0xBB][..]), (900, &[0xCC][..])]);
+
+        // Cut short, empty, or not audio at all.
+        assert_eq!(mic_frames(&pkt[..pkt.len() - 1]).count(), 1);
+        assert_eq!(mic_frames(&pkt[..10]).count(), 0);
+        assert_eq!(mic_frames(&PKT_MIC_START).count(), 0);
+        assert_eq!(mic_frames(&[]).count(), 0);
+    }
 
     #[test]
     fn test_battery_packet_closed_case() {

@@ -1,5 +1,6 @@
 //! Volume, codec and microphone control through PipeWire (`pactl`, `wpctl`).
 
+use crate::mic::NODE as STEREO_MIC;
 use podstudio_core::{AudioStatus, CodecOption, Failure};
 use serde_json::Value;
 use std::process::Command;
@@ -144,7 +145,10 @@ pub fn get_audio_status(mac: &str) -> AudioStatus {
                 }
             }
             au.laptop_source_name = computer_mic(&sources, &def_src);
-            if au.source_name.is_empty() {
+            au.stereo_mic = sources
+                .iter()
+                .any(|s| s.get("name").and_then(Value::as_str) == Some(STEREO_MIC));
+            if au.source_name.is_empty() || def_src == STEREO_MIC {
                 for s in &sources {
                     let name = s.get("name").and_then(Value::as_str).unwrap_or("");
                     if name == def_src {
@@ -157,7 +161,7 @@ pub fn get_audio_status(mac: &str) -> AudioStatus {
         }
     }
 
-    au.mic_on_headphones = au.in_mic_profile();
+    au.mic_on_headphones = au.in_mic_profile() || (au.stereo_mic && def_src == STEREO_MIC);
     au
 }
 
@@ -169,7 +173,7 @@ fn computer_mic(sources: &[Value], default: &str) -> String {
         .iter()
         .filter(|s| {
             let n = name(s);
-            !n.starts_with("bluez") && !n.ends_with(".monitor") && !n.is_empty()
+            !n.starts_with("bluez") && n != STEREO_MIC && !n.ends_with(".monitor") && !n.is_empty()
         })
         .collect();
     let plugged = |s: &Value| {
@@ -292,7 +296,12 @@ fn wait_for(mac: &str, ready: impl Fn(&AudioStatus) -> bool) -> Option<AudioStat
     None
 }
 
-/// Switches to call mode, the only one where Bluetooth headphones have a microphone.
+/// The headphones' microphone, staying in stereo (or going back to it).
+pub fn use_stereo_mic(mac: &str, a2dp: Option<&str>) -> Result<(), Failure> {
+    use_computer_mic(mac, a2dp, Some(STEREO_MIC))
+}
+
+/// Switches to call mode, the only one where most Bluetooth headphones have a microphone.
 pub fn use_headphone_mic(mac: &str) -> Result<(), Failure> {
     let au = get_audio_status(mac);
     if !au.in_mic_profile() && !set_card_profile(&au.card_name, au.best_hfp_profile()) {
@@ -364,6 +373,7 @@ mod tests {
             src("alsa_input.internal", "availability unknown"),
             src("alsa_input.usb", "available"),
             src("bluez_input.X", "available"),
+            src(STEREO_MIC, "available"),
         ];
         assert_eq!(computer_mic(&all, "bluez_input.X"), "alsa_input.internal");
         assert_eq!(computer_mic(&all, "alsa_input.usb"), "alsa_input.usb", "keeps the user's choice");

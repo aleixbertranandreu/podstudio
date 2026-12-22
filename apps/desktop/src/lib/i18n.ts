@@ -52,6 +52,7 @@ const en = {
   playing: "Playing back…",
   micFailed: "The test failed. Check that a microphone is connected.",
   micQuality: "Sound drops to call quality while this microphone is in use.",
+  micStereo: "Sound stays in stereo while you use this microphone.",
   otherOutput: "Sound is playing somewhere else",
   useDevice: (name: string) => `Use ${name}`,
 
@@ -196,6 +197,7 @@ const es: Strings = {
   playing: "Reproduciendo…",
   micFailed: "La prueba ha fallado. Comprueba que haya un micrófono conectado.",
   micQuality: "El sonido baja a calidad de llamada mientras usas este micrófono.",
+  micStereo: "El sonido sigue en estéreo mientras usas este micrófono.",
   otherOutput: "El sonido sale por otro dispositivo",
   useDevice: (name) => `Usar ${name}`,
 
@@ -338,6 +340,7 @@ const ca: Strings = {
   playing: "Reproduint…",
   micFailed: "La prova ha fallat. Comprova que hi hagi un micròfon connectat.",
   micQuality: "El so baixa a qualitat de trucada mentre uses aquest micròfon.",
+  micStereo: "El so continua en estèreo mentre uses aquest micròfon.",
   otherOutput: "El so surt per un altre dispositiu",
   useDevice: (name) => `Usa ${name}`,
 

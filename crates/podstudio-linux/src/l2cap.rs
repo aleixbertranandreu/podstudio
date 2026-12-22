@@ -8,6 +8,7 @@ use podstudio_core::aap::{
     CMD_LISTENING_MODE_CONFIGS, CMD_LOUD_SOUND_REDUCTION, CMD_MIC_MODE, CMD_ONE_BUD_ANC,
     CMD_STEM_HOLD_LEFT, CMD_STEM_HOLD_RIGHT, PKT_HEAD_TRACKING_START, PKT_HEAD_TRACKING_STOP,
 };
+use crate::mic::StereoMic;
 use podstudio_core::{
     AAPState, CrownDirection, CustomTransparencyConfig, OpenTrackBridge, StemAction, MODE_ADAPTIVE,
     MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
@@ -178,7 +179,8 @@ impl L2capAapClient {
         self.state.lock().unwrap().clone()
     }
 
-    pub fn start(&mut self, mac: &str, requires_off_unlock: bool) {
+    /// `stereo_mic` is the name for the headphones' microphone, if they can send it here.
+    pub fn start(&mut self, mac: &str, requires_off_unlock: bool, stereo_mic: Option<String>) {
         self.stop();
         let mac = mac.to_ascii_uppercase();
         self.active_mac = Some(mac.clone());
@@ -193,6 +195,7 @@ impl L2capAapClient {
         let session = Session {
             mac,
             requires_off_unlock,
+            stereo_mic,
             stop: self.stop_flag.clone(),
             state: self.state.clone(),
             link: self.link.clone(),
@@ -516,6 +519,7 @@ impl Drop for L2capAapClient {
 struct Session {
     mac: String,
     requires_off_unlock: bool,
+    stereo_mic: Option<String>,
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<AAPState>>,
     link: Link,
@@ -578,13 +582,26 @@ impl Session {
             thread::sleep(Duration::from_millis(delay_ms));
         }
 
+        let mic = self.stereo_mic.as_deref().and_then(|name| {
+            let (fd, log) = (fd.clone(), self.log.clone());
+            StereoMic::start(name, move |pkt| {
+                if send_fd(fd.as_raw_fd(), pkt).is_ok() {
+                    log.push("TX", pkt);
+                }
+            })
+        });
+
         let mut buf = [0u8; 2048];
         let mut last_imu: Option<Instant> = None;
         let mut error = String::new();
         while !self.stopped() {
             let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
             if n > 0 {
-                self.on_packet(&buf[..n as usize], &mut last_imu);
+                let pkt = &buf[..n as usize];
+                // What the microphone hears never reaches the log or the state.
+                if !mic.as_ref().is_some_and(|m| m.feed(pkt)) {
+                    self.on_packet(pkt, &mut last_imu);
+                }
                 continue;
             }
             if n == 0 {
@@ -654,6 +671,7 @@ impl L2capAapClient {
         let session = Session {
             mac: mac.into(),
             requires_off_unlock: false,
+            stereo_mic: None,
             stop: self.stop_flag.clone(),
             state: self.state.clone(),
             link: self.link.clone(),

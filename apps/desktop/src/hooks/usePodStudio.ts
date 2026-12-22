@@ -401,6 +401,7 @@ export function makeDemoSnapshot(
       mic_volume_pct: 84,
       mic_muted: false,
       laptop_source_name: "internal_mic",
+      stereo_mic: true,
       autoswitch_headset: false,
     },
     aap: {

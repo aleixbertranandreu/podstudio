@@ -116,6 +116,8 @@ export interface AudioStatus {
   mic_volume_pct: number;
   mic_muted: boolean;
   laptop_source_name: string;
+  /** The headphones' microphone works without leaving stereo. */
+  stereo_mic: boolean;
   autoswitch_headset: boolean;
 }
 
