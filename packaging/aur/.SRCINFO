@@ -1,6 +1,6 @@
 pkgbase = podstudio-bin
 	pkgdesc = Battery, noise control, ear detection and an equalizer for AirPods and Beats
-	pkgver = 2.0.0
+	pkgver = 2.0.1
 	pkgrel = 1
 	url = https://github.com/aleixbertranandreu/podstudio
 	arch = x86_64
@@ -16,11 +16,11 @@ pkgbase = podstudio-bin
 	provides = podstudio
 	conflicts = podstudio
 	options = !strip
-	source = podstudio-bin-2.0.0.deb::https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.0/PodStudio_2.0.0_amd64.deb
-	source = podstudio-bin-cli-2.0.0.tar.gz::https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.0/podstudio-cli-linux-x86_64.tar.gz
-	source = LICENSE-2.0.0::https://raw.githubusercontent.com/aleixbertranandreu/podstudio/v2.0.0/LICENSE
-	sha256sums = 092562436bbad7e7dd98539e0365b57f86f10ca78ded06285179550b5d1182b9
-	sha256sums = 55360ea5a9b94019cee18a873c49535bf5e3ed2919b62236f81164cc916f595b
+	source = podstudio-bin-2.0.1.deb::https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.1/PodStudio_2.0.1_amd64.deb
+	source = podstudio-bin-cli-2.0.1.tar.gz::https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.1/podstudio-cli-linux-x86_64.tar.gz
+	source = LICENSE-2.0.1::https://raw.githubusercontent.com/aleixbertranandreu/podstudio/v2.0.1/LICENSE
+	sha256sums = cc9f9a468bbfef825052f3a4ea54c8e03acfb88c91d28964bbdad4f4f1245f92
+	sha256sums = 979d3d5afe35f38e4ca8b3685fc09eded7767abaa26b287791c492c25e747e07
 	sha256sums = f3fb4b3ad2e75deac2a616ca3cdfb08739213f868fcfb013e71f60e66e5f48a5
 
 pkgname = podstudio-bin
