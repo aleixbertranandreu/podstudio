@@ -14,6 +14,7 @@
 4. `.github/workflows/release.yml` builds the installers (AppImage, `.deb`, `.rpm`, MSI,
    NSIS) and the `podstudio` CLI, and attaches them to a **draft** release. Check it,
    write the notes and publish it.
+5. Update the version in the install commands of `README.md` and `site/index.html`.
 
 ## Windows
 
