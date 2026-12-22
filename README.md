@@ -86,7 +86,7 @@ SmartScreen warns you.
 
 PodStudio also gives your headphones' battery to the system (BlueZ and UPower), so desktops
 that show the battery of Bluetooth devices show yours, with no extension to install. With two
-earbuds, it's the lower one. New since 2.1.0: it comes with the next release.
+earbuds, it's the lower one.
 
 ### Waybar, Hyprland and scripts
 
