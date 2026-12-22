@@ -46,14 +46,14 @@ PipeWire.
 **Fedora**
 
 ```sh
-sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.1/PodStudio-2.0.1-1.x86_64.rpm
+sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/PodStudio-2.1.0-1.x86_64.rpm
 ```
 
 **Debian and Ubuntu**
 
 ```sh
-curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.1/PodStudio_2.0.1_amd64.deb
-sudo apt install ./PodStudio_2.0.1_amd64.deb
+curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/PodStudio_2.1.0_amd64.deb
+sudo apt install ./PodStudio_2.1.0_amd64.deb
 ```
 
 **Arch**
@@ -74,7 +74,7 @@ The `podstudio` command controls the running app. The Arch package includes it; 
 add it with:
 
 ```sh
-curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v2.0.1/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
+curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v2.1.0/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
 ```
 
 ```sh
@@ -113,7 +113,8 @@ developers, not connected to the app yet.
 **Microphone in stereo:** over Bluetooth, using a headset's microphone normally drops
 your music to call quality. AirPods Pro 2 and 3 and AirPods 4 can also send it another way,
 and PodStudio offers it to every app as one more microphone. It turns on when something
-records, and off two seconds after.
+records, and off two seconds after. It takes about half a second to start, so wait a moment
+before you speak.
 
 Your music pauses while you record and starts again afterwards, because browsers remove the
 echo of what they play and can take part of your voice with it. You can turn that off in
