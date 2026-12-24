@@ -145,7 +145,7 @@ It needs `libfdk-aac`, which Fedora and Arch install with PipeWire; on Ubuntu it
 `libfdk-aac2`, and on Debian that package is in `non-free`. Without it you get the usual call
 mode. So far it's only been tried on AirPods Pro 3.
 
-The interface follows your system's language: English, Spanish or Catalan.
+The interface follows your system's language: English, Spanish, Catalan or Turkish.
 
 ## Does it work with mine?
 

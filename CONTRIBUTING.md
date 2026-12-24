@@ -22,7 +22,7 @@ these query parameters put it in any state:
 | --- | --- |
 | `device=` | `airpods`, `airpods_open`, `airpods_pro`, `airpods_max`, `beats_fit`, `beats_buds`, `beats_studio`, `beats_solo`, `beats_wired`, `powerbeats_pro` |
 | `theme=` | `light`, `dark` |
-| `lang=` | `en`, `es`, `ca` |
+| `lang=` | `en`, `es`, `ca`, `tr` |
 | `view=` | `settings`, `press`, `eq`, `diagnostics` |
 | State | `connected=0`, `devices=0`, `link=opening`, `link=failed`, `mic=headphones`, `other_output=1`, `platform=windows` |
 
