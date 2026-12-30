@@ -71,7 +71,7 @@ pub async fn transparency(mac: &str, new: Option<Transparency>) -> Result<Transp
     }
     let mac = mac.to_string();
     tokio::task::spawn_blocking(move || {
-        connect_psm(&mac, ATT_PSM).and_then(|fd| exchange(&fd, new.as_ref()))
+        connect_psm(&mac, ATT_PSM, None).and_then(|fd| exchange(&fd, new.as_ref()))
     })
     .await
     .ok()

@@ -10,7 +10,7 @@ use podstudio_core::aap::{
     PKT_REQUEST_NOTIFICATIONS,
 };
 use crate::mic::StereoMic;
-use podstudio_core::heart;
+use podstudio_core::heart::{self, Ready};
 use podstudio_core::sharing::{Activity, Address, Turns};
 use podstudio_core::proximity::{self, ProximityKeys};
 use podstudio_core::{
@@ -76,11 +76,55 @@ fn set_socket_timeout(fd: libc::c_int, secs: i64) {
     }
 }
 
-fn connect_l2cap(mac: &str) -> io::Result<OwnedFd> {
-    connect_psm(mac, AAP_PSM)
+fn ready_to_measure(st: &AAPState) -> Ready {
+    match st.in_ear_count() {
+        0 => Ready::NotWorn,
+        _ if st.sharing.busy => Ready::InUse,
+        _ => Ready::Yes,
+    }
 }
 
-pub(crate) fn connect_psm(mac: &str, psm: u16) -> io::Result<OwnedFd> {
+fn connect_l2cap(mac: &str) -> io::Result<OwnedFd> {
+    connect_psm(mac, AAP_PSM, Some(AAP_ROOM))
+}
+
+/// The longest message taken from the headphones. They leave out the sensors that take more
+/// to describe, and the heart rate one takes over 900 bytes: Linux takes 672 by default.
+const AAP_ROOM: u16 = 2048;
+
+/// `struct l2cap_options` in the kernel.
+#[repr(C)]
+#[derive(Default)]
+struct L2capOptions {
+    omtu: u16,
+    imtu: u16,
+    flush_to: u16,
+    mode: u8,
+    fcs: u8,
+    max_tx: u8,
+    txwin_size: u16,
+}
+
+/// Call it before connecting.
+fn set_room(fd: libc::c_int, room: u16) -> io::Result<()> {
+    const SOL_L2CAP: libc::c_int = 6;
+    const L2CAP_OPTIONS: libc::c_int = 1;
+    let mut options = L2capOptions::default();
+    let mut len = std::mem::size_of::<L2capOptions>() as libc::socklen_t;
+    let at = (&mut options as *mut L2capOptions).cast::<libc::c_void>();
+    if unsafe { libc::getsockopt(fd, SOL_L2CAP, L2CAP_OPTIONS, at, &mut len) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    options.imtu = room;
+    let at = (&options as *const L2capOptions).cast::<libc::c_void>();
+    if unsafe { libc::setsockopt(fd, SOL_L2CAP, L2CAP_OPTIONS, at, len) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// `room` is the longest message to take, if the usual one won't do.
+pub(crate) fn connect_psm(mac: &str, psm: u16, room: Option<u16>) -> io::Result<OwnedFd> {
     let bdaddr = parse_bdaddr(mac)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid Bluetooth MAC"))?;
     let raw_fd = unsafe { libc::socket(libc::AF_BLUETOOTH, libc::SOCK_SEQPACKET, 0) };
@@ -89,6 +133,10 @@ pub(crate) fn connect_psm(mac: &str, psm: u16) -> io::Result<OwnedFd> {
     }
     let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
     set_socket_timeout(fd.as_raw_fd(), 4);
+    if let Some(Err(err)) = room.map(|room| set_room(fd.as_raw_fd(), room)) {
+        // Everything but the heart rate works without it.
+        eprintln!("[aap] longer messages: {err}");
+    }
 
     let addr = SockAddrL2 {
         l2_family: libc::AF_BLUETOOTH as libc::sa_family_t,
@@ -270,7 +318,7 @@ impl L2capAapClient {
 
     pub fn stop(&mut self) {
         // The headphones would go on measuring for the next device.
-        for pkt in self.heart.lock().unwrap().set(false, false, now_ts()) {
+        for pkt in self.heart.lock().unwrap().set(false, Ready::Yes, now_ts()) {
             self.send_raw(&pkt);
         }
         self.stop_flag.store(true, Ordering::Relaxed);
@@ -520,11 +568,14 @@ impl L2capAapClient {
         if self.link.lock().unwrap().is_none() {
             return false;
         }
-        let worn = self.state.lock().unwrap().in_ear_count() > 0;
-        let (send, view) = {
+        let ready = ready_to_measure(&self.state.lock().unwrap());
+        let (mut send, view) = {
             let mut heart = self.heart.lock().unwrap();
-            (heart.set(on, worn, now_ts()), heart.view().clone())
+            (heart.set(on, ready, now_ts()), heart.view().clone())
         };
+        if on && !send.is_empty() {
+            send.splice(..0, self.turns.lock().unwrap().claim());
+        }
         let ok = send.iter().all(|pkt| self.send_raw(pkt));
         self.state.lock().unwrap().heart = view;
         self.report();
@@ -679,7 +730,7 @@ impl Session {
             StereoMic::start(&self.mac, name, send, on_use)
         });
 
-        let mut buf = [0u8; 2048];
+        let mut buf = [0u8; AAP_ROOM as usize];
         // Right after connecting they sometimes ignore the subscription. Without it there's
         // no battery and no ear detection until the next connection.
         let mut subscribed = false;
@@ -754,13 +805,19 @@ impl Session {
 
     /// Moves the heart rate along, with a packet or without. True if the packet was only that.
     fn beat(&self, fd: &OwnedFd, pkt: Option<&[u8]>) -> bool {
-        let worn = self.state.lock().unwrap().in_ear_count() > 0;
+        let ready = ready_to_measure(&self.state.lock().unwrap());
         let (send, view) = {
             let mut heart = self.heart.lock().unwrap();
-            let send = match pkt {
+            let mut send = match pkt {
                 Some(pkt) => heart.packet(pkt, now_ts()),
-                None => Some(heart.tick(worn, now_ts())),
+                None => Some(heart.tick(ready, now_ts())),
             };
+            // They only measure for the device that has them.
+            if ready == Ready::Yes && heart.is_wanted() {
+                if let Some(send) = send.as_mut().filter(|s| !s.is_empty()) {
+                    send.splice(..0, self.turns.lock().unwrap().claim());
+                }
+            }
             (send, heart.view().clone())
         };
         let mine = send.is_some();
@@ -862,6 +919,53 @@ impl L2capAapClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Close PodStudio, put them on and give their address in `PS_MAC`. It never
+    /// writes a reading.
+    #[test]
+    #[ignore = "needs headphones with the sensor, in your ears"]
+    fn measures_with_real_headphones() {
+        let mac = std::env::var("PS_MAC").expect("PS_MAC");
+        let mut client = L2capAapClient::new(Arc::new(|_| {}), Arc::new(|_, _| {}), PacketLog::default());
+        client.start(&mac, false, None);
+        let start = Instant::now();
+        let wait = |what: &str, secs: u64, ready: &dyn Fn(&AAPState) -> bool| {
+            let since = Instant::now();
+            while !ready(&client.state()) {
+                let status = client.state().heart.status;
+                assert!(since.elapsed() < Duration::from_secs(secs), "{what}: {status:?}");
+                thread::sleep(Duration::from_millis(50));
+            }
+            eprintln!("{:5.1} s  {what}", start.elapsed().as_secs_f32());
+        };
+        wait("worn", 10, &|st| st.in_ear_count() > 0);
+        for _ in 0..2 {
+            assert!(client.set_heart_rate(true));
+            wait("live", 25, &|st| st.heart.status == heart::HeartStatus::Live);
+            thread::sleep(Duration::from_secs(5));
+            assert!(client.state().heart.bpm.is_some());
+            assert!(client.set_heart_rate(false));
+            thread::sleep(Duration::from_secs(1));
+            assert!(!client.state().imu.enabled, "taken for head tracking");
+        }
+        client.stop();
+    }
+
+    #[test]
+    fn takes_messages_long_enough_for_the_heart_rate_sensor() {
+        assert_eq!(std::mem::size_of::<L2capOptions>(), 12);
+        let fd = unsafe { libc::socket(libc::AF_BLUETOOTH, libc::SOCK_SEQPACKET, 0) };
+        if fd < 0 {
+            return; // No Bluetooth in this kernel.
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        set_room(fd.as_raw_fd(), AAP_ROOM).unwrap();
+        let mut options = L2capOptions::default();
+        let mut len = 12;
+        let at = (&mut options as *mut L2capOptions).cast::<libc::c_void>();
+        assert_eq!(unsafe { libc::getsockopt(fd.as_raw_fd(), 6, 1, at, &mut len) }, 0);
+        assert_eq!(options.imtu, AAP_ROOM);
+    }
 
     /// Subscriptions received by headphones that answer the `answer_at`th one, or never.
     fn subscriptions(answer_at: usize, wait: Duration) -> usize {

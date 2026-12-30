@@ -2,8 +2,8 @@
 //!
 //! Their sensors share a channel with head tracking. Each has a number, which changes with the
 //! firmware, so PodStudio asks for the list and looks the heart rate one up. The messages are
-//! Protocol Buffers. Facts about them come from the work of autopods and of Linux Client for
-//! AirPods Pro; see docs/protocol.md.
+//! Protocol Buffers. Facts about them come from the work of autopods, of Linux Client for
+//! AirPods Pro and of LibrePods; see docs/protocol.md.
 //!
 //! Readings are only kept in memory, and only while the user is measuring.
 
@@ -42,9 +42,18 @@ pub enum HeartStatus {
     NotWorn,
     /// The sensor can't find a pulse for now.
     NoReading,
-    /// They don't offer the sensor to this computer. Not every firmware does, and they only
-    /// show their sensors to the device whose turn it is.
+    /// Another device is using them, and they only measure for the one that is.
+    InUse,
+    /// They don't offer the sensor to this computer.
     Unavailable,
+}
+
+/// Whether the headphones can measure now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ready {
+    Yes,
+    NotWorn,
+    InUse,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -131,10 +140,14 @@ fn parse(pkt: &[u8], sensor: Option<u8>) -> Option<Event> {
             return Some(Event::Sensor(id));
         }
         if field == MEASURED && Some(id) == sensor {
-            // Eighteen bytes: 1, beats per minute, how sure, a counter and a time.
-            let report = payload.filter(|p| p.len() == 18 && p[0] == 1)?;
-            let good = report[2] >= SURE && (30..=220).contains(&report[1]);
-            return Some(if good { Event::Reading(report[1]) } else { Event::Unsure });
+            // Eighteen bytes: 1, beats per minute, how sure, a counter and a time. A longer
+            // one follows when it stops.
+            return Some(match payload? {
+                [1, bpm @ 30..=220, sure, rest @ ..] if *sure >= SURE && rest.len() == 15 => {
+                    Event::Reading(*bpm)
+                }
+                _ => Event::Unsure,
+            });
         }
     }
     None
@@ -170,6 +183,8 @@ pub struct Monitor {
     wanted: bool,
     allowed: Option<bool>,
     sensor: Option<u8>,
+    /// The number is known from the current list.
+    found: bool,
     running: bool,
     seq: u8,
     /// When something was last asked for, or surely read.
@@ -186,8 +201,12 @@ impl Monitor {
         &self.view
     }
 
+    pub fn is_wanted(&self) -> bool {
+        self.wanted
+    }
+
     /// The user starts or stops measuring. Returns what to send.
-    pub fn set(&mut self, on: bool, worn: bool, now: f64) -> Vec<Vec<u8>> {
+    pub fn set(&mut self, on: bool, ready: Ready, now: f64) -> Vec<Vec<u8>> {
         if on == self.wanted {
             return Vec::new();
         }
@@ -204,8 +223,12 @@ impl Monitor {
             out.push(crate::aap::build_control_packet(CMD_ALLOWED, 1).to_vec());
         }
         self.since = 0.0;
-        out.extend(self.tick(worn, now));
+        out.extend(self.tick(ready, now));
         out
+    }
+
+    fn is_waiting(&self) -> bool {
+        matches!(self.view.status, HeartStatus::NotWorn | HeartStatus::InUse)
     }
 
     fn stop(&mut self) -> Vec<Vec<u8>> {
@@ -220,17 +243,24 @@ impl Monitor {
         command(sensor, self.seq, on)
     }
 
-    /// Call it now and then, and when an earbud goes in or out. Returns what to send.
-    pub fn tick(&mut self, worn: bool, now: f64) -> Vec<Vec<u8>> {
+    /// Call it now and then, and when `ready` changes. Returns what to send.
+    pub fn tick(&mut self, ready: Ready, now: f64) -> Vec<Vec<u8>> {
         if !self.wanted {
             return Vec::new();
         }
         self.advance(now);
-        if !worn {
-            (self.view.status, self.view.bpm, self.since) = (HeartStatus::NotWorn, None, 0.0);
+        let waiting = match ready {
+            Ready::Yes => None,
+            Ready::NotWorn => Some(HeartStatus::NotWorn),
+            Ready::InUse => Some(HeartStatus::InUse),
+        };
+        if let Some(why) = waiting {
+            (self.view.status, self.view.bpm, self.since) = (why, None, 0.0);
+            // They list their sensors again for whoever uses them next.
+            self.found &= ready != Ready::InUse;
             return self.stop();
         }
-        if self.view.status == HeartStatus::NotWorn {
+        if self.is_waiting() {
             self.view.status = HeartStatus::Measuring;
         }
         if self.since > 0.0 && now - self.since < PATIENCE {
@@ -239,16 +269,13 @@ impl Monitor {
         let mut out = Vec::new();
         if self.since > 0.0 {
             // Start over: the sensor may have another number by now.
-            let why = match self.sensor {
-                Some(_) => HeartStatus::NoReading,
-                None => HeartStatus::Unavailable,
-            };
+            let why = if self.found { HeartStatus::NoReading } else { HeartStatus::Unavailable };
             (self.view.status, self.view.bpm) = (why, None);
             out = self.stop();
-            self.sensor = None;
+            self.found = false;
         }
         self.since = now;
-        out.push(match self.sensor {
+        out.push(match self.sensor.filter(|_| self.found) {
             Some(sensor) => {
                 self.running = true;
                 self.command(sensor, true)
@@ -267,14 +294,15 @@ impl Monitor {
             }
             Event::Sensor(id) => {
                 self.sensor = Some(id);
-                if self.wanted && !self.running && self.view.status != HeartStatus::NotWorn {
+                self.found = true;
+                if self.wanted && !self.running && !self.is_waiting() {
                     self.running = true;
                     self.since = now;
                     return Some(vec![self.command(id, true)]);
                 }
             }
             Event::ListEnd => {
-                if self.view.status == HeartStatus::Measuring && self.sensor.is_none() {
+                if self.view.status == HeartStatus::Measuring && !self.found {
                     self.view.status = HeartStatus::Unavailable;
                 }
             }
@@ -350,7 +378,7 @@ mod tests {
     }
 
     fn live(m: &mut Monitor) {
-        assert_eq!(m.set(true, true, T), [ask_list()]);
+        assert_eq!(m.set(true, Ready::Yes, T), [ask_list()]);
         assert_eq!(m.packet(&listed(20), T).unwrap(), [command(20, 1, true)]);
     }
 
@@ -399,22 +427,22 @@ mod tests {
         assert_eq!((v.status, v.bpm), (HeartStatus::Live, Some(75)));
         assert_eq!((v.low, v.high, v.average), (Some(70), Some(80), Some(75)));
         assert_eq!(v.history, [Some(75)]);
-        assert_eq!(m.set(false, true, T + 9.0), [command(20, 2, false)]);
+        assert_eq!(m.set(false, Ready::Yes, T + 9.0), [command(20, 2, false)]);
         assert_eq!(*m.view(), HeartRate::default(), "nothing is kept");
     }
 
     #[test]
     fn says_when_there_is_no_sensor_to_use() {
-        // As AirPods Pro 3 answered in December 2026: other sensors, and the end of the list.
+        // As AirPods Pro 3 answer over a channel for short messages.
         let other = message(&[8, 0x23, 0x10, 1, 0x2A, 8, 8, 0x12, 0x12, 4, b'S', b'P', b'L', b'0']);
         let end = message(&[8, 0x24, 0x10, 1, 0x62, 2, 8, 0x12]);
         let mut m = Monitor::default();
-        assert_eq!(m.set(true, true, T), [ask_list()]);
+        assert_eq!(m.set(true, Ready::Yes, T), [ask_list()]);
         assert_eq!(m.packet(&other, T + 0.1), None);
         assert_eq!(m.packet(&end, T + 0.2), Some(vec![]));
         assert_eq!(m.view().status, HeartStatus::Unavailable);
         // It may show up later.
-        assert_eq!(m.tick(true, T + 20.0), [ask_list()]);
+        assert_eq!(m.tick(Ready::Yes, T + 20.0), [ask_list()]);
         assert_eq!(m.view().status, HeartStatus::Unavailable);
         assert_eq!(m.packet(&listed(20), T + 20.1), Some(vec![command(20, 1, true)]));
         assert_eq!(m.packet(&end, T + 20.2), Some(vec![]));
@@ -422,8 +450,8 @@ mod tests {
         assert_eq!(m.view().status, HeartStatus::Live);
         // Nor without an answer, while another device has its turn.
         let mut m = Monitor::default();
-        m.set(true, true, T);
-        assert_eq!(m.tick(true, T + 20.0), [ask_list()]);
+        m.set(true, Ready::Yes, T);
+        assert_eq!(m.tick(Ready::Yes, T + 20.0), [ask_list()]);
         assert_eq!(m.view().status, HeartStatus::Unavailable);
     }
 
@@ -432,18 +460,53 @@ mod tests {
         let mut m = Monitor::default();
         live(&mut m);
         m.packet(&measured(20, 70, 0xA5), T + 1.0);
-        assert_eq!(m.tick(false, T + 2.0), [command(20, 2, false)]);
+        assert_eq!(m.tick(Ready::NotWorn, T + 2.0), [command(20, 2, false)]);
         assert_eq!((m.view().status, m.view().bpm), (HeartStatus::NotWorn, None));
-        assert!(m.tick(false, T + 3.0).is_empty());
-        assert_eq!(m.tick(true, T + 4.0), [command(20, 3, true)]);
+        assert!(m.tick(Ready::NotWorn, T + 3.0).is_empty());
+        assert_eq!(m.tick(Ready::Yes, T + 4.0), [command(20, 3, true)]);
+    }
+
+    #[test]
+    fn waits_while_another_device_uses_them() {
+        let mut m = Monitor::default();
+        assert!(m.set(true, Ready::InUse, T).is_empty());
+        assert_eq!(m.view().status, HeartStatus::InUse);
+        assert_eq!(m.packet(&listed(20), T + 1.0), Some(vec![]));
+        assert_eq!(m.tick(Ready::Yes, T + 2.0), [command(20, 1, true)]);
+        m.packet(&measured(20, 70, 0xA5), T + 3.0);
+        assert_eq!(m.tick(Ready::InUse, T + 4.0), [command(20, 2, false)]);
+        assert_eq!((m.view().status, m.view().bpm), (HeartStatus::InUse, None));
+        assert!(m.tick(Ready::InUse, T + 90.0).is_empty());
+        // The sensor may have another number by then.
+        assert_eq!(m.tick(Ready::Yes, T + 91.0), [ask_list()]);
+        assert_eq!(m.view().status, HeartStatus::Measuring);
+        assert_eq!(m.packet(&listed(22), T + 91.1), Some(vec![command(22, 3, true)]));
+    }
+
+    #[test]
+    fn what_follows_a_stop_isnt_head_tracking() {
+        let mut body = vec![8, 0x27, 0x10, 1, 0x3A, 0x8B, 3, 8, 20, 0x1A, 0x86, 3];
+        body.extend([2; 390]);
+        let last = message(&body);
+        let mut m = Monitor::default();
+        live(&mut m);
+        m.set(false, Ready::Yes, T + 1.0);
+        assert_eq!(m.packet(&last, T + 1.1), Some(vec![]));
+        live_again(&mut m);
+        assert_eq!(m.tick(Ready::Yes, T + 22.0).len(), 2, "starts over");
+        assert_eq!(m.packet(&last, T + 22.1), Some(vec![]));
+    }
+
+    fn live_again(m: &mut Monitor) {
+        assert_eq!(m.set(true, Ready::Yes, T + 2.0), [command(20, 3, true)]);
     }
 
     #[test]
     fn looks_for_the_sensor_again_without_readings() {
         let mut m = Monitor::default();
         live(&mut m);
-        assert!(m.tick(true, T + 19.0).is_empty());
-        assert_eq!(m.tick(true, T + 20.0), [command(20, 2, false), ask_list()]);
+        assert!(m.tick(Ready::Yes, T + 19.0).is_empty());
+        assert_eq!(m.tick(Ready::Yes, T + 20.0), [command(20, 2, false), ask_list()]);
         assert_eq!(m.view().status, HeartStatus::NoReading);
         assert_eq!(m.packet(&listed(22), T + 21.0).unwrap(), [command(22, 3, true)]);
     }
@@ -452,7 +515,7 @@ mod tests {
     fn asks_for_permission_only_if_it_was_denied() {
         let mut m = Monitor::default();
         m.packet(&crate::aap::build_control_packet(CMD_ALLOWED, 2), T);
-        let sent = m.set(true, true, T);
+        let sent = m.set(true, Ready::Yes, T);
         assert_eq!(sent, [crate::aap::build_control_packet(CMD_ALLOWED, 1).to_vec(), ask_list()]);
     }
 

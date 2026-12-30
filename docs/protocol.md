@@ -88,10 +88,19 @@ else.
 
 ## Heart rate
 
-AirPods Pro 3 and Powerbeats Pro 2 have a sensor for it. They only list their sensors to
-the device that owns them. The AirPods Pro 3 tried in December 2026 listed motion (`0x10`),
-activity (`0x0E`) and sound level (`0x12`), but not this one, with or without Apple's identity. All sensors share opcode `0x17`:
+AirPods Pro 3 and Powerbeats Pro 2 have a sensor for it. All sensors share opcode `0x17`:
 `04 00 04 00 17 00 00 00 10 00`, the length (`u16`) and a Protocol Buffers message.
+
+Two things keep it from showing up:
+
+- **Room for long messages.** They leave out the sensors whose description doesn't fit in
+  one message, and this one takes over 900 bytes. Linux says it takes 672 unless told
+  otherwise, so set the incoming MTU of the channel before connecting. With 672, AirPods
+  Pro 3 (9B47) list motion (`0x10`), activity (`0x0E`) and sound level (`0x12`), and accept
+  the start command without ever measuring. With 2048 they also list `0x13` and the heart
+  rate, `0x14`.
+- **Having the headphones.** They only list their sensors to the device that owns them, and
+  only measure for it.
 
 | Message | |
 |---|---|
@@ -100,7 +109,8 @@ activity (`0x0E`) and sound level (`0x12`), but not this one, with or without Ap
 | Start or stop | `08 SEQ 10 02 42 0b 08 SENSOR 10 02 1a 05 01`, then microseconds between readings (`u32`): 1000000, or 0 to stop |
 | A reading | Field 7: the sensor in field 1, and 18 bytes in field 3: `01`, beats per minute, how sure (from `80` up is good), a counter and a time |
 
-The first readings after a start are unsure and often far off, so PodStudio drops them.
+The first four or so after a start are unsure and often far off, so PodStudio drops them: the
+first good one takes about six seconds. A longer message follows the stop.
 Setting `0x30` says whether the headphones may measure at all (1 yes, 2 no).
 
 PodStudio measures only after you press Measure, and stops when you press Stop or they
@@ -108,7 +118,8 @@ disconnect. The last half hour stays in the app's memory: it's never saved, and 
 of the state file and of diagnostics.
 
 These facts come from [autopods](https://github.com/voltcrash/autopods) and
-[Linux Client for AirPods Pro](https://github.com/ozankenangungor/linux-client-for-airpods-pro).
+[Linux Client for AirPods Pro](https://github.com/ozankenangungor/linux-client-for-airpods-pro), and the one about long messages from arctumn, in
+[LibrePods](https://github.com/librepods-org/librepods/pull/702).
 No code from them is used here.
 
 ## Microphone

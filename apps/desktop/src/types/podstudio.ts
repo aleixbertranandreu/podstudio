@@ -61,7 +61,7 @@ export interface BatteryInfo {
 }
 
 export interface HeartRate {
-  status: "off" | "measuring" | "live" | "not_worn" | "no_reading" | "unavailable";
+  status: "off" | "measuring" | "live" | "not_worn" | "no_reading" | "in_use" | "unavailable";
   bpm: number | null;
   low: number | null;
   high: number | null;

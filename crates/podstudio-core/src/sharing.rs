@@ -222,6 +222,12 @@ impl Turns {
             .then(|| build_control_packet(CMD_OWNS, 1).to_vec())
     }
 
+    /// Something here needs them without playing, as measuring does. Never interrupts anyone.
+    pub fn claim(&self) -> Option<Vec<u8>> {
+        (!self.owner && !self.view.busy && !self.others.is_empty())
+            .then(|| build_control_packet(CMD_OWNS, 1).to_vec())
+    }
+
     /// Takes any packet. Returns what to send.
     pub fn packet(&mut self, pkt: &[u8]) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
@@ -348,6 +354,17 @@ mod tests {
         assert!(!t.view().busy);
         assert_eq!(t.set_here(Activity::IDLE).len(), 1, "pausing doesn't give them back");
         assert_eq!(t.set_here(Activity::MEDIA).len(), 1, "still ours");
+    }
+
+    #[test]
+    fn claims_them_only_if_nobody_plays() {
+        assert_eq!(Turns::new(PC, Activity::IDLE).claim(), None, "nobody to agree with");
+        let mut t = shared();
+        assert_eq!(t.claim(), None);
+        t.packet(&source(PHONE, 0));
+        assert_eq!(t.claim(), Some(owner(true)));
+        t.packet(&owner(true));
+        assert_eq!(t.claim(), None, "already ours");
     }
 
     #[test]

@@ -98,6 +98,7 @@ export function HeartCard({ heart, onChange }: { heart: HeartRate; onChange: (on
     live: "",
     not_worn: t.heartNotWorn,
     no_reading: t.heartNoReading,
+    in_use: t.heartInUse,
     unavailable: t.heartUnavailable,
   }[heart.status];
 
