@@ -1,8 +1,8 @@
 pkgname=podstudio-bin
-pkgver=2.3.1
+pkgver=3.0.0
 pkgrel=1
-pkgdesc="Battery, noise control, ear detection and an equalizer for AirPods and Beats"
-arch=('x86_64')
+pkgdesc="Noise control, battery, live heart rate and iPhone switching for AirPods and Beats"
+arch=('x86_64' 'aarch64')
 url="https://github.com/aleixbertranandreu/podstudio"
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'libappindicator' 'bluez' 'pipewire' 'libpulse' 'wireplumber')
@@ -11,12 +11,16 @@ optdepends=('pipewire-pulse: audio controls when PulseAudio is not used'
 provides=('podstudio')
 conflicts=('podstudio')
 options=('!strip')
-source=("$pkgname-$pkgver.deb::$url/releases/download/v$pkgver/PodStudio_${pkgver}_amd64.deb"
-        "$pkgname-cli-$pkgver.tar.gz::$url/releases/download/v$pkgver/podstudio-cli-linux-x86_64.tar.gz"
-        "LICENSE-$pkgver::https://raw.githubusercontent.com/aleixbertranandreu/podstudio/v$pkgver/LICENSE")
-sha256sums=('1d15785dc830719be6e966b6a82aa83821650c424a099032593329953bce71d6'
-            'c5d483bdc0ebf7c26350a68ffd35544d7f88fd0b15a897b38dda648a6e48e869'
-            'f3fb4b3ad2e75deac2a616ca3cdfb08739213f868fcfb013e71f60e66e5f48a5')
+source=("LICENSE-$pkgver::https://raw.githubusercontent.com/aleixbertranandreu/podstudio/v$pkgver/LICENSE")
+source_x86_64=("$pkgname-$pkgver-x86_64.deb::$url/releases/download/v$pkgver/PodStudio_${pkgver}_amd64.deb"
+               "$pkgname-cli-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/podstudio-cli-linux-x86_64.tar.gz")
+source_aarch64=("$pkgname-$pkgver-aarch64.deb::$url/releases/download/v$pkgver/PodStudio_${pkgver}_arm64.deb"
+                "$pkgname-cli-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/podstudio-cli-linux-aarch64.tar.gz")
+sha256sums=('f3fb4b3ad2e75deac2a616ca3cdfb08739213f868fcfb013e71f60e66e5f48a5')
+sha256sums_x86_64=('7b4aa81fe63c223fa91852b0dea5909f8a93e30200c22eaf54db2266315180ac'
+                   'f04af1b763b797f1ef44e532659d5d2a23684810aa65da2b206e1939b0ea297c')
+sha256sums_aarch64=('9015caee72d26a268a953f9f5884dd1cd6edda5be2ffbfd4edbedbc2e84e346e'
+                    '7d5f1e8b97959304ed11760e74af023e188fb2b7eee7db63993c1933112fde25')
 
 package() {
   tar -xf data.tar.* -C "$pkgdir"

@@ -272,7 +272,7 @@ def light(c):
             f'<rect x="0" y="42" width="196" height="5" rx="2.500" fill="{c["fill"]}"/><rect class="run" x="0" y="42" width="196" height="5" rx="2.500" fill="{c["accent"]}"/></g>'
             f'<g class="cur"><path d="M915 50v17.500l4.300-3.900 2.900 6.600 3-1.300-2.900-6.500 5.700-.5Z" fill="#fff" stroke="#000" stroke-width="1.200" stroke-linejoin="round"/></g>'
             '<text class="h" x="36" y="124" style="font-size:32px">Rust inside.</text><text class="h" x="36" y="162" style="font-size:32px">You won’t notice it.</text>'
-            '<text class="p" x="36" y="198" style="font-size:15px">A 7 MB download, 87 MB of memory in the</text><text class="p" x="36" y="220" style="font-size:15px">tray, and no window until you want one.</text>')
+            '<text class="p" x="36" y="198" style="font-size:15px">An 8 MB download, 87 MB of memory in the</text><text class="p" x="36" y="220" style="font-size:15px">tray, and no window until you want one.</text>')
     css += ".o{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}"
     return svg("light", w, h, body, css, "The window opens 0.35 seconds after clicking the tray icon", c)
 

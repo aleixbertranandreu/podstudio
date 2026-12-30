@@ -41,7 +41,7 @@ curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/equalizer-dark.svg"><img src="docs/readme/equalizer-light.svg" width="49%" alt="A five-band equalizer moving between presets"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/terminal-dark.svg"><img src="docs/readme/terminal-light.svg" width="49%" alt="podstudio anc, podstudio chime left, podstudio toggle"></picture>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/light-dark.svg"><img src="docs/readme/light-light.svg" width="100%" alt="The window opens 0.35 seconds after clicking the tray icon. A 7 MB download, 87 MB of memory in the tray."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/light-dark.svg"><img src="docs/readme/light-light.svg" width="100%" alt="The window opens 0.35 seconds after clicking the tray icon. An 8 MB download, 87 MB of memory in the tray."></picture>
 
 <br>
 
@@ -168,14 +168,14 @@ curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
 **Fedora**
 
 ```sh
-sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v2.3.1/PodStudio-2.3.1-1.x86_64.rpm
+sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v3.0.0/PodStudio-3.0.0-1.x86_64.rpm
 ```
 
 **Debian and Ubuntu**
 
 ```sh
-curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v2.3.1/PodStudio_2.3.1_amd64.deb
-sudo apt install ./PodStudio_2.3.1_amd64.deb
+curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v3.0.0/PodStudio_3.0.0_amd64.deb
+sudo apt install ./PodStudio_3.0.0_amd64.deb
 ```
 
 **Arch**
@@ -218,7 +218,7 @@ The `podstudio` command controls the running app. The installer and the Arch
 package include it; with the other packages, add it with:
 
 ```sh
-curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v2.3.1/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
+curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v3.0.0/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
 ```
 
 ```sh
