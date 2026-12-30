@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Stands in for PodStudio on the session bus, to work on the panels without headphones.
+"""Stands in for PodStudio, to work on the panels without headphones: on the session bus and,
+for the `podstudio` command, on its socket.
 
     fake.py [ready|low|max|away|none]
 
-Never next to the real one: they'd ask for the same name.
+Never next to the real one: use another session, as in `dbus-run-session`, with a
+XDG_RUNTIME_DIR of its own.
 """
 import json
+import os
 import sys
 
 import gi
@@ -15,6 +18,7 @@ from gi.repository import Gio, GLib
 
 NAME = "io.github.aleixbertranandreu.PodStudio"
 PATH = "/io/github/aleixbertranandreu/PodStudio"
+IFACE = "io.github.aleixbertranandreu.PodStudio1"
 XML = """<node><interface name="io.github.aleixbertranandreu.PodStudio1">
 <property name="State" type="s" access="read"/>
 <method name="Act"><arg type="s" direction="in"/></method>
@@ -42,6 +46,7 @@ class Fake:
     def __init__(self, scene):
         self.scene, self.mode, self.strength = scene, "adaptive", 40
         self.switches = {"conversation": True, "personalized_volume": False}
+        self.bus, self.watching, self.conns = None, [], []
         self.here = scene not in ("away", "none")
 
     def panel(self):
@@ -73,9 +78,12 @@ class Fake:
             "labels": LABELS,
         }
 
-    def call(self, conn, _sender, path, iface, method, args, reply):
-        print(method, args.unpack(), flush=True)
-        args = args.unpack()
+    def call(self, _conn, _sender, _path, _iface, method, args, reply):
+        self.do(method, *args.unpack())
+        reply.return_value(None)
+
+    def do(self, method, *args):
+        print(method, args, flush=True)
         if method == "Act":
             if args[0] in MODES:
                 self.mode = args[0]
@@ -88,14 +96,57 @@ class Fake:
             self.switches[args[0]] = args[1]
         elif method == "SetStrength":
             self.strength = args[0]
-        reply.return_value(None)
-        change = GLib.Variant("(sa{sv}as)", (iface, {"State": self.state()}, []))
-        conn.emit_signal(None, path, "org.freedesktop.DBus.Properties", "PropertiesChanged", change)
+        if self.bus:
+            change = GLib.Variant("(sa{sv}as)", (IFACE, {"State": self.state()}, []))
+            self.bus.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", change)
+        for out in self.watching:
+            self.say(out)
+
+    def say(self, out):
+        out.write_all((json.dumps(self.panel()) + "\n").encode(), None)
+
+    def on_command(self, _service, conn, _source):
+        """Answers the `podstudio` command, one line at a time."""
+        self.conns.append(conn)
+        reader = Gio.DataInputStream.new(conn.get_input_stream())
+        line = json.loads(reader.read_line_utf8(None)[0])
+        out, action = conn.get_output_stream(), line["action"]
+        if action == "watch":
+            self.watching.append(out)
+            self.say(out)
+            return True
+        modes = {1: "off", 2: "anc", 3: "transparency", 4: "adaptive"}
+        match action:
+            case "set_mode": self.do("Act", modes[line["mode"]])
+            case "cycle_mode": self.do("Act", "cycle")
+            case "connect" | "disconnect": self.do("Act", action)
+            case "set_conversation": self.do("Switch", "conversation", line["enabled"])
+            case "set_adaptive_volume": self.do("Switch", "personalized_volume", line["enabled"])
+            case "set_adaptive_strength": self.do("SetStrength", line["value"])
+            case "toggle_popover": self.do("ToggleWindow")
+        out.write_all(b'{"ok": true}\n', None)
+        conn.close(None)
+        return True
+
+    def listen(self):
+        path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "podstudio", "cmd.sock")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.exists(path):
+            os.remove(path)
+        service = Gio.SocketService()
+        service.add_address(Gio.UnixSocketAddress.new(path), Gio.SocketType.STREAM,
+                            Gio.SocketProtocol.DEFAULT, None)
+        service.connect("incoming", self.on_command)
+        service.start()
+        return service
 
     def state(self):
         return GLib.Variant("s", json.dumps(self.panel()))
 
     def register(self, conn, _name):
+        self.bus = conn
+        # Now it's sure that it isn't next to the real one.
+        self.service = self.listen()
         info = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
         conn.register_object(PATH, info, self.call, lambda *_: self.state(), None)
 
