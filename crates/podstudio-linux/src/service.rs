@@ -143,17 +143,18 @@ impl SharedState {
         None
     }
 
-    /// Whose broadcast this is, and whether that's certain. Headphones that gave us their
-    /// keys prove it; for the rest there's only the model, and anyone can have the same.
+    /// Whose broadcast this is, and whether their keys prove it. Without keys there's only
+    /// the model, and anyone can have the same. A paired address isn't proof either: anyone
+    /// can send one.
     fn broadcast_owner(&self, ev: &BleProximityEvent) -> Option<(BTDevice, bool)> {
-        let certain = self.devices.iter().find(|d| {
-            d.mac.eq_ignore_ascii_case(&ev.address)
-                || self.keys.get(&d.mac).is_some_and(|k| k.owns(&ev.address))
-        });
-        if let Some(dev) = certain {
+        let proven = |d: &&BTDevice| self.keys.get(&d.mac).is_some_and(|k| k.owns(&ev.address));
+        if let Some(dev) = self.devices.iter().find(proven) {
             return Some((dev.clone(), true));
         }
-        let guess = |d: &&BTDevice| !self.keys.contains_key(&d.mac) && d.matches_broadcast(ev);
+        let guess = |d: &&BTDevice| {
+            d.mac.eq_ignore_ascii_case(&ev.address)
+                || (!self.keys.contains_key(&d.mac) && d.matches_broadcast(ev))
+        };
         LinuxPodStudioService::pick_device(&self.devices, &self.active_mac)
             .filter(guess)
             .or_else(|| self.devices.iter().find(guess))
@@ -669,7 +670,7 @@ impl LinuxPodStudioService {
     fn on_ble_proximity(self: &Arc<Self>, mut ev: BleProximityEvent) {
         let (popup, changed, connect, low_case) = {
             let mut s = self.shared.lock().unwrap();
-            let Some((dev, certain)) = s.broadcast_owner(&ev) else { return };
+            let Some((dev, proven)) = s.broadcast_owner(&ev) else { return };
             let exact = s.keys.get(&dev.mac).map_or([false; 3], |k| ev.unlock(k));
 
             let mut changed = false;
@@ -678,7 +679,9 @@ impl LinuxPodStudioService {
             // While connected, the headphones report exact levels themselves.
             if !dev.connected {
                 changed = s.take_battery(&dev.mac, [&ev.left, &ev.right, &ev.case_bat], exact);
-                connect = certain && s.just_put_on(&dev.mac, &ev);
+                // The ear flags travel in the clear, so also ask for a block only they can write.
+                let genuine = proven && (exact[0] || exact[1]);
+                connect = genuine && s.just_put_on(&dev.mac, &ev);
                 // Show the best there is of each part, not only what this broadcast says.
                 let known = &s.last_battery[&dev.mac];
                 for (reading, shown) in
@@ -1889,6 +1892,17 @@ mod tests {
         assert!(!put_on(Some(false), false, false));
         svc.shared.lock().unwrap().cfg.connect_on_wear = false;
         assert!(!put_on(Some(false), true, false));
+    }
+
+    #[test]
+    fn a_copied_address_is_not_proof() {
+        let (_rt, svc) = service(false);
+        with_keys(&svc);
+        let copied = BleProximityEvent { address: MAC.into(), ..sealed_broadcast(true, 74) };
+        let s = svc.shared.lock().unwrap();
+        assert!(!s.broadcast_owner(&copied).unwrap().1);
+        assert!(s.broadcast_owner(&sealed_broadcast(true, 74)).unwrap().1);
+        assert!(s.broadcast_owner(&sealed_broadcast(false, 74)).is_none());
     }
 
     #[test]
