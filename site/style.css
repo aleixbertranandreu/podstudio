@@ -39,6 +39,7 @@ nav .star:hover{background:var(--red);text-decoration:none}
 .intro{padding:clamp(6px,2.2svh,28px) var(--side) 0;position:relative;z-index:2}
 .intro h1{max-width:11.5em}
 .intro p{max-width:29em;margin-top:clamp(14px,2.2svh,24px);font-size:clamp(18px,1.45vw,22px);line-height:1.4}
+.try{display:none}
 .stage{position:relative;min-height:calc(var(--sw)*4 + clamp(118px,17.5svh,200px))}
 #tape{position:absolute;left:0;width:100%;bottom:0;height:calc(100% + 120px);pointer-events:none}
 .names{position:absolute;left:0;bottom:clamp(30px,4.6svh,50px);z-index:1}
@@ -71,7 +72,7 @@ nav .star:hover{background:var(--red);text-decoration:none}
 [data-host=phone].on .phone{background:var(--yellow)}
 .key:focus-visible{outline-color:var(--navy);border-radius:50%}
 .hint{font-size:16px;line-height:1.3;font-weight:600;color:var(--soft);max-width:10em}
-.on .hint{max-width:18em}
+.on[data-host=pc] .hint{max-width:18em}
 .label{background:var(--navy);color:#fff;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:26px;align-items:center;padding:clamp(16px,2.6svh,28px) var(--side);position:relative;z-index:3}
 .label h2{font-size:24px;letter-spacing:-.015em;font-stretch:120%}
 .label p{font-size:15px;line-height:1.45}
@@ -214,6 +215,7 @@ footer a{margin-right:20px}
   :root{--sw:40px}
   h1{font-size:clamp(38px,11.4vw,84px)}
   .x{display:none}
+  .try{display:inline-block;margin-top:10px;padding:6px 0;font-weight:700}
   .hero{min-height:0}
   .label{grid-row:3;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:26px}
   .cmd button{min-width:86px}
@@ -238,5 +240,9 @@ footer a{margin-right:20px}
 @media(max-width:450px){
   .live{overflow:clip}
   .live iframe{transform:scale(.84);transform-origin:50% 0;margin:14px -30px -70px}
+}
+@media(max-height:720px) and (min-width:901px){
+  h1{font-size:clamp(40px,min(6.5vw,9.6svh),96px)}
+  nav{padding-block:12px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,::before,::after{transition:none!important}}

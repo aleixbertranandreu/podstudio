@@ -74,7 +74,7 @@ async function settle() {
   $('.here span').textContent = on && host === 'pc' ? 'Playing here' : 'Play on this computer';
   hint.textContent = !wanted ? 'Press play here, then on the iPhone.'
     : out.size ? 'Paused. Put it back in and it carries on.'
-      : host === 'pc' ? 'Each stripe is a track of the song. Now play it on the iPhone.' : 'They followed. Click an earbud to take it out.';
+      : host === 'pc' ? 'Each stripe is a track of the song. Now play it on the iPhone.' : 'They followed. Take an earbud out.';
   if (player.ctx) on ? await player.ctx.resume() : await player.ctx.suspend();
 }
 
@@ -151,7 +151,7 @@ document.addEventListener('visibilitychange', () => {
     const right = f.left - c.left;
     // Flat under the names, then one bend, then flat to the phone and off the page.
     const a = small ? W * 0.3 : Math.min(n.width + 10, W * 0.42);
-    const b = small ? W * 0.95 : a + Math.max(Math.abs(to - from) * 2.9, sw * 6);
+    const b = small ? W * 0.95 : a + Math.max(Math.abs(to - from) * 2.3, sw * 5.2);
     bend = b;
     half = f.width / 2;
     // How far the tape may swell before touching the play button or what comes below.
@@ -173,7 +173,7 @@ document.addEventListener('visibilitychange', () => {
     });
     spots = small
       ? { pc: 12, phone: right - budW * 0.93 }
-      : { pc: Math.min(b - budW * 0.12, right - budW * 1.6), phone: right - budW * 0.94 };
+      : { pc: Math.min(b - budW * 0.12, right - budW * 1.36), phone: right - budW * 0.94 };
     budY = to + c.top - s.top - pair.offsetHeight * (small ? 0.42 : 0.5);
     if (x === null) x = spots[player.host];
     awake = 90;
