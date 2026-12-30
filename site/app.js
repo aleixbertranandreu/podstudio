@@ -63,31 +63,40 @@ async function start() {
 const hint = $('.hint');
 async function settle() {
   const { wanted, host, out } = player;
+  const on = audible();
   stage.dataset.host = host;
-  stage.classList.toggle('on', audible());
+  stage.classList.toggle('on', on);
   for (const b of $$('[data-play]')) {
-    b.setAttribute('aria-pressed', wanted);
-    b.lastElementChild.textContent = wanted ? 'Pause' : b.dataset.play;
+    b.setAttribute('aria-pressed', on);
+    b.lastElementChild.textContent = on ? 'Pause' : b.dataset.play;
   }
-  for (const b of $$('button[data-host]')) b.setAttribute('aria-pressed', wanted && host === b.dataset.host);
-  $('.here span').textContent = wanted && host === 'pc' ? 'Playing here' : 'Play on this computer';
+  for (const b of $$('button[data-host]')) b.setAttribute('aria-pressed', on && host === b.dataset.host);
+  $('.here span').textContent = on && host === 'pc' ? 'Playing here' : 'Play on this computer';
   hint.textContent = !wanted ? 'Press play here, then on the iPhone.'
     : out.size ? 'Paused. Put it back in and it carries on.'
       : host === 'pc' ? 'Each stripe is a track of the song. Now play it on the iPhone.' : 'They followed. Click an earbud to take it out.';
-  if (player.ctx) audible() ? await player.ctx.resume() : await player.ctx.suspend();
+  if (player.ctx) on ? await player.ctx.resume() : await player.ctx.suspend();
+}
+
+function wear(b, worn) {
+  const { side } = b.dataset;
+  worn ? player.out.delete(side) : player.out.add(side);
+  b.setAttribute('aria-pressed', !worn);
+  b.setAttribute('aria-label', `${worn ? 'Take' : 'Put'} the ${side} earbud ${worn ? 'out' : 'back in'}`);
 }
 
 async function play(on) {
   player.wanted = on;
+  if (on) for (const b of $$('.bud')) wear(b, true);
   if (on) { street(false); $('#film')?.pause(); }
   settle();
   if (on) { await start(); settle(); }
 }
 
-for (const b of $$('[data-play]')) b.addEventListener('click', () => play(!player.wanted));
+for (const b of $$('[data-play]')) b.addEventListener('click', () => play(!audible()));
 for (const b of $$('button[data-host]')) b.addEventListener('click', () => {
   const { host } = b.dataset;
-  if (player.wanted && player.host === host) return play(false);
+  if (audible() && player.host === host) return play(false);
   if (player.host !== host) {
     player.host = host;
     if (player.gap) { // the short silence of a real hand-over
@@ -101,10 +110,7 @@ for (const b of $$('button[data-host]')) b.addEventListener('click', () => {
   play(true);
 });
 for (const b of $$('.bud')) b.addEventListener('click', () => {
-  const { side } = b.dataset;
-  player.out.has(side) ? player.out.delete(side) : player.out.add(side);
-  b.setAttribute('aria-pressed', player.out.has(side));
-  b.setAttribute('aria-label', `${player.out.has(side) ? 'Put' : 'Take'} the ${side} earbud ${player.out.has(side) ? 'back in' : 'out'}`);
+  wear(b, player.out.has(b.dataset.side));
   settle();
 });
 document.addEventListener('visibilitychange', () => {
@@ -124,7 +130,7 @@ document.addEventListener('visibilitychange', () => {
   const COLORS = ['#d4301f', '#ffb300', '#08796a', '#16204a'];
   const SPEED = 900; // pixels a sound travels along the tape in a second
   const STEP = 7;
-  let W = 0, H = 0, sw = 0, path = [], budW = 0, budY = 0, spots = { pc: 0, phone: 0 }, text = 0;
+  let W = 0, H = 0, sw = 0, path = [], bend = 0, spare = 0, half = 0, budW = 0, budY = 0, spots = { pc: 0, phone: 0 }, text = 0;
   let x = null, speed = 0, born = 0, last = 0, seen = true, awake = 0;
 
   const measure = () => {
@@ -146,6 +152,10 @@ document.addEventListener('visibilitychange', () => {
     // Flat under the names, then one bend, then flat to the phone and off the page.
     const a = small ? W * 0.3 : Math.min(n.width + 10, W * 0.42);
     const b = small ? W * 0.95 : a + Math.max(Math.abs(to - from) * 2.9, sw * 6);
+    bend = b;
+    half = f.width / 2;
+    // How far the tape may swell before touching the play button or what comes below.
+    spare = Math.max(4, Math.min(n.top - $('.here').getBoundingClientRect().bottom, c.bottom - n.bottom) - 6);
     path = [];
     let along = 0;
     for (let px = -20; px <= W + 20; px += STEP) {
@@ -177,20 +187,29 @@ document.addEventListener('visibilitychange', () => {
     const mid = at(x + budW / 2).s;
     const t = live ? songTime() : 0;
     const fromPhone = player.host === 'phone';
-    const source = fromPhone ? at(W - phone.offsetWidth).s : 0;
+    const source = fromPhone ? at(phone.offsetLeft + half).s : 0;
+    const ease = (n) => n * n * (3 - 2 * n);
     const edge = [[], [], [], [], []];
     const sway = [0, 0, 0, 0];
     let under = 0;
     for (const p of path) {
       if (p.s > end * shown) break;
       const inside = fromPhone ? p.s > mid : p.s < mid;
-      const away = Math.abs(p.s - source);
-      const near = clamp(Math.abs(p.s - mid) / 130); // it ends in the ears
-      const room = 0.55 + 0.25 * clamp((p.x - text) / 160); // calmer under the names
+      const away = Math.max(0, Math.abs(p.s - source) - (fromPhone ? half : 0));
+      const near = ease(clamp(Math.abs(p.s - mid) / 150)); // it ends in the ears
+      const free = ease(clamp((p.x - bend + 60) / 260));
+      const room = 0.55 + 0.25 * free;
       const wide = [0, 1, 2, 3].map((k) => {
         const loud = live && inside && !calm.matches ? loudness(k, t - away / SPEED) * near : 0;
         return sw * (1 + loud * room);
       });
+      const extra = wide[0] + wide[1] + wide[2] + wide[3] - 4 * sw;
+      if (extra > 0) {
+        // It leans on its limit instead of hitting it.
+        const most = 2 * spare + free * sw * 2;
+        const fit = (most * Math.tanh(extra / most)) / extra;
+        for (let k = 0; k < 4; k++) wide[k] = sw + (wide[k] - sw) * fit;
+      }
       let o = -(wide[0] + wide[1] + wide[2] + wide[3]) / 2;
       if (p.x > 60 && p.x < text) {
         under++;
@@ -388,10 +407,32 @@ for (const el of ears) el.addEventListener('input', () => {
 // ── The film plays silently when you reach it; with sound, it's the only one ─
 {
   const film = $('#film');
+  const pause = $('.film .key');
+  const state = () => {
+    pause.setAttribute('aria-pressed', !film.paused);
+    pause.setAttribute('aria-label', film.paused ? 'Play the video' : 'Pause the video');
+  };
   let mine = false;
+  film.controls = false; // until somebody asks for the sound
+  pause.hidden = false;
+  film.addEventListener('play', state);
+  film.addEventListener('pause', state);
+  pause.addEventListener('click', () => { mine = false; stopped = !film.paused; film.paused ? film.play() : film.pause(); });
+  let stopped = false;
+  $('#watch').addEventListener('click', () => {
+    film.controls = true;
+    pause.hidden = true;
+    film.muted = false;
+    film.currentTime = 0;
+    film.play();
+    film.focus({ preventScroll: true });
+    film.scrollIntoView({ block: 'center' });
+    if (player.wanted) play(false);
+    street(false);
+  });
   new IntersectionObserver(([e]) => {
     if (calm.matches) return;
-    if (e.isIntersecting && film.muted) { mine = true; film.play().catch(() => {}); }
+    if (e.isIntersecting && film.muted && !stopped) { mine = true; film.play().catch(() => {}); }
     else if (!e.isIntersecting && mine) film.pause();
   }, { threshold: 0.55 }).observe(film);
   film.addEventListener('volumechange', () => {

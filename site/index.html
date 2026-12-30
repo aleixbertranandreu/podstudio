@@ -24,6 +24,7 @@
   <nav>
     <a class="name" href="#top">PodStudio</a>
     <a class="x" href="#tracks">What it does</a>
+    <a class="x" href="#app">Try the app</a>
     <a class="x" href="#models">Models</a>
     <a class="x" href="#install">Install</a>
     <a class="star" href="https://github.com/aleixbertranandreu/podstudio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.8.8-4.200 4.100 1 5.800-5.200-2.700-5.200 2.700 1-5.800-4.200-4.100 5.800-.8z"/></svg>Star on GitHub</a>
@@ -63,7 +64,7 @@
     </div></div></div>
   </article>
   <article class="track teal" id="t3">
-    <h3><button type="button" aria-expanded="false" aria-controls="p3"><span>Stereo while you talk</span><span class="line">A microphone that spares your music</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button></h3>
+    <h3><button type="button" aria-expanded="false" aria-controls="p3"><span>Stereo while you talk</span><span class="line">Hear the difference</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button></h3>
     <div class="panel" id="p3" inert><div><div class="in">
       <div class="say"><p>When an app opens a Bluetooth microphone, your music usually drops to call quality. PodStudio takes the AirPods' voice another way. Press play and switch.</p><button class="play" type="button" data-play="Play some music" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg><span>Play some music</span></button><p class="fine">A simulation of call mode, made in your browser. In the app, your music pauses while you record unless you ask it not to. It needs AirPods Pro 2 or 3, or AirPods 4.</p></div>
       <fieldset class="ways"><legend class="hide">How the microphone is used</legend>
@@ -81,11 +82,11 @@
 </section>
 
 <section class="film">
-  <div><h2>All of it in 28&nbsp;seconds</h2><p>The case, the iPhone, the heart rate and the microphone, with sound.</p></div>
-  <video id="film" poster="film.webp" width="1920" height="1080" muted loop playsinline controls preload="none" aria-label="An animation of what PodStudio does, with sample data"><source src="podstudio-3.webm" type="video/webm"><source src="podstudio-3.mp4" type="video/mp4"></video>
+  <div><h2>All of it in 28&nbsp;seconds</h2><p>The case, the iPhone, the heart rate and the microphone.</p><button class="play" type="button" id="watch"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg><span>Watch with sound</span></button></div>
+  <div class="reel"><video id="film" poster="film.webp" width="1920" height="1080" muted loop playsinline controls preload="none" aria-label="An animation of what PodStudio does, with sample data"><source src="podstudio-3.webm" type="video/webm"><source src="podstudio-3.mp4" type="video/mp4"></video><button class="key" type="button" aria-pressed="false" aria-label="Play the video" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button></div>
 </section>
 
-<section class="back" id="app">
+<section class="back">
   <div class="card">
     <h2>Also on this tape</h2>
     <dl>
@@ -99,7 +100,7 @@
     </dl>
     <p>Apple never documented how any of this works. <a href="https://github.com/aleixbertranandreu/podstudio/blob/main/docs/protocol.md">Read our notes on the protocol</a>, built on the work of <a href="https://github.com/librepods-org/librepods">LibrePods</a>, <a href="https://github.com/FPNDev/wpods">WPods</a> and <a href="https://github.com/DriftDeV/linpods">linpods</a>.</p>
   </div>
-  <div class="live"><p>The real app, with sample data. Click around.</p><iframe id="app-frame" data-src="demo/index.html?theme=dark&lang=en" title="PodStudio's interface, with sample data"></iframe></div>
+  <div class="live" id="app"><h3>Try the app here</h3><p>It’s the real one, with sample data.</p><iframe id="app-frame" data-src="demo/index.html?theme=dark&lang=en" title="PodStudio's interface, with sample data"></iframe></div>
 </section>
 
 <section class="models" id="models">
