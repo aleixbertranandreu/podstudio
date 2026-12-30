@@ -3,8 +3,7 @@
   rustPlatform,
   cargo-tauri,
   nodejs,
-  npmHooks,
-  fetchNpmDeps,
+  importNpmLock,
   pkg-config,
   wrapGAppsHook3,
   webkitgtk_4_1,
@@ -36,15 +35,13 @@ rustPlatform.buildRustPackage (finalAttrs: {
   cargoLock.lockFile = ../../apps/desktop/src-tauri/Cargo.lock;
 
   npmRoot = "apps/desktop";
-  npmDeps = fetchNpmDeps {
-    src = ../../apps/desktop;
-    hash = "sha256-KhDDSzB8rwyPJwtqiZfPXmEqvBpt4NbSMEfH36RMrXU=";
-  };
+  # Each package brings its hash from the lock file, so there's none to update here.
+  npmDeps = importNpmLock { npmRoot = ../../apps/desktop; };
 
   nativeBuildInputs = [
     cargo-tauri.hook
     nodejs
-    npmHooks.npmConfigHook
+    importNpmLock.npmConfigHook
     pkg-config
     wrapGAppsHook3
   ];
