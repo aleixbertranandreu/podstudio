@@ -638,7 +638,9 @@ impl LinuxPodStudioService {
         });
         let dir = config::runtime_dir();
         if fs::create_dir_all(&dir).is_ok() {
-            if let Ok(json_str) = state_for_disk(&snap) {
+            let mut state = json!(snap);
+            hide_heart(&mut state);
+            if let Ok(json_str) = serde_json::to_string(&state) {
                 let target = config::state_file();
                 let tmp = target.with_extension("json.tmp");
                 if fs::write(&tmp, json_str).is_ok() {
@@ -1520,6 +1522,27 @@ impl LinuxPodStudioService {
         }
     }
 
+    /// Answers a line another program sent.
+    async fn answer(self: &Arc<Self>, line: &str) -> Value {
+        let mut out = if line.contains("\"toggle_popover\"") {
+            let _ = self.events.send(PodStudioEvent::TogglePopover);
+            json!({ "ok": true })
+        } else if line.contains("\"show_popup\"") {
+            self.reply(self.show_popup())
+        } else {
+            match serde_json::from_str::<DaemonCommand>(line) {
+                // Only whoever is looking at the app measures.
+                Ok(DaemonCommand::SetHeartRate { .. }) => self.reply(Err(Failure::Unsupported)),
+                Ok(cmd) => self.execute(cmd).await,
+                Err(e) => json!({ "ok": false, "error": e.to_string() }),
+            }
+        };
+        if let Some(state) = out.get_mut("state") {
+            hide_heart(state);
+        }
+        out
+    }
+
     async fn serve_ipc(self: Arc<Self>) {
         let dir = config::runtime_dir();
         let _ = fs::create_dir_all(&dir);
@@ -1542,18 +1565,7 @@ impl LinuxPodStudioService {
                         if reader.read_line(&mut line).await.is_err() || line.trim().is_empty() {
                             return;
                         }
-                        let trimmed = line.trim();
-                        let resp = if trimmed.contains("\"toggle_popover\"") {
-                            let _ = me.events.send(PodStudioEvent::TogglePopover);
-                            json!({ "ok": true })
-                        } else if trimmed.contains("\"show_popup\"") {
-                            me.reply(me.show_popup())
-                        } else {
-                            match serde_json::from_str::<DaemonCommand>(trimmed) {
-                                Ok(cmd) => me.execute(cmd).await,
-                                Err(e) => json!({ "ok": false, "error": e.to_string() }),
-                            }
-                        };
+                        let resp = me.answer(line.trim()).await;
                         let _ = w.write_all(format!("{resp}\n").as_bytes()).await;
                     });
                 }
@@ -1564,11 +1576,9 @@ impl LinuxPodStudioService {
     }
 }
 
-/// What other programs may read. The heart rate stays in the app.
-fn state_for_disk(snap: &StateSnapshot) -> serde_json::Result<String> {
-    let mut snap = snap.clone();
-    snap.aap.heart = Default::default();
-    serde_json::to_string(&snap)
+/// The heart rate stays in the app: other programs get the state without it.
+fn hide_heart(state: &mut Value) {
+    state["aap"]["heart"] = json!(podstudio_core::heart::HeartRate::default());
 }
 
 #[cfg(test)]
@@ -1650,12 +1660,20 @@ mod tests {
     }
 
     #[test]
-    fn the_heart_rate_never_reaches_the_disk() {
-        let (_rt, svc) = service(true);
-        let mut snap = svc.snapshot();
-        snap.aap.heart.bpm = Some(72);
-        snap.aap.heart.history = vec![Some(72)];
-        let disk: StateSnapshot = serde_json::from_str(&state_for_disk(&snap).unwrap()).unwrap();
+    fn other_programs_never_get_the_heart_rate() {
+        let (rt, svc) = service(true);
+        svc.shared.lock().unwrap().aap_state.heart.bpm = Some(72);
+        assert_eq!(svc.snapshot().aap.heart.bpm, Some(72));
+        for cmd in [r#"{"action":"get_state"}"#, r#"{"action":"show_popup"}"#] {
+            let out = rt.block_on(svc.answer(cmd));
+            assert_eq!(out["ok"], true, "{out}");
+            assert!(out["state"]["aap"]["heart"]["bpm"].is_null());
+        }
+        let out = rt.block_on(svc.answer(r#"{"action":"set_heart_rate","enabled":true}"#));
+        assert_eq!(out["ok"], false);
+        let mut disk = json!(svc.snapshot());
+        hide_heart(&mut disk);
+        let disk: StateSnapshot = serde_json::from_value(disk).unwrap();
         assert_eq!(disk.aap.heart, Default::default());
     }
 
