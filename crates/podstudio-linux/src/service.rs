@@ -109,6 +109,10 @@ struct SharedState {
     last_genuine: Option<BleProximityEvent>,
     /// Something plays on this computer, wherever it sounds.
     playing: bool,
+    /// The last players that sounded on them, and when they did.
+    sounded: (Vec<String>, f64),
+    /// What went quiet because they went out of reach, and when.
+    interrupted: Option<(Vec<String>, f64)>,
     /// Last stereo profile per card, to return to after using the microphone.
     last_a2dp: HashMap<String, String>,
     /// The computer microphone in use before switching to the headphones'.
@@ -125,6 +129,11 @@ struct SharedState {
     popup_due_until: f64,
     seen_disconnected: bool,
 }
+
+/// The system takes about this long to pause what sounded on headphones that disappear.
+const SETTLES: f64 = 4.0;
+/// Coming back later than this, the music is no longer what the user was at.
+const BRIEF_ABSENCE: f64 = 300.0;
 
 impl SharedState {
     /// Keeps the case level for next time. Writes to disk only when it moves, or now and
@@ -247,6 +256,45 @@ impl SharedState {
             self.returning.tried(&mac, now_ts());
             mac
         })
+    }
+
+    /// Who plays here now.
+    fn on_players(&mut self, players: &[String], now: f64) {
+        if self.playing && (players.is_empty() || !self.audio.is_default_sink) {
+            self.sounded.1 = self.sounded.1.min(now);
+        }
+        self.playing = !players.is_empty();
+        if !self.playing {
+            return;
+        }
+        if self.audio.is_default_sink {
+            self.sounded = (players.to_vec(), f64::MAX);
+        } else if self.interrupted.as_ref().is_some_and(|(_, at)| now - at > SETTLES) {
+            // It went on without them, or the user started something else.
+            self.interrupted = None;
+        }
+    }
+
+    /// They went out of reach: what was sounding on them goes on when they're back.
+    fn on_lost_sound(&mut self, now: f64) {
+        let (players, last) = std::mem::take(&mut self.sounded);
+        if self.cfg.auto_pause && now - last < SETTLES {
+            self.interrupted = Some((players, now));
+        }
+    }
+
+    /// What to play again, once they're back on and nobody else uses them.
+    fn take_interrupted(&mut self, now: f64) -> Vec<String> {
+        let Some((_, at)) = &self.interrupted else { return Vec::new() };
+        let st = &self.aap_state;
+        if now - at > BRIEF_ABSENCE || st.sharing.busy || (self.playing && now - at > SETTLES) {
+            self.interrupted = None;
+            return Vec::new();
+        }
+        if !self.audio.is_default_sink || !st.ear_data_received || st.in_ear_count() == 0 || self.playing {
+            return Vec::new();
+        }
+        self.interrupted.take().map(|(players, _)| players).unwrap_or_default()
     }
 
     fn set_audio(&mut self, audio: AudioStatus) {
@@ -514,6 +562,8 @@ impl LinuxPodStudioService {
             sent_away: false,
             last_genuine: None,
             playing: false,
+            sounded: Default::default(),
+            interrupted: None,
             last_a2dp: HashMap::new(),
             last_mic: None,
             pending_mic: None,
@@ -613,6 +663,10 @@ impl LinuxPodStudioService {
                     break;
                 }
                 ticks = ticks.wrapping_add(1);
+                let players = svc_hb.shared.lock().unwrap().take_interrupted(now_ts());
+                if !players.is_empty() {
+                    mpris::resume_players(&players).await;
+                }
                 waiting = if svc_hb.awaits_audio() { waiting.saturating_add(1) } else { 0 };
                 if ticks.is_multiple_of(4) || (1..15).contains(&waiting) {
                     svc_hb.refresh_audio_only().await;
@@ -673,10 +727,11 @@ impl LinuxPodStudioService {
     /// Tells the headphones what this computer does, or goes and gets them if something just
     /// started playing. Returns whether something plays.
     async fn share_activity(self: &Arc<Self>, before: bool) -> bool {
-        let playing = !mpris::get_playing_players().await.is_empty();
+        let players = mpris::get_playing_players().await;
+        let playing = !players.is_empty();
         let (activity, bring) = {
             let mut s = self.shared.lock().unwrap();
-            s.playing = playing;
+            s.on_players(&players, now_ts());
             let activity = if s.aap_state.mic_in_use {
                 Activity::CALL
             } else if playing && s.audio.is_default_sink {
@@ -1236,6 +1291,9 @@ impl LinuxPodStudioService {
             if s.prev_connected {
                 if let Some(mac) = dev_mac {
                     let why = s.left.remove(&mac);
+                    if why == Some(Left::Lost) {
+                        s.on_lost_sound(now_ts());
+                    }
                     s.on_left(&mac, why);
                 }
             }
@@ -2457,6 +2515,70 @@ mod tests {
         s.on_left(MAC, Some(Left::Lost));
         assert!(!worn(&mut s, -60, 1, true));
         assert!(worn(&mut s, -60, 1, false), "the music stopped");
+    }
+
+    /// Music on them, until they go out of reach and the system pauses it.
+    fn walked_away(s: &mut SharedState, at: f64) {
+        s.audio.is_default_sink = true;
+        s.on_players(&["spotify".into()], at - 60.0);
+        s.on_lost_sound(at);
+        s.audio = AudioStatus::default();
+        s.on_players(&[], at + 0.5);
+    }
+
+    fn back_on(s: &mut SharedState) {
+        s.audio.is_default_sink = true;
+        s.aap_state.ear_data_received = true;
+        s.aap_state.primary_ear = podstudio_core::state::EAR_IN_EAR;
+    }
+
+    #[test]
+    fn music_cut_by_walking_away_goes_on_when_back() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        walked_away(&mut s, 1000.0);
+        assert!(s.take_interrupted(1001.0).is_empty(), "not on the speakers");
+        back_on(&mut s);
+        assert_eq!(s.take_interrupted(1120.0), ["spotify"]);
+        assert!(s.take_interrupted(1121.0).is_empty(), "once");
+
+        walked_away(&mut s, 2000.0);
+        back_on(&mut s);
+        assert!(s.take_interrupted(2400.0).is_empty(), "too long ago");
+
+        walked_away(&mut s, 3000.0);
+        back_on(&mut s);
+        s.aap_state.sharing.busy = true;
+        assert!(s.take_interrupted(3060.0).is_empty(), "the phone plays on them");
+        s.aap_state.sharing.busy = false;
+        assert!(s.take_interrupted(3070.0).is_empty(), "and it isn't kept for later");
+    }
+
+    #[test]
+    fn nothing_starts_that_was_not_cut() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        // Paused by the user a while before.
+        s.audio.is_default_sink = true;
+        s.on_players(&["spotify".into()], 900.0);
+        s.on_players(&[], 950.0);
+        s.on_lost_sound(1000.0);
+        back_on(&mut s);
+        assert!(s.take_interrupted(1010.0).is_empty());
+        // Moved to the speakers before leaving.
+        s.on_players(&["spotify".into()], 1100.0);
+        s.audio.is_default_sink = false;
+        s.on_players(&["spotify".into()], 1200.0);
+        s.on_lost_sound(1300.0);
+        s.on_players(&[], 1301.0);
+        back_on(&mut s);
+        assert!(s.take_interrupted(1310.0).is_empty());
+        // It went on through the speakers, and the user paused it there.
+        walked_away(&mut s, 2000.0);
+        s.on_players(&["spotify".into()], 2010.0);
+        s.on_players(&[], 2020.0);
+        back_on(&mut s);
+        assert!(s.take_interrupted(2030.0).is_empty());
     }
 
     #[test]
