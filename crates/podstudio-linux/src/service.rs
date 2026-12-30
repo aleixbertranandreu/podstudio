@@ -4,6 +4,7 @@
 //! detection, native L2CAP `PSM 0x1001` AAP transport, PipeWire audio control, MPRIS2
 //! auto-pause/resume, Unix socket IPC (for `podstudio-cli` / Waybar), and live broadcast events.
 
+use crate::attention::{Attention, Listen};
 use crate::audio;
 use crate::bluez::{self, BluezSignal, Scanner};
 use crate::config;
@@ -83,6 +84,7 @@ struct SharedState {
     can_enable_low_energy: bool,
     /// Per device, whether its last broadcast since disconnecting said it was in the ears.
     worn: HashMap<String, bool>,
+    attention: Attention,
     connected_on_wear_ts: f64,
     /// Last stereo profile per card, to return to after using the microphone.
     last_a2dp: HashMap<String, String>,
@@ -264,6 +266,10 @@ pub struct LinuxPodStudioService {
     /// Counts microphone choices, so that only the last of several quick ones runs.
     mic_choice: AtomicU64,
     connecting: AtomicBool,
+    /// Bluetooth changed: ask for the broadcasts again.
+    scanner_stale: AtomicBool,
+    /// The headphones did something: no need to wait for the next turn.
+    look_closely: tokio::sync::Notify,
     events: broadcast::Sender<PodStudioEvent>,
     system_battery: watch::Sender<system_battery::Level>,
     stop: Arc<AtomicBool>,
@@ -409,6 +415,7 @@ impl LinuxPodStudioService {
             low_energy: true,
             can_enable_low_energy: false,
             worn: HashMap::new(),
+            attention: Attention::default(),
             connected_on_wear_ts: 0.0,
             last_a2dp: HashMap::new(),
             last_mic: None,
@@ -432,6 +439,8 @@ impl LinuxPodStudioService {
             audio_lock: Arc::default(),
             mic_choice: AtomicU64::new(0),
             connecting: AtomicBool::new(false),
+            scanner_stale: AtomicBool::new(false),
+            look_closely: tokio::sync::Notify::new(),
             events,
             system_battery: watch::Sender::new(None),
             stop: Arc::new(AtomicBool::new(false)),
@@ -451,7 +460,10 @@ impl LinuxPodStudioService {
             svc_sig.refresh().await;
             let svc_inner = svc_sig.clone();
             bluez::watch_bluez_signals(move |sig| match sig {
-                BluezSignal::DeviceStateChanged => {
+                BluezSignal::DeviceStateChanged | BluezSignal::AdapterChanged => {
+                    if matches!(sig, BluezSignal::AdapterChanged) {
+                        svc_inner.scanner_stale.store(true, Ordering::Relaxed);
+                    }
                     let me = svc_inner.clone();
                     svc_inner.rt_handle.spawn(async move {
                         me.refresh().await;
@@ -486,24 +498,25 @@ impl LinuxPodStudioService {
             }
         });
 
-        // Look for the case being opened while the headphones aren't connected. In short
-        // turns, to go easy on the battery and on other Bluetooth and Wi-Fi traffic.
+        // Look for the case being opened while the headphones aren't connected.
         let svc_scan = svc.clone();
         rt_handle.spawn(async move {
-            let mut scanner = Scanner::default();
+            let svc_found = svc_scan.clone();
+            let mut scanner = Scanner::new(move |ev| svc_found.on_ble_proximity(ev));
             let mut interval = tokio::time::interval(Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut second = 0u8;
             while !svc_scan.stop.load(Ordering::Relaxed) {
-                interval.tick().await;
-                second = (second + 1) % 9;
-                if svc_scan.wants_scan() && second < 6 {
-                    scanner.start().await;
-                } else {
-                    scanner.stop().await;
+                tokio::select! {
+                    _ = interval.tick() => {}
+                    // Sooner if they've just shown up.
+                    _ = svc_scan.look_closely.notified() => {}
                 }
+                if svc_scan.scanner_stale.swap(false, Ordering::Relaxed) {
+                    scanner.reset().await;
+                }
+                scanner.set(svc_scan.how_to_listen(scanner.listens_alone())).await;
             }
-            scanner.stop().await;
+            scanner.set(Listen::Off).await;
         });
 
         // Unix IPC socket listener for `podstudio-cli` and Waybar
@@ -648,13 +661,18 @@ impl LinuxPodStudioService {
         Ok(())
     }
 
-    fn wants_scan(&self) -> bool {
+    fn how_to_listen(&self, alone: bool) -> Listen {
         let s = self.shared.lock().unwrap();
-        s.low_energy
+        let wanted = s.low_energy
             && (s.cfg.ble_open_lid_popup || s.cfg.connect_on_wear)
             && !self.connecting.load(Ordering::Relaxed)
             && !s.devices.is_empty()
-            && !s.devices.iter().any(|d| d.connected)
+            && !s.devices.iter().any(|d| d.connected);
+        if wanted {
+            s.attention.listen(alone, now_ts())
+        } else {
+            Listen::Off
+        }
     }
 
     fn on_keys(&self, mac: &str, new: ProximityKeys) {
@@ -678,6 +696,10 @@ impl LinuxPodStudioService {
             let mut low_case = None;
             // While connected, the headphones report exact levels themselves.
             if !dev.connected {
+                // Someone else's of the same model, across the room, aren't worth it.
+                if (proven || ev.rssi >= WEAR_MIN_RSSI) && s.attention.heard(&ev, now_ts()) {
+                    self.look_closely.notify_one();
+                }
                 changed = s.take_battery(&dev.mac, [&ev.left, &ev.right, &ev.case_bat], exact);
                 // Broadcasts aren't signed: someone nearby could repeat a recorded one with other
                 // ear flags. At most it connects the user's own headphones, when they're near
