@@ -2,8 +2,8 @@
 //!
 //! The sensor is on the same list as the heart rate's, and its number changes with the firmware
 //! too. It gives the turn of an earbud as a quaternion, and the list says how that earbud sits in
-//! the ear: with both, the angles are the head's. Worked out from what AirPods Pro 3 send; see
-//! docs/protocol.md.
+//! the ear: with both, the angles are the head's. LibrePods and MousePods described the readings
+//! before; see docs/protocol.md.
 
 use crate::heart::{ask_list, every, fields, Value, LISTED, LIST_END, MEASURED, SENSORS};
 

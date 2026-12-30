@@ -168,10 +168,15 @@ Integers are signed, 16 bits, little endian. The quaternion goes from the earbud
 third axis points up: turning gravity with it leaves only that axis, and it matches the speed of
 turn (R² 0.99 over ten seconds).
 
+[LibrePods](https://github.com/librepods-org/librepods/pull/887) and
+[MousePods](https://github.com/starman-tech/Mousepods/blob/main/docs/DISCOVERIES.md) described these
+readings before; the second one has more of the fields, and the sensors of AirPods 3, which speak
+another protocol.
+
 The list's entry also has `H2HTransformation`, eight bytes: x, y, z and w of how the earbud sits.
 Turned by it, gravity falls on the head's second axis, so the angles are the head's and not the
-earbud's. PodStudio measures them from where the head points when it's turned on. This was worked
-out from one pair of AirPods Pro 3.
+earbud's, with nothing to calibrate. PodStudio measures them from where the head points when it's
+turned on. This part comes from one pair of AirPods Pro 3.
 
 ## Microphone
 
