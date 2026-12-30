@@ -22,12 +22,12 @@ root() {
 fetch() { curl -fsSL --retry 2 -o "$2" "$1" || fail "couldn't download $1"; }
 
 install_command() {
-    fetch "$FILES/podstudio-cli-linux-x86_64.tar.gz" "$TMP/cli.tar.gz"
+    fetch "$FILES/podstudio-cli-linux-$ARCH.tar.gz" "$TMP/cli.tar.gz"
     tar -xzf "$TMP/cli.tar.gz" -C "$TMP" podstudio
 }
 
 debian() {
-    fetch "$FILES/PodStudio_${VERSION}_amd64.deb" "$TMP/podstudio.deb"
+    fetch "$FILES/PodStudio_${VERSION}_$DEB_ARCH.deb" "$TMP/podstudio.deb"
     install_command
     # apt reads the package as its own user.
     chmod 755 "$TMP"
@@ -38,7 +38,7 @@ debian() {
 
 fedora() {
     install_command
-    root dnf install -y "$FILES/PodStudio-$VERSION-1.x86_64.rpm"
+    root dnf install -y "$FILES/PodStudio-$VERSION-1.$ARCH.rpm"
     root install -Dm755 "$TMP/podstudio" /usr/local/bin/podstudio
 }
 
@@ -52,7 +52,7 @@ arch() {
 
 appimage() {
     install_command
-    fetch "$FILES/PodStudio_${VERSION}_amd64.AppImage" "$TMP/podstudio-desktop"
+    fetch "$FILES/PodStudio_${VERSION}_$APPIMAGE_ARCH.AppImage" "$TMP/podstudio-desktop"
     bin=$HOME/.local/bin
     apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
     mkdir -p "$bin" "$apps"
@@ -72,7 +72,12 @@ EOF
 
 main() {
     [ "$(uname -s)" = Linux ] || fail "this script is for Linux. Other systems: $REPO/releases"
-    [ "$(uname -m)" = x86_64 ] || fail "there are only packages for 64-bit PCs (x86_64) so far"
+    ARCH=$(uname -m)
+    case $ARCH in
+        x86_64) DEB_ARCH=amd64 APPIMAGE_ARCH=amd64 ;;
+        aarch64 | arm64) ARCH=aarch64 DEB_ARCH=arm64 APPIMAGE_ARCH=aarch64 ;;
+        *) fail "there are only packages for 64-bit PCs and ARM (x86_64 and aarch64)" ;;
+    esac
     has curl || fail "curl is missing"
     has tar || fail "tar is missing"
 
@@ -89,7 +94,8 @@ main() {
     trap 'exit 1' INT TERM
 
     say "Installing PodStudio $VERSION"
-    if has rpm-ostree; then appimage
+    if [ -e /etc/NIXOS ]; then fail "on NixOS, use the flake: $REPO#nixos"
+    elif has rpm-ostree; then appimage
     elif has pacman; then arch
     elif has apt-get; then debian
     elif has dnf; then fedora

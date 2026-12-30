@@ -38,6 +38,9 @@ jobs:
           - name: Linux
             os: ubuntu-22.04
             bundles: appimage,deb,rpm
+          - name: Linux ARM64
+            os: ubuntu-22.04-arm
+            bundles: appimage,deb,rpm
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +60,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
 
       - name: Install frontend dependencies
         working-directory: apps/desktop
@@ -77,18 +80,26 @@ jobs:
 
   cli:
     needs: draft
-    name: podstudio CLI (Linux x86_64)
-    runs-on: ubuntu-22.04
+    name: podstudio CLI (Linux ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-22.04
+          - arch: aarch64
+            os: ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p podstudio-cli
       - name: Package
-        run: tar -czf podstudio-cli-linux-x86_64.tar.gz -C target/release podstudio
+        run: tar -czf podstudio-cli-linux-${{ matrix.arch }}.tar.gz -C target/release podstudio
       - name: Attach to the draft release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" podstudio-cli-linux-x86_64.tar.gz --clobber
+          gh release upload "$GITHUB_REF_NAME" podstudio-cli-linux-${{ matrix.arch }}.tar.gz --clobber

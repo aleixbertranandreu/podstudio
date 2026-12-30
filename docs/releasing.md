@@ -31,4 +31,5 @@ it needs Test Mode with Secure Boot off, which weakens the whole computer.
 | Channel | Notes |
 | --- | --- |
 | **AUR** | `packaging/aur` has the `podstudio-bin` package. Update `pkgver` and the checksums, run `makepkg --printsrcinfo > .SRCINFO` and push both files to the AUR. |
+| **Nix** | `flake.nix` builds what is in the repository. When `apps/desktop/package-lock.json` changes, so does `hash` in `packaging/nix/package.nix`: set it to `lib.fakeHash`, run `nix build` and copy the one it shows. |
 | **Flathub** | Needs `--allow=bluetooth`, `--system-talk-name=org.bluez`, `--socket=pulseaudio` and `--talk-name=org.freedesktop.Notifications`. Raw L2CAP sockets may need `--share=network`, and the equalizer starts its own `pipewire` process. Test both in the sandbox first. |
