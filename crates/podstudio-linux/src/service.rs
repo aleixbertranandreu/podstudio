@@ -735,6 +735,7 @@ impl LinuxPodStudioService {
         if fs::create_dir_all(&dir).is_ok() {
             let mut state = json!(snap);
             hide_heart(&mut state);
+            suit_old_command(&mut state);
             if let Ok(json_str) = serde_json::to_string(&state) {
                 let target = config::state_file();
                 let tmp = target.with_extension("json.tmp");
@@ -1782,6 +1783,15 @@ fn hide_heart(state: &mut Value) {
     state["aap"]["heart"] = json!(podstudio_core::heart::HeartRate::default());
 }
 
+/// The `podstudio` command up to 2.3 can't read a state without this, and it's often updated
+/// apart from the app.
+fn suit_old_command(state: &mut Value) {
+    state["aap"]["custom_transparency"] = json!({
+        "enabled": false, "amplification": 0.0, "balance": 0.0, "tone": 0.0,
+        "ambient_noise_reduction": 0.0, "conversation_boost": false,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1936,6 +1946,12 @@ mod tests {
         hide_heart(&mut disk);
         let disk: StateSnapshot = serde_json::from_value(disk).unwrap();
         assert_eq!(disk.aap.heart, Default::default());
+        // A command and an app of different versions understand each other.
+        let mut older = json!(svc.snapshot());
+        for (part, new) in [("aap", "heart"), ("aap", "sharing"), ("features", "sharing")] {
+            older[part].as_object_mut().unwrap().remove(new).unwrap();
+        }
+        assert!(serde_json::from_value::<StateSnapshot>(older).is_ok());
     }
 
     #[test]

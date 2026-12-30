@@ -159,6 +159,7 @@ impl Default for EqConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct HeadTrackingImu {
     pub enabled: bool,
     pub yaw_deg: f32,
@@ -315,6 +316,7 @@ pub struct CodecOption {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct AudioStatus {
     pub card_name: String,
     pub active_profile: String,
@@ -573,6 +575,7 @@ impl BleProximityEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AAPState {
     pub aap_connected: bool,
     pub last_error: String,
@@ -681,6 +684,7 @@ impl AAPState {
 
 /// What this platform's backend can really do. The UI hides the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct PlatformFeatures {
     /// Noise control and every setting stored in the headphones.
     pub controls: bool,
