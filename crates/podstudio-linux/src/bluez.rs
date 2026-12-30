@@ -4,10 +4,14 @@
 //! - Real-time `PropertiesChanged` signal listener (0ms connect/disconnect + BLE `0x004C` Continuity proximity)
 
 use futures_util::StreamExt;
-use podstudio_core::ble::{parse_apple_continuity, APPLE_COMPANY_ID};
+use podstudio_core::ble::{
+    parse_apple_continuity, APPLE_COMPANY_ID, CONTINUITY_PROXIMITY_PAIRING,
+};
 use podstudio_core::{BTDevice, BleProximityEvent, Failure};
+use crate::attention::Listen;
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, MatchRule, MessageStream, Proxy};
 
@@ -187,6 +191,8 @@ pub async fn disconnect_device(mac: &str) -> Result<(), Failure> {
 #[derive(Debug, Clone)]
 pub enum BluezSignal {
     DeviceStateChanged,
+    /// An adapter was switched on or off, came or went.
+    AdapterChanged,
     BleProximity(BleProximityEvent),
 }
 
@@ -257,26 +263,68 @@ fn is_classic_only(conf: &str) -> bool {
     })
 }
 
-/// Looks for nearby Bluetooth LE broadcasts, which is how a case says it was opened.
+/// Listens for the headphones' broadcasts, which is how a case says it was opened.
 /// BlueZ stops by itself if the connection that asked goes away.
-#[derive(Default)]
 pub struct Scanner {
-    conn: Option<Connection>,
+    /// The adapter listening by itself.
+    monitor: Option<Connection>,
+    /// Asking around.
+    scan: Option<Connection>,
+    /// This adapter can't listen by itself: don't try on every turn.
+    scan_only: bool,
+    on_found: OnFound,
 }
 
+type OnFound = Arc<dyn Fn(BleProximityEvent) + Send + Sync>;
+
 impl Scanner {
-    pub fn is_on(&self) -> bool {
-        self.conn.is_some()
+    /// `on_found` gets what headphones say when they're first heard. What changes later
+    /// arrives through `watch_bluez_signals`.
+    pub fn new(on_found: impl Fn(BleProximityEvent) + Send + Sync + 'static) -> Self {
+        Self {
+            monitor: None,
+            scan: None,
+            scan_only: false,
+            on_found: Arc::new(on_found),
+        }
     }
 
-    pub async fn start(&mut self) {
-        if self.is_on() {
+    /// Whether the adapter is listening by itself.
+    pub fn listens_alone(&self) -> bool {
+        self.monitor.as_ref().is_some_and(|c| !c.is_closed())
+    }
+
+    pub async fn set(&mut self, listen: Listen) {
+        if listen == Listen::Off {
+            if let Some(conn) = self.monitor.take() {
+                // Closing the connection takes the monitor away.
+                let _ = conn.close().await;
+            }
+        } else if !self.scan_only && !self.listens_alone() {
+            self.monitor = monitor::register(self.on_found.clone()).await.ok();
+            self.scan_only = self.monitor.is_none();
+        }
+        if listen == Listen::Closely {
+            self.start_scan().await;
+        } else {
+            self.stop_scan().await;
+        }
+    }
+
+    /// Bluetooth restarted or changed: BlueZ forgot what we asked for, without a word.
+    pub async fn reset(&mut self) {
+        self.set(Listen::Off).await;
+        self.scan_only = false;
+    }
+
+    async fn start_scan(&mut self) {
+        if self.scan.is_some() {
             return;
         }
         // Some adapters refuse a scan limited to LE: then ask for a general one.
         for transport in ["le", "auto"] {
             if let Ok(conn) = Self::begin(transport).await {
-                self.conn = Some(conn);
+                self.scan = Some(conn);
                 return;
             }
         }
@@ -297,8 +345,8 @@ impl Scanner {
         Ok(conn)
     }
 
-    pub async fn stop(&mut self) {
-        let Some(conn) = self.conn.take() else { return };
+    async fn stop_scan(&mut self) {
+        let Some(conn) = self.scan.take() else { return };
         if let Some(path) = adapter_path(&conn).await {
             if let Ok(adapter) = Proxy::new(&conn, "org.bluez", path, "org.bluez.Adapter1").await {
                 let _ = adapter.call::<_, _, ()>("StopDiscovery", &()).await;
@@ -306,6 +354,117 @@ impl Scanner {
         }
         let _ = conn.close().await;
     }
+}
+
+/// BlueZ's advertisement monitor: it listens by itself, without asking around, and only
+/// wakes this program for the headphones' kind of broadcast. Only used if the adapter itself
+/// does the filtering, which is what saves power. Some versions of BlueZ also need
+/// `Experimental = true`.
+mod monitor {
+    use super::*;
+    use zbus::interface;
+
+    const ROOT: &str = "/com/podstudio/monitor";
+    const MANAGER: &str = "org.bluez.AdvertisementMonitorManager1";
+    const IN_THE_ADAPTER: &str = "controller-patterns";
+    /// Manufacturer data, in advertising data types.
+    const MANUFACTURER: u8 = 0xFF;
+    /// BlueZ accepts the request first and says later whether it could activate it.
+    const ACTIVATION: Duration = Duration::from_secs(2);
+
+    enum Status {
+        Active,
+        Refused,
+    }
+
+    struct Monitor {
+        on_found: OnFound,
+        status: tokio::sync::mpsc::UnboundedSender<Status>,
+    }
+
+    #[interface(name = "org.bluez.AdvertisementMonitor1")]
+    impl Monitor {
+        async fn release(&self, #[zbus(connection)] conn: &Connection) {
+            let _ = self.status.send(Status::Refused);
+            // Also later on, as when Bluetooth restarts: closed, `Scanner` starts again.
+            let _ = conn.clone().close().await;
+        }
+
+        fn activate(&self) {
+            let _ = self.status.send(Status::Active);
+        }
+
+        async fn device_found(&self, device: OwnedObjectPath, #[zbus(connection)] conn: &Connection) {
+            let (on_found, conn) = (self.on_found.clone(), conn.clone());
+            // Not here: BlueZ is waiting for this call to end.
+            tokio::spawn(async move {
+                if let Some(ev) = read_broadcast(&conn, &device).await {
+                    on_found(ev);
+                }
+            });
+        }
+
+        fn device_lost(&self, _device: OwnedObjectPath) {}
+
+        #[zbus(property, name = "Type")]
+        fn kind(&self) -> &str {
+            "or_patterns"
+        }
+
+        /// Repeats at most every half a second. Left out, only the first broadcast would
+        /// arrive, and never what changes after it.
+        #[zbus(property, name = "RSSISamplingPeriod")]
+        fn sampling_period(&self) -> u16 {
+            5
+        }
+
+        /// Where to look, in what kind of data, and what for.
+        #[zbus(property)]
+        fn patterns(&self) -> Vec<(u8, u8, Vec<u8>)> {
+            let [lo, hi] = APPLE_COMPANY_ID.to_le_bytes();
+            vec![(0, MANUFACTURER, vec![lo, hi, CONTINUITY_PROXIMITY_PAIRING])]
+        }
+    }
+
+    async fn read_broadcast(conn: &Connection, device: &OwnedObjectPath) -> Option<BleProximityEvent> {
+        let proxy = Proxy::new(conn, "org.bluez", device, "org.freedesktop.DBus.Properties")
+            .await
+            .ok()?;
+        let props: HashMap<String, OwnedValue> =
+            proxy.call("GetAll", &("org.bluez.Device1",)).await.ok()?;
+        let rssi = extract_i16(&props, "RSSI").unwrap_or(-100);
+        extract_apple_ble_from_mfr(&address_of(device.as_str()), rssi, props.get("ManufacturerData")?)
+    }
+
+    pub async fn register(on_found: OnFound) -> zbus::Result<Connection> {
+        let (status, mut answer) = tokio::sync::mpsc::unbounded_channel();
+        let conn = Connection::system().await?;
+        let adapter = adapter_path(&conn)
+            .await
+            .ok_or_else(|| zbus::Error::Failure("no adapter".into()))?;
+        let manager = Proxy::new(&conn, "org.bluez", adapter, MANAGER).await?;
+        let features: Vec<String> = manager.get_property("SupportedFeatures").await?;
+        if !features.iter().any(|f| f == IN_THE_ADAPTER) {
+            return Err(zbus::Error::Failure("the adapter doesn't filter".into()));
+        }
+        let server = conn.object_server();
+        server.at(ROOT, zbus::fdo::ObjectManager).await?;
+        server.at(format!("{ROOT}/0"), Monitor { on_found, status }).await?;
+        let root = zbus::zvariant::ObjectPath::try_from(ROOT)?;
+        manager.call::<_, _, ()>("RegisterMonitor", &(root,)).await?;
+        match tokio::time::timeout(ACTIVATION, answer.recv()).await {
+            Ok(Some(Status::Active)) => Ok(conn),
+            _ => {
+                let _ = conn.close().await;
+                Err(zbus::Error::Failure("monitor not activated".into()))
+            }
+        }
+    }
+}
+
+/// `/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF`
+fn address_of(path: &str) -> String {
+    path.rsplit("dev_").next().unwrap_or_default().replace('_', ":")
 }
 
 /// Whether an adapter that's switched on offers an interface.
@@ -368,7 +527,7 @@ where
                     continue;
                 };
                 if iface == "org.bluez.Adapter1" && changed.contains_key("Powered") {
-                    on_signal(BluezSignal::DeviceStateChanged);
+                    on_signal(BluezSignal::AdapterChanged);
                 }
                 if iface != "org.bluez.Device1" {
                     continue;
@@ -390,7 +549,9 @@ where
                     .iter()
                     .any(|i| ifaces.contains_key(*i));
                 let props = ifaces.remove("org.bluez.Device1");
-                if restarted || props.as_ref().is_some_and(|p| extract_bool(p, "Paired")) {
+                if restarted {
+                    on_signal(BluezSignal::AdapterChanged);
+                } else if props.as_ref().is_some_and(|p| extract_bool(p, "Paired")) {
                     on_signal(BluezSignal::DeviceStateChanged);
                 }
                 let Some(props) = props else {
@@ -402,7 +563,7 @@ where
                 if let Ok((path, ifaces)) = body.deserialize::<(OwnedObjectPath, Vec<String>)>() {
                     strength.remove(path.as_str());
                     if ifaces.iter().any(|i| i == "org.bluez.Adapter1") {
-                        on_signal(BluezSignal::DeviceStateChanged);
+                        on_signal(BluezSignal::AdapterChanged);
                     }
                 }
                 continue;
@@ -416,8 +577,7 @@ where
         let Some(data) = props.get("ManufacturerData") else {
             continue;
         };
-        // `/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF`
-        let addr = path.rsplit("dev_").next().unwrap_or_default().replace('_', ":");
+        let addr = address_of(&path);
         let rssi = strength.get(&path).copied().unwrap_or(-100);
         if let Some(ev) = extract_apple_ble_from_mfr(&addr, rssi, data) {
             on_signal(BluezSignal::BleProximity(ev));

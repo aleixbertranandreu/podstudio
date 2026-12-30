@@ -37,3 +37,19 @@ It also connects them when you put them on near the computer, unless a phone or 
 is using them. You can turn that off in Settings.
 Broadcasts aren't signed, so someone nearby could repeat a recorded one and make your computer
 connect to your headphones; they can't connect anything of their own.
+
+## What it costs
+
+While your headphones aren't connected, the Bluetooth adapter listens by itself and PodStudio
+sleeps. When yours show up, PodStudio looks closely for a few seconds, and in turns while they
+stay near and free. If a phone is using them, it goes back to sleep.
+
+This needs an adapter that can filter broadcasts. To see if yours does, look for
+`controller-patterns` here:
+
+```sh
+busctl get-property org.bluez /org/bluez/hci0 org.bluez.AdvertisementMonitorManager1 SupportedFeatures
+```
+
+Without it, or in versions of BlueZ that only offer it with `Experimental = true`, PodStudio
+looks in turns, 6 seconds out of every 9.
