@@ -74,6 +74,18 @@ cd podstudio/packaging/aur
 makepkg -si
 ```
 
+<a name="nixos"></a>**NixOS and Nix**
+
+```sh
+nix run github:aleixbertranandreu/podstudio
+```
+
+To install it, add the flake to your inputs and `podstudio.packages.${system}.default` to
+`environment.systemPackages`.
+
+**ARM64:** the installer picks the right package. By hand, change `amd64` for `arm64` or
+`x86_64` for `aarch64` in the commands above.
+
 **Any other distribution:** the `.AppImage` in [Releases](https://github.com/aleixbertranandreu/podstudio/releases/latest).
 
 </details>
