@@ -363,6 +363,24 @@ pub const APPLE_ECOSYSTEM_CATALOG: &[AppleModelSpec] = &[
         "airpods_open",
         DeviceCapabilities::airpods_4_anc(),
     ),
+    spec(
+        0x2036,
+        "AirPods 5",
+        "AirPods 5",
+        ChipFamily::H2,
+        FormFactor::OpenBuds,
+        "airpods_open",
+        DeviceCapabilities::airpods_4_anc(),
+    ),
+    spec(
+        0x2030,
+        "AirPods 5 (Wireless Charging)",
+        "AirPods 5",
+        ChipFamily::H2,
+        FormFactor::OpenBuds,
+        "airpods_open",
+        DeviceCapabilities::airpods_4_anc(),
+    ),
     // ─── AirPods Pro ────────────────────────────────────────────────────
     spec(
         0x200E,
@@ -418,6 +436,20 @@ pub const APPLE_ECOSYSTEM_CATALOG: &[AppleModelSpec] = &[
         FormFactor::OverEarMax,
         "airpods_max",
         DeviceCapabilities::airpods_max(),
+    ),
+    spec(
+        0x202D,
+        "AirPods Max 2",
+        "AirPods Max 2",
+        ChipFamily::H2,
+        FormFactor::OverEarMax,
+        "airpods_max",
+        DeviceCapabilities {
+            has_adaptive: true,
+            has_conversation_awareness: true,
+            has_adaptive_volume: true,
+            ..DeviceCapabilities::airpods_max()
+        },
     ),
     // ─── Beats In-Ear (W1 / H1 / H2 / Beats Custom) ─────────────────────
     spec(
@@ -509,6 +541,24 @@ pub const APPLE_ECOSYSTEM_CATALOG: &[AppleModelSpec] = &[
         FormFactor::BeatsInEar,
         "beats_inear",
         DeviceCapabilities::airpods_pro_h2(),
+    ),
+    spec(
+        0x201D,
+        "Powerbeats Pro 2",
+        "Powerbeats Pro 2",
+        ChipFamily::H2,
+        FormFactor::BeatsInEar,
+        "beats_inear",
+        DeviceCapabilities::airpods_pro_h2(),
+    ),
+    spec(
+        0x202F,
+        "Powerbeats Fit",
+        "Powerbeats Fit",
+        ChipFamily::Unknown,
+        FormFactor::BeatsInEar,
+        "beats_inear",
+        DeviceCapabilities::beats_in_ear_anc(),
     ),
     // ─── Beats Over-Ear / On-Ear ────────────────────────────────────────
     spec(

@@ -8,8 +8,8 @@
 use crate::{audio, ble, config, devices, smtc};
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::{
-    AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo, BleProximityEvent, DaemonCommand,
-    DriverStatus, Failure, PlatformFeatures, StateSnapshot, BROADCAST_MIN_RSSI,
+    AAPState, AppConfig, AudioStatus, BTDevice, BleProximityEvent, DaemonCommand,
+    DriverStatus, Failure, PlatformFeatures, Reading, StateSnapshot, BROADCAST_MIN_RSSI,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,6 +20,9 @@ use tokio::sync::broadcast;
 
 /// How often paired devices and the volume are read again.
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
+
+/// A level heard longer ago than this is shown as old.
+const FRESH_SECS: f64 = 150.0;
 
 fn now_ts() -> f64 {
     SystemTime::now()
@@ -40,7 +43,7 @@ struct SharedWinState {
     devices: Vec<BTDevice>,
     audio: AudioStatus,
     /// Last battery seen per device: left, right, case.
-    battery: HashMap<String, [BatteryInfo; 3]>,
+    battery: HashMap<String, [Reading; 3]>,
     lid_detector: OpenLidDetector,
     paused_by_us: bool,
     prev_in_ear: Option<u8>,
@@ -144,11 +147,8 @@ impl WindowsPodStudioService {
 
             let mut changed = false;
             let known = s.battery.entry(dev.mac.clone()).or_default();
-            for (slot, new) in known.iter_mut().zip([&ev.left, &ev.right, &ev.case_bat]) {
-                if new.available && slot != new {
-                    *slot = new.clone();
-                    changed = true;
-                }
+            for (reading, new) in known.iter_mut().zip([&ev.left, &ev.right, &ev.case_bat]) {
+                changed |= reading.take(new, false, now_ts());
             }
 
             let mut media = None;
@@ -193,7 +193,14 @@ impl WindowsPodStudioService {
         let mut aap = AAPState::default();
         if let Some(dev) = &device {
             let [left, right, case] = s.battery.get(&dev.mac).cloned().unwrap_or_default();
-            let live = |b: BatteryInfo| if dev.connected { b } else { b.as_cached() };
+            let now = now_ts();
+            let live = |r: Reading| {
+                if dev.connected && now - r.ts < FRESH_SECS {
+                    r.info
+                } else {
+                    r.as_cached().unwrap_or_default()
+                }
+            };
             (aap.left, aap.right, aap.case) = (live(left), live(right), live(case));
         }
         StateSnapshot {
@@ -275,7 +282,7 @@ impl WindowsPodStudioService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use podstudio_core::FormFactor;
+    use podstudio_core::{BatteryInfo, FormFactor};
 
     fn service(connected: bool) -> Arc<WindowsPodStudioService> {
         let svc = WindowsPodStudioService::build(AppConfig::default());
@@ -306,9 +313,8 @@ mod tests {
             lid_counter: 1,
             left_in_ear: true,
             right_in_ear: true,
-            is_pairing_mode: false,
-            connected: false,
             timestamp: 100.0,
+            ..Default::default()
         }
     }
 

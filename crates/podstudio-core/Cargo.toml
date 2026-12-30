@@ -5,7 +5,12 @@ edition.workspace = true
 license.workspace = true
 description = "OS-agnostic Apple Accessory Protocol (AAP), BLE Continuity 0x004C, and Apple/Beats capability engine for PodStudio"
 
+[features]
+# Sample keys, for the tests of other crates.
+test-keys = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 sys-locale = "0.3"
+aes = "0.8"

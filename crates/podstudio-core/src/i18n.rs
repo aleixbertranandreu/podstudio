@@ -55,6 +55,13 @@ impl Lang {
             Self::Ca => format!("Bateria baixa: queda un {pct} %"),
         }
     }
+    pub fn low_case(self, pct: u8) -> String {
+        match self {
+            Self::En => format!("The case is low: {pct}% left"),
+            Self::Es => format!("El estuche tiene poca batería: queda un {pct} %"),
+            Self::Ca => format!("L'estoig té poca bateria: queda un {pct} %"),
+        }
+    }
     pub fn mode(self, mode: u8) -> &'static str {
         match mode {
             MODE_OFF => self.pick("Off", "Desactivado", "Desactivat"),

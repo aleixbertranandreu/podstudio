@@ -55,6 +55,8 @@ export interface BatteryInfo {
   charging: boolean;
   available: boolean;
   cached?: boolean;
+  /** When a cached level was read, in seconds. */
+  seen_ts?: number;
 }
 
 export interface HeadTrackingImu {
@@ -175,6 +177,8 @@ export interface BleProximityEvent {
 /** What this platform's backend can do. The UI hides the rest. */
 export interface PlatformFeatures {
   nearby: boolean;
+  /** `nearby` is off because of a system setting the app can change. */
+  can_enable_nearby: boolean;
   controls: boolean;
   connect: boolean;
   microphone: boolean;
@@ -197,6 +201,7 @@ export interface AppConfig {
   pause_on_mic: boolean;
   auto_popup: boolean;
   ble_open_lid_popup: boolean;
+  connect_on_wear: boolean;
   notifications: boolean;
   theme: "dark" | "light" | "auto";
   low_battery_warn: number;

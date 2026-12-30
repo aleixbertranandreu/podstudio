@@ -19,10 +19,13 @@ pub const CONTINUITY_PROXIMITY_PAIRING: u8 = 0x07;
 /// - `data[1]`: length (typically `0x19` = 25)
 /// - `data[2]`: mode (`0x01` = paired/status broadcast, `0x00` = pairing mode)
 /// - `data[3..5]`: big-endian 16-bit model ID (e.g., `0x27 0x20` for AirPods Pro 3 `0x2027`)
-/// - `data[5]`: status flags (bit 5 = flip primary bud; bits 1 & 3 = in-ear flags)
-/// - `data[6]`: earbuds battery nibbles (`high` & `low` 0..=10 -> 0..=100%, `0x0F` = unavailable)
-/// - `data[7]`: low nibble = case battery (0..=10), bit 4 = left charging, bit 5 = right charging, bit 6 = case charging
+/// - `data[5]`: status flags (bit 5 = the main earbud is the left one; bit 6 = the earbud sending this is in the case; bits 1 & 3 = in-ear flags)
+/// - `data[6]`: earbuds battery (low nibble = main earbud, high nibble = the other; 0..=10 -> 0..=100%, `0x0F` = unavailable)
+/// - `data[7]`: low nibble = case battery (0..=10), bit 4 = main earbud charging, bit 5 = the other charging, bit 6 = case charging
 /// - `data[8]`: lid open state & rolling open counter (bit 3 = closed, bits 0-2 = times opened)
+/// - `data[9]`: color
+/// - `data[10]`: what they're doing (`0x00` = not connected to anything)
+/// - `data[11..27]`: exact levels, encrypted (see `proximity`)
 pub fn parse_apple_continuity(
     address: &str,
     rssi: i16,
@@ -62,30 +65,21 @@ fn parse_proximity_body(
     let spec = lookup_by_ble_model_id(raw_model_be)?;
 
     let status = body[3];
-    let flipped = (status & 0x20) == 0;
-    let primary_in_ear = (status & 0x02) != 0;
-    let secondary_in_ear = (status & 0x08) != 0;
-    let (left_in_ear, right_in_ear) = if flipped {
-        (secondary_in_ear, primary_in_ear)
+    let main_is_left = status & 0x20 != 0;
+    let sender_in_case = status & 0x40 != 0;
+    // The bits follow the earbud sending this: the main one, unless it's in the case.
+    let (low, high) = (status & 0x02 != 0, status & 0x08 != 0);
+    let (left_in_ear, right_in_ear) = if main_is_left != sender_in_case {
+        (low, high)
     } else {
-        (primary_in_ear, secondary_in_ear)
+        (high, low)
     };
 
-    let pods_bat = body[4];
-    let hi_nib = (pods_bat >> 4) & 0x0F;
-    let lo_nib = pods_bat & 0x0F;
-
+    let (main_nib, other_nib) = (body[4] & 0x0F, body[4] >> 4);
     let flags_case = body[5];
     let case_nib = flags_case & 0x0F;
-    let chg_primary = (flags_case & 0x10) != 0;
-    let chg_secondary = (flags_case & 0x20) != 0;
-    let chg_case = (flags_case & 0x40) != 0;
-
-    let (left_nib, right_nib, left_chg, right_chg) = if flipped {
-        (lo_nib, hi_nib, chg_secondary, chg_primary)
-    } else {
-        (hi_nib, lo_nib, chg_primary, chg_secondary)
-    };
+    let main = BatteryInfo::from_ble_nibble(main_nib, flags_case & 0x10 != 0);
+    let other = BatteryInfo::from_ble_nibble(other_nib, flags_case & 0x20 != 0);
 
     let lid_byte = body[6];
     // Bit 3 is set while the lid is closed. The case only reports its battery through
@@ -94,15 +88,19 @@ fn parse_proximity_body(
     let lid_counter = lid_byte & 0x07;
 
     let (left, right, case_bat) = if spec.capabilities.single_battery {
-        let single = BatteryInfo::from_ble_nibble(hi_nib.min(lo_nib), chg_primary || chg_secondary);
+        let charging = main.charging || other.charging;
+        let single = BatteryInfo::from_ble_nibble(main_nib.min(other_nib), charging);
         (single.clone(), single, BatteryInfo::default())
     } else {
-        (
-            BatteryInfo::from_ble_nibble(left_nib, left_chg),
-            BatteryInfo::from_ble_nibble(right_nib, right_chg),
-            BatteryInfo::from_ble_nibble(case_nib, chg_case),
-        )
+        let (left, right) = if main_is_left { (main, other) } else { (other, main) };
+        let case = BatteryInfo::from_ble_nibble(case_nib, flags_case & 0x40 != 0);
+        (left, right, case)
     };
+    // One-piece headphones encrypt theirs in a layout nobody has confirmed: leave it.
+    let sealed = body
+        .get(9..25)
+        .filter(|_| !is_pairing_mode && !spec.capabilities.single_battery)
+        .and_then(|b| b.try_into().ok());
 
     Some(BleProximityEvent {
         address: address.to_ascii_uppercase(),
@@ -119,6 +117,9 @@ fn parse_proximity_body(
         left_in_ear,
         right_in_ear,
         is_pairing_mode,
+        in_use: body.get(8).is_some_and(|&b| b != 0),
+        sealed,
+        main_is_left,
         connected: false,
         timestamp: now_ts,
     })
@@ -174,15 +175,15 @@ mod tests {
     #[test]
     fn test_decode_airpods_pro_3_ble_continuity() {
         // Type 0x07, len 0x19 (25 bytes), mode 0x01, model 0x2720 (AirPods Pro 3),
-        // status 0x20 (not flipped), pods 0x9A (L=90%, R=100%), case=80% + case charging (0x48), lid=0x03
+        // status 0x20 (left is the main one), pods 0x9A (L=100%, R=90%), case=80% + case charging (0x48), lid=0x03
         let mut payload = vec![0x07, 0x19, 0x01, 0x27, 0x20, 0x20, 0x9A, 0x48, 0x03];
         payload.resize(27, 0x00);
 
         let ev = parse_apple_continuity("AA:BB:CC:DD:EE:03", -48, &payload, 100.0).unwrap();
         assert_eq!(ev.product_id, 0x2027);
         assert_eq!(ev.model_name, "AirPods Pro 3");
-        assert_eq!(ev.left.level, Some(90));
-        assert_eq!(ev.right.level, Some(100));
+        assert_eq!(ev.left.level, Some(100));
+        assert_eq!(ev.right.level, Some(90));
         assert_eq!(ev.case_bat.level, Some(80));
         assert!(ev.case_bat.charging);
         assert!(ev.lid_open);
@@ -205,5 +206,34 @@ mod tests {
         payload[7] = 0x0F;
         let away = parse_apple_continuity("AA:BB:CC:DD:EE:03", -48, &payload, 140.0).unwrap();
         assert!(!away.lid_open);
+    }
+
+    /// Sides follow the main earbud, for levels, charging, ears and the encrypted block alike.
+    #[test]
+    fn tells_left_from_right() {
+        use crate::proximity::testing::{keys, seal};
+        // Main earbud 80% charging and worn, the other 50%; case 40%, playing something.
+        let mut payload = vec![0x07, 0x19, 0x01, 0x27, 0x20, 0x22, 0x58, 0x14, 0x00, 0x00, 0x05];
+        payload.extend(seal(0x80 | 83, 57, 44));
+        for (status, left, right) in [(0x22, 80, 50), (0x02, 50, 80)] {
+            payload[5] = status;
+            let mut ev = parse_apple_continuity("70:81:94:0D:FB:AA", -48, &payload, 0.0).unwrap();
+            assert_eq!((ev.left.level, ev.right.level), (Some(left), Some(right)));
+            assert_eq!(ev.left.charging, status == 0x22);
+            assert_eq!((ev.left_in_ear, ev.right_in_ear), (status == 0x22, status != 0x22));
+            assert!(ev.in_use);
+
+            assert_eq!(ev.unlock(&keys()), [true; 3]);
+            let exact = if status == 0x22 { (83, 57) } else { (57, 83) };
+            assert_eq!((ev.left.level, ev.right.level), (Some(exact.0), Some(exact.1)));
+            assert_eq!(ev.case_bat.level, Some(44));
+        }
+
+        // The case is missing from the encrypted block: the rough level stays, as rough.
+        payload.truncate(11);
+        payload.extend(seal(83, 57, 0xFF));
+        let mut ev = parse_apple_continuity("70:81:94:0D:FB:AA", -48, &payload, 0.0).unwrap();
+        assert_eq!(ev.unlock(&keys()), [true, true, false]);
+        assert_eq!(ev.case_bat.level, Some(40));
     }
 }

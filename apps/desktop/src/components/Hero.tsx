@@ -1,5 +1,7 @@
 import { Variants, motion } from "framer-motion";
 import { Zap } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ago } from "../lib/i18n";
 import { BatteryInfo } from "../types/podstudio";
 import { ArtFamily, DeviceArt, Part, isSingle } from "./DeviceArt";
 import { cx } from "./ui";
@@ -99,6 +101,19 @@ const READING: Variants = {
   shown: { opacity: 1, y: 0, transition: { duration: 0.28, delay: 0.42, ease: [0.2, 0, 0, 1] } },
 };
 
+/** How long ago an old level was read. Keeps itself up to date. */
+function Age({ info, live }: { info: BatteryInfo; live: boolean }) {
+  const [, tick] = useState(0);
+  const old = info.level !== null && (!live || !info.available) ? info.seen_ts : undefined;
+  useEffect(() => {
+    if (!old) return;
+    const timer = window.setInterval(() => tick((n) => n + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, [old]);
+  const text = ago(old);
+  return text && <span className="whitespace-nowrap text-small text-fg-3">{text}</span>;
+}
+
 /** Hardware picture and per-part battery readout. */
 export function Hero({
   family,
@@ -120,7 +135,7 @@ export function Hero({
   return (
     <div
       className={cx(
-        "grid w-full items-end gap-1",
+        "grid w-full items-start gap-1",
         single ? "grid-cols-1" : "grid-cols-3",
         className
       )}
@@ -151,6 +166,7 @@ export function Hero({
             <motion.figcaption variants={READING} className="flex flex-col items-center gap-0.5">
               <BatteryCapsule info={p.info} live={live} />
               {!single && <span className="text-small text-fg-3">{p.label}</span>}
+              <Age info={p.info} live={live} />
             </motion.figcaption>
           </figure>
         );

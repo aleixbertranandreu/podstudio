@@ -323,6 +323,28 @@ function ConnectPanel({ snapshot, dispatch }: { snapshot: StateSnapshot; dispatc
   );
 }
 
+/** Without Bluetooth LE the case can't say its level when it opens. */
+function LowEnergyNotice({ dispatch }: { dispatch: Dispatch }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-control bg-fill py-2 pl-3 pr-2">
+      <p className="m-0 text-small text-fg-2">{t.leOff}</p>
+      <Button
+        size="sm"
+        title={t.leHint}
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await dispatch({ action: "enable_low_energy" });
+          setBusy(false);
+        }}
+      >
+        {busy ? t.leTurningOn : t.leOn}
+      </Button>
+    </div>
+  );
+}
+
 /* ── Main view ───────────────────────────────────────── */
 
 export function MainView({
@@ -415,6 +437,10 @@ export function MainView({
           <p className="m-0 text-body font-medium text-fg">{t.noHeadphones}</p>
           <p className="m-0 text-small text-fg-2">{t.noHeadphonesHint}</p>
         </div>
+      )}
+
+      {features.can_enable_nearby && device?.capabilities.has_case_battery && !aap.case.available && (
+        <LowEnergyNotice dispatch={dispatch} />
       )}
 
       {connected ? (

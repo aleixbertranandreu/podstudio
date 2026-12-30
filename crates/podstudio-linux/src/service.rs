@@ -8,6 +8,7 @@ use crate::audio;
 use crate::bluez::{self, BluezSignal, Scanner};
 use crate::config;
 use crate::eq::{self, Equalizer};
+use crate::keys::{self, Keyring};
 use crate::l2cap::{L2capAapClient, PacketLog};
 use crate::mic;
 use crate::mpris;
@@ -15,7 +16,8 @@ use crate::system_battery;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::{
     AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo, BleProximityEvent, CachedBattery,
-    DaemonCommand, DriverStatus, Failure, Lang, PlatformFeatures, StateSnapshot,
+    DaemonCommand, DriverStatus, Failure, Lang, PlatformFeatures, ProximityKeys, Reading,
+    StateSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -52,6 +54,10 @@ pub enum PodStudioEvent {
     TogglePopover,
 }
 
+/// Weakest signal (dBm) to connect when they're put on. The head gets in the way, so it's
+/// lower than for a case on the desk, but still about the same room.
+const WEAR_MIN_RSSI: i16 = -80;
+
 struct SharedState {
     cfg: AppConfig,
     devices: Vec<BTDevice>,
@@ -67,8 +73,17 @@ struct SharedState {
     in_ear_on_mic: u8,
     prev_connected: bool,
     warned_low_bat: bool,
-    /// Last battery seen per device this session: left, right, case.
-    last_battery: HashMap<String, [BatteryInfo; 3]>,
+    warned_low_case: bool,
+    /// Last battery seen per device: left, right, case. The case is remembered between runs.
+    last_battery: HashMap<String, [Reading; 3]>,
+    /// The headphones' own keys, to know which broadcasts are theirs and read exact levels.
+    keys: Keyring,
+    /// Whether broadcasts can be heard, and if not, whether that can be fixed from here.
+    low_energy: bool,
+    can_enable_low_energy: bool,
+    /// Per device, whether its last broadcast since disconnecting said it was in the ears.
+    worn: HashMap<String, bool>,
+    connected_on_wear_ts: f64,
     /// Last stereo profile per card, to return to after using the microphone.
     last_a2dp: HashMap<String, String>,
     /// The computer microphone in use before switching to the headphones'.
@@ -87,14 +102,80 @@ struct SharedState {
 }
 
 impl SharedState {
-    /// Keeps the case level for next time, writing to disk only when it moves.
+    /// Keeps the case level for next time. Writes to disk only when it moves, or now and
+    /// then to keep its time.
     fn remember_case(&mut self, mac: &str, level: u8) {
-        if self.cfg.case_battery_cache.get(mac).is_some_and(|c| c.level == level) {
+        let now = now_ts();
+        let known = self.cfg.case_battery_cache.get(mac);
+        if known.is_some_and(|c| c.level == level && now - c.ts < 600.0) {
             return;
         }
-        let cached = CachedBattery { level, ts: now_ts() };
+        let cached = CachedBattery { level, ts: now };
         self.cfg.case_battery_cache.insert(mac.to_string(), cached);
         config::save_config(&self.cfg);
+    }
+
+    /// Takes new levels (left, right, case) of one device. True if there's something to show.
+    fn take_battery(&mut self, mac: &str, new: [&BatteryInfo; 3], exact: [bool; 3]) -> bool {
+        let now = now_ts();
+        let known = self.last_battery.entry(mac.to_string()).or_default();
+        let mut changed = false;
+        for ((reading, new), exact) in known.iter_mut().zip(new).zip(exact) {
+            changed |= reading.take(new, exact, now);
+        }
+        let case = known[2].info.level.filter(|_| new[2].available);
+        if let Some(level) = case {
+            self.remember_case(mac, level);
+        }
+        changed
+    }
+
+    /// The case level to warn about, once each time it runs low.
+    fn low_case(&mut self, case: &BatteryInfo) -> Option<u8> {
+        let level = case.level.filter(|_| case.available)?;
+        let threshold = self.cfg.low_battery_warn;
+        if case.charging || level > threshold.saturating_add(5) {
+            self.warned_low_case = false;
+        } else if level <= threshold && self.cfg.notifications && !self.warned_low_case {
+            self.warned_low_case = true;
+            return Some(level);
+        }
+        None
+    }
+
+    /// Whose broadcast this is, and whether their keys prove it. Without keys there's only
+    /// the model, and anyone can have the same. A paired address isn't proof either: anyone
+    /// can send one.
+    fn broadcast_owner(&self, ev: &BleProximityEvent) -> Option<(BTDevice, bool)> {
+        let proven = |d: &&BTDevice| self.keys.get(&d.mac).is_some_and(|k| k.owns(&ev.address));
+        if let Some(dev) = self.devices.iter().find(proven) {
+            return Some((dev.clone(), true));
+        }
+        let guess = |d: &&BTDevice| {
+            d.mac.eq_ignore_ascii_case(&ev.address)
+                || (!self.keys.contains_key(&d.mac) && d.matches_broadcast(ev))
+        };
+        LinuxPodStudioService::pick_device(&self.devices, &self.active_mac)
+            .filter(guess)
+            .or_else(|| self.devices.iter().find(guess))
+            .map(|d| (d.clone(), false))
+    }
+
+    /// Whether they were just put on, near this computer and with nothing else using them.
+    fn just_put_on(&mut self, mac: &str, ev: &BleProximityEvent) -> bool {
+        let before = self.worn.insert(mac.to_string(), ev.is_worn());
+        let now = now_ts();
+        let due = before == Some(false)
+            && ev.is_worn()
+            && !ev.in_use
+            && ev.rssi >= WEAR_MIN_RSSI
+            && self.cfg.connect_on_wear
+            && now - self.connected_on_wear_ts > 20.0
+            && !self.devices.iter().any(|d| d.connected);
+        if due {
+            self.connected_on_wear_ts = now;
+        }
+        due
     }
 
     fn set_audio(&mut self, audio: AudioStatus) {
@@ -218,6 +299,13 @@ async fn keep_playing<T>(change: impl std::future::Future<Output = T>) -> T {
     result
 }
 
+fn notify_low_case(rt: &tokio::runtime::Handle, dev: &BTDevice, level: u8) {
+    let name = dev.display_name();
+    rt.spawn(async move {
+        mpris::notify(&name, &Lang::system().low_case(level)).await;
+    });
+}
+
 fn opened_case(dev: &BTDevice, st: &AAPState, now: f64) -> BleProximityEvent {
     BleProximityEvent {
         address: dev.mac.clone(),
@@ -230,12 +318,9 @@ fn opened_case(dev: &BTDevice, st: &AAPState, now: f64) -> BleProximityEvent {
         right: st.right.clone(),
         case_bat: st.case.clone(),
         lid_open: true,
-        lid_counter: 0,
-        left_in_ear: false,
-        right_in_ear: false,
-        is_pairing_mode: false,
         connected: true,
         timestamp: now,
+        ..Default::default()
     }
 }
 
@@ -294,6 +379,15 @@ impl LinuxPodStudioService {
     fn build(cfg: AppConfig, rt_handle: tokio::runtime::Handle) -> Arc<Self> {
         let active_mac = cfg.preferred_mac.clone();
         let (events, _) = broadcast::channel(128);
+        let last_battery = cfg
+            .case_battery_cache
+            .iter()
+            .map(|(mac, c)| {
+                let info = BatteryInfo::from_percent(c.level, false);
+                let case = Reading { info, ts: c.ts };
+                (mac.clone(), [Reading::default(), Reading::default(), case])
+            })
+            .collect();
 
         let shared = Arc::new(Mutex::new(SharedState {
             cfg,
@@ -309,7 +403,13 @@ impl LinuxPodStudioService {
             in_ear_on_mic: 0,
             prev_connected: false,
             warned_low_bat: false,
-            last_battery: HashMap::new(),
+            warned_low_case: false,
+            last_battery,
+            keys: keys::load(),
+            low_energy: true,
+            can_enable_low_energy: false,
+            worn: HashMap::new(),
+            connected_on_wear_ts: 0.0,
             last_a2dp: HashMap::new(),
             last_mic: None,
             pending_mic: None,
@@ -321,7 +421,11 @@ impl LinuxPodStudioService {
 
         let svc = Arc::new(Self {
             shared,
-            aap: Mutex::new(L2capAapClient::new(Arc::new(|_| {}), PacketLog::default())),
+            aap: Mutex::new(L2capAapClient::new(
+                Arc::new(|_| {}),
+                Arc::new(|_, _| {}),
+                PacketLog::default(),
+            )),
             packet_log: PacketLog::default(),
             eq: Equalizer::new(config::runtime_dir().join("eq.conf")),
             mic_test_running: AtomicBool::new(false),
@@ -419,7 +523,14 @@ impl LinuxPodStudioService {
                 s.on_aap_state(st);
             }
         });
-        *self.aap.lock().unwrap() = L2capAapClient::new(on_change, self.packet_log.clone());
+        let weak = Arc::downgrade(self);
+        let on_keys = Arc::new(move |mac: &str, keys: ProximityKeys| {
+            if let Some(s) = weak.upgrade() {
+                s.on_keys(mac, keys);
+            }
+        });
+        *self.aap.lock().unwrap() =
+            L2capAapClient::new(on_change, on_keys, self.packet_log.clone());
     }
 
     pub fn shutdown(&self) {
@@ -460,15 +571,9 @@ impl LinuxPodStudioService {
                 .enumerate()
             {
                 if !bat.available {
-                    if let Some(last) = known.map(|k| &k[i]).filter(|b| b.level.is_some()) {
-                        *bat = last.as_cached();
+                    if let Some(last) = known.and_then(|k| k[i].as_cached()) {
+                        *bat = last;
                     }
-                }
-            }
-            if aap_st.case.level.is_none() {
-                if let Some(cached) = s.cfg.case_battery_cache.get(&d.mac) {
-                    aap_st.case.level = Some(cached.level);
-                    aap_st.case.cached = true;
                 }
             }
         }
@@ -478,7 +583,8 @@ impl LinuxPodStudioService {
             platform: "linux".into(),
             driver_status: DriverStatus::NativeLinuxL2cap,
             features: PlatformFeatures {
-                nearby: bluez::has_low_energy(),
+                nearby: s.low_energy,
+                can_enable_nearby: s.can_enable_low_energy,
                 controls: true,
                 connect: true,
                 microphone: true,
@@ -544,37 +650,52 @@ impl LinuxPodStudioService {
 
     fn wants_scan(&self) -> bool {
         let s = self.shared.lock().unwrap();
-        bluez::has_low_energy()
-            && s.cfg.ble_open_lid_popup
+        s.low_energy
+            && (s.cfg.ble_open_lid_popup || s.cfg.connect_on_wear)
             && !self.connecting.load(Ordering::Relaxed)
             && !s.devices.is_empty()
             && !s.devices.iter().any(|d| d.connected)
     }
 
-    /// Handles a nearby broadcast. Only this user's own models count: anyone's
-    /// headphones broadcast the same way.
-    fn on_ble_proximity(&self, mut ev: BleProximityEvent) {
-        let (popup, changed) = {
+    fn on_keys(&self, mac: &str, new: ProximityKeys) {
+        let mut s = self.shared.lock().unwrap();
+        if s.keys.get(mac) != Some(&new) {
+            s.keys.insert(mac.to_string(), new);
+            keys::save(&s.keys);
+        }
+    }
+
+    /// Handles a nearby broadcast. Only this user's own headphones count: everyone's
+    /// broadcast the same way.
+    fn on_ble_proximity(self: &Arc<Self>, mut ev: BleProximityEvent) {
+        let (popup, changed, connect, low_case) = {
             let mut s = self.shared.lock().unwrap();
-            let owner = Self::pick_device(&s.devices, &s.active_mac)
-                .filter(|d| d.matches_broadcast(&ev))
-                .or_else(|| s.devices.iter().find(|d| d.matches_broadcast(&ev)))
-                .cloned();
-            let Some(dev) = owner else { return };
+            let Some((dev, proven)) = s.broadcast_owner(&ev) else { return };
+            let exact = s.keys.get(&dev.mac).map_or([false; 3], |k| ev.unlock(k));
 
             let mut changed = false;
+            let mut connect = false;
+            let mut low_case = None;
             // While connected, the headphones report exact levels themselves.
             if !dev.connected {
-                let known = s.last_battery.entry(dev.mac.clone()).or_default();
-                for (slot, new) in known.iter_mut().zip([&ev.left, &ev.right, &ev.case_bat]) {
-                    if new.available && slot != new {
-                        *slot = new.clone();
-                        changed = true;
+                changed = s.take_battery(&dev.mac, [&ev.left, &ev.right, &ev.case_bat], exact);
+                // Broadcasts aren't signed: someone nearby could repeat a recorded one with other
+                // ear flags. At most it connects the user's own headphones, when they're near
+                // and idle, so a known address and a block that opens are enough.
+                let genuine = proven && (exact[0] || exact[1]);
+                connect = genuine && s.just_put_on(&dev.mac, &ev);
+                // Show the best there is of each part, not only what this broadcast says.
+                let known = &s.last_battery[&dev.mac];
+                for (reading, shown) in
+                    known.iter().zip([&mut ev.left, &mut ev.right, &mut ev.case_bat])
+                {
+                    if shown.available {
+                        *shown = reading.info.clone();
+                    } else if let Some(last) = reading.as_cached() {
+                        *shown = last;
                     }
                 }
-                if let Some(level) = ev.case_bat.level {
-                    s.remember_case(&dev.mac, level);
-                }
+                low_case = s.low_case(&ev.case_bat);
             }
 
             // The broadcast address is random: connecting needs the paired one.
@@ -584,8 +705,21 @@ impl LinuxPodStudioService {
             (
                 opened && s.cfg.ble_open_lid_popup && !dev.connected,
                 changed,
+                connect,
+                low_case.map(|level| (dev, level)),
             )
         };
+
+        if let Some((dev, level)) = low_case {
+            notify_low_case(&self.rt_handle, &dev, level);
+        }
+        if connect {
+            let (me, mac) = (self.clone(), ev.address.clone());
+            self.rt_handle.spawn(async move {
+                // They may be connecting by themselves too: whoever gets there first.
+                me.execute(DaemonCommand::Connect { mac: Some(mac) }).await;
+            });
+        }
 
         if popup {
             let _ = self.events.send(PodStudioEvent::OpenLidPopup(ev));
@@ -609,14 +743,9 @@ impl LinuxPodStudioService {
             let active_dev = Self::pick_device(&s.devices, &s.active_mac).cloned();
 
             if let Some(dev) = &active_dev {
-                let known = s.last_battery.entry(dev.mac.clone()).or_default();
-                for (slot, new) in known.iter_mut().zip([&st.left, &st.right, &st.case]) {
-                    if new.available {
-                        *slot = new.clone();
-                    }
-                }
-                if let (true, Some(level)) = (st.case.available, st.case.level) {
-                    s.remember_case(&dev.mac, level);
+                s.take_battery(&dev.mac, [&st.left, &st.right, &st.case], [true; 3]);
+                if let Some(level) = s.low_case(&st.case) {
+                    notify_low_case(&self.rt_handle, dev, level);
                 }
             }
 
@@ -734,8 +863,11 @@ impl LinuxPodStudioService {
 
     pub async fn refresh(&self) {
         let devs = bluez::list_paired_devices().await;
+        let low_energy = bluez::has_low_energy().await;
         let dev_opt = {
             let mut s = self.shared.lock().unwrap();
+            s.low_energy = low_energy;
+            s.can_enable_low_energy = !low_energy && bluez::can_enable_low_energy();
             s.devices = devs;
             Self::pick_device(&s.devices, &s.active_mac).cloned()
         };
@@ -803,6 +935,10 @@ impl LinuxPodStudioService {
             .unwrap_or(false);
         {
             let mut s = self.shared.lock().unwrap();
+            if s.prev_connected {
+                // Still in the ears: disconnected on purpose, or taken by another device.
+                s.worn.clear();
+            }
             s.prev_connected = false;
             s.seen_disconnected = true;
             s.popup_due_until = 0.0;
@@ -1085,6 +1221,36 @@ impl LinuxPodStudioService {
             }
             DaemonCommand::SetBleOpenLidPopup { enabled } => {
                 self.update_config(|cfg| cfg.ble_open_lid_popup = enabled)
+            }
+            DaemonCommand::SetConnectOnWear { enabled } => {
+                self.update_config(|cfg| cfg.connect_on_wear = enabled)
+            }
+            DaemonCommand::EnableLowEnergy => {
+                if !bluez::can_enable_low_energy() {
+                    return self.reply(Err(Failure::Unsupported));
+                }
+                let result = tokio::task::spawn_blocking(bluez::enable_low_energy)
+                    .await
+                    .unwrap_or(Err(Failure::LowEnergyFailed));
+                if result.is_ok() {
+                    self.shared.lock().unwrap().popup_quiet_until = now_ts() + 30.0;
+                    self.connecting.store(true, Ordering::Relaxed);
+                    // Restarting Bluetooth dropped them: put things back as they were.
+                    let back = dev_opt.filter(|d| d.connected).map(|d| d.mac);
+                    for _ in 0..20 {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        let ready = match &back {
+                            Some(mac) => bluez::connect_device(mac).await.is_ok(),
+                            None => !bluez::list_paired_devices().await.is_empty(),
+                        };
+                        if ready {
+                            break;
+                        }
+                    }
+                    self.connecting.store(false, Ordering::Relaxed);
+                }
+                self.refresh().await;
+                self.reply(result)
             }
             DaemonCommand::SetTheme { theme } => {
                 if !matches!(theme.as_str(), "light" | "dark" | "auto") {
@@ -1410,7 +1576,12 @@ mod tests {
             ..Default::default()
         };
         let svc = LinuxPodStudioService::build(cfg, rt.handle().clone());
-        svc.shared.lock().unwrap().devices = vec![device(MAC, connected)];
+        {
+            let mut s = svc.shared.lock().unwrap();
+            s.devices = vec![device(MAC, connected)];
+            // Tests share the directory: don't pick up what another one saved.
+            s.keys.clear();
+        }
         (rt, svc)
     }
 
@@ -1441,11 +1612,8 @@ mod tests {
             case_bat: BatteryInfo::from_ble_nibble(case, false),
             lid_open: true,
             lid_counter: 1,
-            left_in_ear: false,
-            right_in_ear: false,
-            is_pairing_mode: false,
-            connected: false,
             timestamp: 100.0,
+            ..Default::default()
         }
     }
 
@@ -1543,7 +1711,8 @@ mod tests {
     fn connecting_by_themselves_shows_the_popup() {
         let (_rt, svc) = service(true);
         let mut rx = svc.events.subscribe();
-        svc.shared.lock().unwrap().remember_case(MAC, 40);
+        let (none, case) = (BatteryInfo::default(), BatteryInfo::from_percent(40, false));
+        svc.shared.lock().unwrap().take_battery(MAC, [&none, &none, &case], [true; 3]);
         svc.shared.lock().unwrap().popup_due_until = now_ts() + 20.0;
         // They were away before: later reports mustn't bring it back.
         svc.shared.lock().unwrap().seen_disconnected = true;
@@ -1653,5 +1822,114 @@ mod tests {
             svc.on_ble_proximity(broadcast("AirPods Pro 3", 8));
         }
         assert!(events.try_recv().is_err(), "nothing changed, nothing to publish");
+    }
+
+    /// A broadcast from the headphones whose keys we have, or from someone else's.
+    fn sealed_broadcast(mine: bool, case: u8) -> BleProximityEvent {
+        use podstudio_core::proximity::testing;
+        BleProximityEvent {
+            address: if mine { testing::ADDRESS } else { "5A:11:22:33:44:55" }.into(),
+            sealed: Some(testing::seal(87, 64, case)),
+            main_is_left: true,
+            ..broadcast("AirPods Pro 3", case / 10)
+        }
+    }
+
+    fn with_keys(svc: &LinuxPodStudioService) {
+        // Not through `on_keys`: tests run at once and would all write the same file.
+        svc.shared.lock().unwrap().keys.insert(MAC.into(), podstudio_core::proximity::testing::keys());
+    }
+
+    #[test]
+    fn keys_give_exact_levels_and_rule_out_strangers() {
+        let (_rt, svc) = service(false);
+        with_keys(&svc);
+        svc.on_ble_proximity(sealed_broadcast(false, 35));
+        assert_eq!(svc.snapshot().aap.case.level, None, "same model, someone else's");
+
+        svc.on_ble_proximity(sealed_broadcast(true, 74));
+        let aap = svc.snapshot().aap;
+        let levels = [aap.left, aap.right, aap.case].map(|b| b.level);
+        assert_eq!(levels, [Some(87), Some(64), Some(74)]);
+    }
+
+    /// The case at 11%, charged since, opened again: the old level must not stay.
+    #[test]
+    fn an_old_case_level_is_replaced_and_dated() {
+        let (_rt, svc) = service(false);
+        svc.shared.lock().unwrap().last_battery.insert(
+            MAC.into(),
+            [Reading::default(), Reading::default(), Reading {
+                info: BatteryInfo::from_percent(11, false),
+                ts: 1000.0,
+            }],
+        );
+        let case = svc.snapshot().aap.case;
+        assert_eq!((case.level, case.cached, case.seen_ts), (Some(11), true, Some(1000.0)));
+
+        // Rough, but it agrees: the exact level stays, seen just now.
+        svc.on_ble_proximity(broadcast("AirPods Pro 3", 1));
+        let case = svc.snapshot().aap.case;
+        assert_eq!(case.level, Some(11));
+        assert!(case.seen_ts.unwrap() > 1000.0);
+
+        svc.on_ble_proximity(broadcast("AirPods Pro 3", 9));
+        assert_eq!(svc.snapshot().aap.case.level, Some(90));
+    }
+
+    #[test]
+    fn connects_only_when_put_on_with_nothing_else_using_them() {
+        let (_rt, svc) = service(false);
+        let put_on = |before: Option<bool>, worn: bool, in_use: bool| {
+            let mut s = svc.shared.lock().unwrap();
+            s.worn.clear();
+            s.worn.extend(before.map(|worn| (MAC.to_string(), worn)));
+            s.connected_on_wear_ts = 0.0;
+            let ev = BleProximityEvent { left_in_ear: worn, in_use, rssi: -70, ..Default::default() };
+            s.just_put_on(MAC, &ev)
+        };
+        assert!(put_on(Some(false), true, false));
+        assert!(!put_on(Some(false), true, true), "a phone has them");
+        assert!(!put_on(None, true, false), "already on when they disconnected");
+        assert!(!put_on(Some(true), true, false));
+        assert!(!put_on(Some(false), false, false));
+        svc.shared.lock().unwrap().cfg.connect_on_wear = false;
+        assert!(!put_on(Some(false), true, false));
+    }
+
+    #[test]
+    fn a_copied_address_is_not_proof() {
+        let (_rt, svc) = service(false);
+        with_keys(&svc);
+        let copied = BleProximityEvent { address: MAC.into(), ..sealed_broadcast(true, 74) };
+        let s = svc.shared.lock().unwrap();
+        assert!(!s.broadcast_owner(&copied).unwrap().1);
+        assert!(s.broadcast_owner(&sealed_broadcast(true, 74)).unwrap().1);
+        assert!(s.broadcast_owner(&sealed_broadcast(false, 74)).is_none());
+    }
+
+    #[test]
+    fn warns_about_a_low_case_once() {
+        let (_rt, svc) = service(true);
+        let mut s = svc.shared.lock().unwrap();
+        s.cfg.notifications = true;
+        let at = |level| BatteryInfo::from_percent(level, false);
+        assert_eq!(s.low_case(&at(50)), None);
+        assert_eq!(s.low_case(&at(20)), Some(20));
+        assert_eq!(s.low_case(&at(12)), None);
+        assert_eq!(s.low_case(&BatteryInfo::default()), None);
+        assert_eq!(s.low_case(&BatteryInfo::from_percent(15, true)), None);
+        assert_eq!(s.low_case(&at(15)), Some(15), "again after charging");
+    }
+
+    #[test]
+    fn keys_are_stored_for_this_user_only() {
+        let (_rt, svc) = service(false);
+        svc.on_keys(MAC, podstudio_core::proximity::testing::keys());
+        let file = config::config_dir().join("keys.json");
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(keys::load().get(MAC), Some(&podstudio_core::proximity::testing::keys()));
+        let shown = serde_json::to_string(&svc.snapshot()).unwrap();
+        assert!(!shown.contains("5a5a5a5a"));
     }
 }

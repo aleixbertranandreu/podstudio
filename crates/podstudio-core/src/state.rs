@@ -3,6 +3,7 @@
 use crate::models::{ChipFamily, 
     lookup_by_name, lookup_by_product_id_str, AppleModelSpec, DeviceCapabilities, FormFactor,
 };
+use crate::proximity::ProximityKeys;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -102,6 +103,7 @@ pub enum DriverStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CachedBattery {
     pub level: u8,
+    /// When it was last read, even if the level was the same.
     pub ts: f64,
 }
 
@@ -205,6 +207,9 @@ pub struct AppConfig {
     pub auto_popup: bool,
     #[serde(default = "default_true")]
     pub ble_open_lid_popup: bool,
+    /// Connect when the headphones are put on nearby.
+    #[serde(default = "default_true")]
+    pub connect_on_wear: bool,
     #[serde(default = "default_true")]
     pub notifications: bool,
     /// "dark", "light", or "auto"
@@ -241,6 +246,7 @@ impl Default for AppConfig {
             pause_on_mic: true,
             auto_popup: true,
             ble_open_lid_popup: true,
+            connect_on_wear: true,
             notifications: true,
             theme: default_theme(),
             low_battery_warn: 20,
@@ -303,9 +309,9 @@ impl BTDevice {
 
     /// Whether a nearby broadcast can come from this device.
     ///
-    /// Broadcasts use a random address, so the owner can't be verified: this
-    /// checks the model and that the signal is close. Someone else's headphones
-    /// of the same model, right next to yours, still match.
+    /// Without the headphones' keys (see `proximity`) the owner can't be verified: this only
+    /// checks the model and that the signal is close. Someone else's headphones of the same
+    /// model, right next to yours, still match.
     pub fn matches_broadcast(&self, ev: &BleProximityEvent) -> bool {
         ev.rssi >= BROADCAST_MIN_RSSI && ev.model_name == self.model_name
     }
@@ -400,7 +406,7 @@ impl AudioStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BatteryInfo {
     pub level: Option<u8>,
     pub status: u8,
@@ -408,6 +414,9 @@ pub struct BatteryInfo {
     pub available: bool,
     #[serde(default)]
     pub cached: bool,
+    /// When a cached level was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_ts: Option<f64>,
 }
 
 impl Default for BatteryInfo {
@@ -418,6 +427,7 @@ impl Default for BatteryInfo {
             charging: false,
             available: false,
             cached: false,
+            seen_ts: None,
         }
     }
 }
@@ -429,9 +439,7 @@ impl BatteryInfo {
             return Self {
                 level: None,
                 status,
-                charging: false,
-                available: false,
-                cached: false,
+                ..Self::default()
             };
         }
         let clean = if level <= 100 { Some(level) } else { None };
@@ -441,26 +449,31 @@ impl BatteryInfo {
             status,
             charging: status == BAT_STATUS_CHARGING,
             available,
-            cached: false,
+            ..Self::default()
         }
     }
 
     /// The same reading, marked as last known rather than live.
-    pub fn as_cached(&self) -> Self {
+    pub fn as_cached(&self, seen_ts: f64) -> Self {
         Self {
             level: self.level,
             cached: true,
+            seen_ts: Some(seen_ts),
             ..Self::default()
         }
     }
 
     pub fn from_ble_nibble(nibble: u8, charging: bool) -> Self {
-        if nibble > 10 {
+        Self::from_percent(nibble.saturating_mul(10), charging)
+    }
+
+    /// Anything over 100 means unknown.
+    pub fn from_percent(level: u8, charging: bool) -> Self {
+        if level > 100 {
             return Self::default();
         }
-        let pct = (nibble * 10).min(100);
         Self {
-            level: Some(pct),
+            level: Some(level),
             status: if charging {
                 BAT_STATUS_CHARGING
             } else {
@@ -468,12 +481,55 @@ impl BatteryInfo {
             },
             charging,
             available: true,
-            cached: false,
+            ..Self::default()
+        }
+    }
+
+    /// Takes a reading in steps of ten without losing the exact level it agrees with:
+    /// a known 74% stays 74% when a broadcast says 70%.
+    pub fn refine(&self, coarse: &Self) -> Self {
+        match (self.level, coarse.level) {
+            (Some(exact), Some(step)) if exact.abs_diff(step) < 10 => Self {
+                level: Some(exact),
+                ..coarse.clone()
+            },
+            _ => coarse.clone(),
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The last battery level read from an earbud or the case, and when.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Reading {
+    pub info: BatteryInfo,
+    pub ts: f64,
+}
+
+impl Reading {
+    /// How often the time of an unchanged level is worth reporting again.
+    const REPORT_SECS: f64 = 60.0;
+
+    /// Takes a new reading. True if there's something new to show.
+    pub fn take(&mut self, new: &BatteryInfo, exact: bool, now: f64) -> bool {
+        if !new.available {
+            return false;
+        }
+        let info = if exact { new.clone() } else { self.info.refine(new) };
+        let changed = info != self.info || now - self.ts >= Self::REPORT_SECS;
+        // Between reports the time shown stays put, and so does this one.
+        if changed {
+            *self = Self { info, ts: now };
+        }
+        changed
+    }
+
+    /// The level as something seen a while ago, if there's one.
+    pub fn as_cached(&self) -> Option<BatteryInfo> {
+        self.info.level.map(|_| self.info.as_cached(self.ts))
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BleProximityEvent {
     pub address: String,
     pub product_id: u16,
@@ -489,10 +545,46 @@ pub struct BleProximityEvent {
     pub left_in_ear: bool,
     pub right_in_ear: bool,
     pub is_pairing_mode: bool,
+    /// Connected to something: this computer, a phone...
+    #[serde(default)]
+    pub in_use: bool,
+    /// Exact levels, still encrypted. See `unlock`.
+    #[serde(skip)]
+    pub sealed: Option<[u8; 16]>,
+    /// The main earbud, listed first in `sealed`, is the left one.
+    #[serde(skip)]
+    pub main_is_left: bool,
     /// Already playing here: nothing to connect.
     #[serde(default)]
     pub connected: bool,
     pub timestamp: f64,
+}
+
+impl BleProximityEvent {
+    /// Puts the exact levels in place of the ones in steps of ten. Says which ones
+    /// (left, right, case) are exact now.
+    pub fn unlock(&mut self, keys: &ProximityKeys) -> [bool; 3] {
+        let Some([main, other, case]) = self.sealed.as_ref().and_then(|s| keys.open(s)) else {
+            return [false; 3];
+        };
+        let (left, right) = if self.main_is_left { (main, other) } else { (other, main) };
+        let mut exact = [false; 3];
+        for ((rough, new), exact) in [&mut self.left, &mut self.right, &mut self.case_bat]
+            .into_iter()
+            .zip([left, right, case])
+            .zip(&mut exact)
+        {
+            if new.available {
+                *rough = new;
+                *exact = true;
+            }
+        }
+        exact
+    }
+
+    pub fn is_worn(&self) -> bool {
+        self.left_in_ear || self.right_in_ear
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -612,6 +704,8 @@ pub struct PlatformFeatures {
     pub equalizer: bool,
     /// Broadcasts from headphones that aren't connected can be received.
     pub nearby: bool,
+    /// `nearby` is off because of a system setting that `EnableLowEnergy` can change.
+    pub can_enable_nearby: bool,
     /// Low battery notifications.
     pub notifications: bool,
     pub beta: bool,
@@ -667,6 +761,9 @@ pub enum DaemonCommand {
     SetNotifications { enabled: bool },
     SetAutoPopup { enabled: bool },
     SetBleOpenLidPopup { enabled: bool },
+    SetConnectOnWear { enabled: bool },
+    /// Turns Bluetooth LE back on in the system settings, asking for the password.
+    EnableLowEnergy,
     SetTheme { theme: String },
     SetCodec { profile: String },
     SetDefaultSink,
@@ -687,19 +784,10 @@ mod tests {
             address: "5A:11:22:33:44:55".into(),
             product_id: 0x2027,
             model_name: model.into(),
-            asset_key: String::new(),
-            form_factor: FormFactor::default(),
             rssi,
-            left: BatteryInfo::default(),
-            right: BatteryInfo::default(),
-            case_bat: BatteryInfo::default(),
             lid_open: true,
             lid_counter: 1,
-            left_in_ear: false,
-            right_in_ear: false,
-            is_pairing_mode: false,
-            connected: false,
-            timestamp: 0.0,
+            ..Default::default()
         }
     }
 
@@ -720,6 +808,25 @@ mod tests {
         assert!(mine.matches_broadcast(&broadcast("AirPods Pro 3", -50)));
         assert!(!mine.matches_broadcast(&broadcast("AirPods Max", -50)));
         assert!(!mine.matches_broadcast(&broadcast("AirPods Pro 3", -85)));
+    }
+
+    #[test]
+    fn rough_readings_do_not_spoil_exact_ones() {
+        let mut r = Reading::default();
+        assert!(r.take(&BatteryInfo::from_percent(74, false), true, 0.0));
+        // A broadcast that agrees: nothing new, until its time is worth telling.
+        let step = BatteryInfo::from_ble_nibble(7, false);
+        assert!(!r.take(&step, false, 10.0));
+        assert!(r.take(&step, false, 100.0));
+        assert_eq!((r.info.level, r.ts), (Some(74), 100.0));
+        // It started charging, then moved on.
+        assert!(r.take(&BatteryInfo::from_ble_nibble(7, true), false, 101.0));
+        assert_eq!((r.info.level, r.info.charging), (Some(74), true));
+        assert!(r.take(&BatteryInfo::from_ble_nibble(9, true), false, 102.0));
+        assert_eq!(r.info.level, Some(90));
+        // Nothing to report is not a reading.
+        assert!(!r.take(&BatteryInfo::default(), true, 500.0));
+        assert_eq!(r.as_cached().unwrap().seen_ts, Some(102.0));
     }
 
     #[test]

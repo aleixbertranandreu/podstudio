@@ -19,7 +19,8 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x004B` | Live Conversation Awareness voice activity alerts |
 | **L2CAP `0x1001`** | `0x0053` | Custom Transparency Amplification, Balance, Tone, Ambient NR & Conversation Boost |
 | **L2CAP `0x1001`** | `0x0058` | **Microphone while in stereo** (H2 chip): start, stop, and audio in 30 ms packets |
-| **BLE `0x004C`** | Type `0x07` | Proximity Pairing broadcast (battery in steps of 10%, in-ear flags, lid counter) |
+| **L2CAP `0x1001`** | `0x0030` / `0x0031` | Ask for the keys to their broadcasts, and the answer |
+| **BLE `0x004C`** | Type `0x07` | Proximity Pairing broadcast (battery, in-ear flags, lid), see [Broadcasts](#broadcasts) |
 
 ## Microphone
 
@@ -50,14 +51,41 @@ idea from [pods](https://github.com/superultrainc/pods).
 | Family | Supported Models (`PID`) | Capabilities |
 |---|---|---|
 | **AirPods Pro** | Pro 1 (`0x200E`), Pro 2 Lightning (`0x2014`), Pro 2 USB-C (`0x2024`), **Pro 3 (`0x2027`)** | ANC, Transparency, Adaptive, Off Unlock (`0x34`), Conversation Awareness, Head Gestures, IMU Head Tracking, Custom Transparency, Case Battery |
-| **AirPods** | Gen 1 (`0x2002`), Gen 2 (`0x200F`), Gen 3 (`0x2013`), AirPods 4 (`0x2019`), **AirPods 4 ANC (`0x201B`)** | Ear Detection, Auto-Pause, Stem Controls, Head Tracking (Gen 3/4), Full ANC/Adaptive/Head Gestures on 4 ANC |
-| **AirPods Max** | Lightning (`0x200A`), **USB-C (`0x201F`)** | Single Battery, ANC / Transparency / Off, Digital Crown Direction (`0x1C`), Head Tracking IMU |
-| **Beats In-Ear** | Powerbeats³ (`0x2003`), BeatsX (`0x2005`), Powerbeats Pro (`0x200B`), Powerbeats (`0x200D`), Beats Flex (`0x2010`), Studio Buds (`0x2011`), **Beats Fit Pro (`0x2012`)**, Studio Buds+ (`0x2016`), Solo Buds (`0x2026`), **Powerbeats Pro 2 (`0x2028`)** | Model-specific ANC/Transparency, Adaptive (Powerbeats Pro 2), Ear Detection, Case Battery |
+| **AirPods** | Gen 1 (`0x2002`), Gen 2 (`0x200F`), Gen 3 (`0x2013`), AirPods 4 (`0x2019`), **AirPods 4 ANC (`0x201B`)**, **AirPods 5 (`0x2036`, wireless charging `0x2030`)** | Ear Detection, Auto-Pause, Stem Controls, Head Tracking (Gen 3/4), Full ANC/Adaptive/Head Gestures on 4 ANC and 5 |
+| **AirPods Max** | Lightning (`0x200A`), **USB-C (`0x201F`)**, **Max 2 (`0x202D`)** | Single Battery, ANC / Transparency / Off, Digital Crown Direction (`0x1C`), Head Tracking IMU |
+| **Beats In-Ear** | Powerbeats³ (`0x2003`), BeatsX (`0x2005`), Powerbeats Pro (`0x200B`), Powerbeats (`0x200D`), Beats Flex (`0x2010`), Studio Buds (`0x2011`), **Beats Fit Pro (`0x2012`)**, Studio Buds+ (`0x2016`), Solo Buds (`0x2026`), **Powerbeats Pro 2 (`0x201D`, `0x2028`)**, Powerbeats Fit (`0x202F`) | Model-specific ANC/Transparency, Adaptive (Powerbeats Pro 2), Ear Detection, Case Battery |
 | **Beats Over-Ear** | Solo³ (`0x2006`), Studio³ (`0x2009`), Solo Pro (`0x200C`), **Studio Pro (`0x2017`)**, **Solo 4 (`0x2025`)** | Single Battery, ANC/Transparency (ANC models), Head Tracking IMU (Studio Pro / Solo 4) |
 
 ## Broadcasts
 
-Headphones announce their battery from a random address, so there's
-no way to check whose they are. PodStudio only accepts broadcasts from a model you've
-paired, close to your computer. Someone with the same model right next to you can still be
-mistaken for you while yours are disconnected.
+Headphones that aren't connected announce their battery from a random address that changes
+every few minutes. The part in the clear has it in steps of 10%; the exact levels are
+encrypted. Offsets in the `0x07` record:
+
+| Bytes | |
+|---|---|
+| 2 | `01` normally, `00` while pairing |
+| 3–4 | Model |
+| 5 | Bit 5: the main earbud is the left one. Bit 6: the earbud sending this is in the case. Bits 1 and 3: in the ear |
+| 6 | Battery: main earbud in the low half, the other one in the high half |
+| 7 | Low half: case battery. Bits 4, 5 and 6: main earbud, the other one and the case charging |
+| 8 | Bit 3: lid closed. Bits 0–2: times opened |
+| 10 | What they're doing: `00` is not connected to anything |
+| 11–26 | One AES-128 block. Decrypted, bytes 1, 2 and 3 are main earbud, the other one and case: bit 7 is charging, the rest the percentage, `7F` unknown |
+
+Once connected, PodStudio asks the headphones for their two keys (`04 00 04 00 30 00 05 00`).
+The answer (`31 00`) has how many there are and, for each one, a tag, the length (big-endian),
+a zero and the key. Tag `01` tells whether a random address is theirs (the `ah` function in
+the Bluetooth specification, with the key's bytes reversed), and tag `04` opens the block.
+
+The keys are saved in `~/.config/podstudio/keys.json`, readable only by you, and never appear
+in Diagnostics. They're worth keeping private: with them, someone nearby could recognise your
+headphones.
+
+Until the headphones have connected once with PodStudio running, or if they don't hand over
+their keys, only the model and a strong signal are checked. Someone with the same model right
+next to you can then be mistaken for you.
+
+The layout and the keys were worked out by
+[LibrePods](https://github.com/librepods-org/librepods) and
+[pods](https://github.com/superultrainc/pods). The code here is our own.

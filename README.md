@@ -113,9 +113,10 @@ If the pop-up only shows after connecting, see [docs/bluetooth.md](docs/bluetoot
 
 | | Linux | Windows (beta) |
 | --- | :---: | :---: |
-| Battery for each bud and the case | ✓ | ✓, in steps of 10% |
+| Battery for each bud and the case | ✓, exact | ✓, in steps of 10% |
 | Pause when you take them off | ✓ | ✓ |
 | Pop-up when the case opens | ✓ | ✓ |
+| Connect when you put them on | ✓ | – |
 | Volume | ✓ | ✓ |
 | Noise control | ✓ | – |
 | Settings stored in the headphones | ✓ | – |
@@ -149,15 +150,15 @@ The interface follows your system's language: English, Spanish or Catalan.
 
 ## Does it work with mine?
 
-It's developed and tested on **AirPods Pro 3**. The other 25 models follow the same protocol,
+It's developed and tested on **AirPods Pro 3**. The other 29 models follow the same protocol,
 but nobody has confirmed them yet, and the app only shows what your model supports.
 
 | | |
 | --- | --- |
-| **AirPods** | 1, 2, 3, 4 and 4 with noise cancellation |
+| **AirPods** | 1, 2, 3, 4, 4 with noise cancellation and 5 |
 | **AirPods Pro** | 1, 2 (Lightning and USB-C) and 3 |
-| **AirPods Max** | Lightning and USB-C |
-| **Beats, in-ear** | Fit Pro, Studio Buds, Studio Buds+, Solo Buds, Powerbeats Pro 1 and 2, Powerbeats, Powerbeats³, Flex, BeatsX |
+| **AirPods Max** | Lightning, USB-C and 2 |
+| **Beats, in-ear** | Fit Pro, Studio Buds, Studio Buds+, Solo Buds, Powerbeats Pro 1 and 2, Powerbeats Fit, Powerbeats, Powerbeats³, Flex, BeatsX |
 | **Beats, over-ear** | Studio Pro, Studio³, Solo 4, Solo³, Solo Pro |
 
 **Have one of these? [Tell us how it goes](https://github.com/aleixbertranandreu/podstudio/discussions/5)**, even if everything works.
