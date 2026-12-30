@@ -1,25 +1,25 @@
 #!/bin/sh
-# Puts each panel together in panels/dist, ready to install or to upload to its store.
+# Puts each panel together in panels/dist/share, laid out like /usr/share or ~/.local/share.
 set -eu
 cd "$(dirname "$0")"
 rm -rf dist
-gnome=dist/gnome/podstudio@aleixbertranandreu.github.io
-mkdir -p "$gnome"
-cp -R gnome/. icons "$gnome"
+share=dist/share
+gnome=$share/gnome-shell/extensions/podstudio@aleixbertranandreu.github.io
+plasma=$share/plasma/plasmoids/io.github.aleixbertranandreu.podstudio
+cinnamon=$share/cinnamon/applets/podstudio@aleixbertranandreu
+omarchy=$share/podstudio/omarchy/aleixbertranandreu.podstudio
+dms=$share/podstudio/dms/podStudio
+icons=$share/icons/hicolor/scalable/status
+mkdir -p "$gnome" "$plasma" "$cinnamon" "$omarchy" "$dms" "$icons"
 
-plasma=dist/plasma/io.github.aleixbertranandreu.podstudio
-mkdir -p "$plasma"
+cp -R gnome/. icons "$gnome"
 cp -R plasma/. "$plasma"
 cp -R icons "$plasma/contents"
-
-cinnamon=dist/cinnamon/podstudio@aleixbertranandreu
-mkdir -p "$cinnamon"
 cp -R cinnamon/. icons "$cinnamon"
+# For the bars that take icons by name, like Xfce's.
+cp icons/*.svg "$icons"
 
 # Bars made with Quickshell share theirs. They colour the icons themselves.
-omarchy=dist/omarchy/aleixbertranandreu.podstudio
-dms=dist/dms/podStudio
-mkdir -p "$omarchy" "$dms"
 {
     echo ".pragma library"
     echo "const paths = {"
