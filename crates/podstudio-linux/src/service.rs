@@ -76,6 +76,8 @@ struct SharedState {
     mic_paused: Vec<String>,
     in_ear_on_mic: u8,
     prev_connected: bool,
+    /// When the headphones in use connected.
+    connected_at: f64,
     warned_low_bat: bool,
     warned_low_case: bool,
     /// Last battery seen per device: left, right, case. The case is remembered between runs.
@@ -417,6 +419,12 @@ fn lacks_stereo(audio: &AudioStatus) -> bool {
     !audio.card_name.is_empty() && audio.codecs.is_empty()
 }
 
+/// AirPods Pro 3 were seen to hang up after half a minute on computers that look like Apple's when
+/// they're spoken to before their sound is up. Some never get sound here, so not for long.
+fn waits_for_sound(audio: &AudioStatus, connected_for: f64) -> bool {
+    (lacks_output(audio) || lacks_stereo(audio)) && (0.0..10.0).contains(&connected_for)
+}
+
 impl LinuxPodStudioService {
     /// The service's state, without any background task.
     fn build(cfg: AppConfig, rt_handle: tokio::runtime::Handle) -> Arc<Self> {
@@ -445,6 +453,7 @@ impl LinuxPodStudioService {
             mic_paused: Vec::new(),
             in_ear_on_mic: 0,
             prev_connected: false,
+            connected_at: 0.0,
             warned_low_bat: false,
             warned_low_case: false,
             last_battery,
@@ -1019,6 +1028,7 @@ impl LinuxPodStudioService {
                     if newly {
                         s.warned_low_bat = false;
                         let now = now_ts();
+                        s.connected_at = now;
                         // Already connected when we started: nobody opened anything.
                         if s.seen_disconnected && now >= s.popup_quiet_until {
                             s.popup_due_until = now + 20.0;
@@ -1037,13 +1047,7 @@ impl LinuxPodStudioService {
                     ));
                 }
 
-                {
-                    let mut aap = self.aap.lock().unwrap();
-                    if aap.mac() != Some(dev.mac.as_str()) {
-                        let stereo_mic = dev.has_stereo_mic().then(|| dev.display_name());
-                        aap.start(&dev.mac, dev.capabilities.requires_off_mode_unlock, stereo_mic);
-                    }
-                }
+                self.open_link(&dev, &au);
                 self.sync_eq().await;
                 self.publish_state();
                 if want_notify {
@@ -1102,6 +1106,26 @@ impl LinuxPodStudioService {
             && Self::pick_device(&s.devices, &s.active_mac).is_some_and(|d| d.connected)
     }
 
+    /// Starts talking to the headphones, unless it's too soon.
+    fn open_link(&self, dev: &BTDevice, audio: &AudioStatus) {
+        // Locked before looking: whoever disconnects says so first and stops the link after.
+        let mut aap = self.aap.lock().unwrap();
+        {
+            let s = self.shared.lock().unwrap();
+            // Opening it with headphones that just left would bring them back.
+            let here = s.prev_connected
+                && Self::pick_device(&s.devices, &s.active_mac)
+                    .is_some_and(|d| d.connected && d.mac == dev.mac);
+            if !here || (s.apple && waits_for_sound(audio, now_ts() - s.connected_at)) {
+                return;
+            }
+        }
+        if aap.mac() != Some(dev.mac.as_str()) {
+            let stereo_mic = dev.has_stereo_mic().then(|| dev.display_name());
+            aap.start(&dev.mac, dev.capabilities.requires_off_mode_unlock, stereo_mic);
+        }
+    }
+
     async fn refresh_audio_only(&self) {
         let dev_opt = {
             let s = self.shared.lock().unwrap();
@@ -1118,9 +1142,10 @@ impl LinuxPodStudioService {
         let changed = {
             let mut s = self.shared.lock().unwrap();
             let before = s.audio.clone();
-            s.set_audio(au);
+            s.set_audio(au.clone());
             s.audio != before
         };
+        self.open_link(&dev, &au);
         if changed {
             self.playing_changed.notify_one();
             self.sync_eq().await;
@@ -1203,8 +1228,10 @@ impl LinuxPodStudioService {
         if self.shared.lock().unwrap().active_mac.eq_ignore_ascii_case(mac) {
             return;
         }
-        // Before anything else: what the old ones still report is theirs.
-        self.aap.lock().unwrap().stop();
+        // Before anything else: what the old ones still report is theirs. Kept locked, so that
+        // nobody starts them again meanwhile.
+        let mut aap = self.aap.lock().unwrap();
+        aap.stop();
         let mut s = self.shared.lock().unwrap();
         s.active_mac = mac.to_string();
         s.cfg.preferred_mac = mac.to_string();
@@ -1759,7 +1786,7 @@ fn hide_heart(state: &mut Value) {
 mod tests {
     use super::*;
     use podstudio_core::state::{EAR_IN_EAR, EAR_OUT_OF_EAR};
-    use podstudio_core::{FormFactor, MODE_ANC, MODE_TRANSPARENCY};
+    use podstudio_core::{CodecOption, FormFactor, MODE_ANC, MODE_TRANSPARENCY};
     use std::os::fd::{AsRawFd, OwnedFd};
 
     const MAC: &str = "AA:BB:CC:DD:EE:03";
@@ -1855,6 +1882,18 @@ mod tests {
         s.playing = false;
         s.sent_away = true;
         assert!(!joins(&mut s, 1, false), "the user disconnected them");
+    }
+
+    #[test]
+    fn waits_for_sound_only_right_after_connecting() {
+        let none = AudioStatus::default();
+        let calls = AudioStatus { card_name: "bluez_card.AA".into(), ..Default::default() };
+        let mut stereo = calls.clone();
+        stereo.codecs.push(CodecOption { profile: "a2dp-sink".into(), label: "AAC".into() });
+        assert!(waits_for_sound(&none, 0.5) && waits_for_sound(&calls, 9.0));
+        assert!(!waits_for_sound(&none, 11.0), "they may never get it");
+        assert!(!waits_for_sound(&stereo, 0.0));
+        assert!(!waits_for_sound(&none, -5.0), "the clock went back");
     }
 
     #[test]
