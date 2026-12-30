@@ -119,6 +119,17 @@ type OnChange = Arc<dyn Fn(AAPState) + Send + Sync>;
 type OnKeys = Arc<dyn Fn(&str, ProximityKeys) + Send + Sync>;
 type Link = Arc<Mutex<Option<Arc<OwnedFd>>>>;
 
+/// Reports the state as it is now. Several threads do this: taking the state and reporting
+/// it in one go keeps an old one from arriving after a newer one.
+fn report(order: &Mutex<()>, state: &Mutex<AAPState>, on_change: &OnChange, stopped: impl Fn() -> bool) {
+    let _turn = order.lock().unwrap();
+    if stopped() {
+        return;
+    }
+    let now = state.lock().unwrap().clone();
+    on_change(now);
+}
+
 /// Recent packets, readable without going through the client (and its lock).
 #[derive(Clone, Default)]
 pub struct PacketLog(Arc<Mutex<VecDeque<String>>>);
@@ -169,6 +180,8 @@ pub struct L2capAapClient {
     stop_flag: Arc<AtomicBool>,
     on_change: OnChange,
     on_keys: OnKeys,
+    /// Held while reporting a change; see `report`.
+    order: Arc<Mutex<()>>,
 }
 
 impl L2capAapClient {
@@ -182,7 +195,12 @@ impl L2capAapClient {
             stop_flag: Arc::new(AtomicBool::new(true)),
             on_change,
             on_keys,
+            order: Arc::default(),
         }
+    }
+
+    fn report(&self) {
+        report(&self.order, &self.state, &self.on_change, || false);
     }
 
     pub fn mac(&self) -> Option<&str> {
@@ -217,6 +235,7 @@ impl L2capAapClient {
             opentrack: self.opentrack.clone(),
             on_change: self.on_change.clone(),
             on_keys: self.on_keys.clone(),
+            order: self.order.clone(),
         };
         thread::spawn(move || session.run());
     }
@@ -228,15 +247,14 @@ impl L2capAapClient {
             unsafe { libc::shutdown(fd.as_raw_fd(), libc::SHUT_RDWR) };
         }
         self.active_mac = None;
-        let snap = {
+        {
             let mut st = self.state.lock().unwrap();
             if !std::mem::replace(&mut st.aap_connected, false) {
                 return;
             }
             st.mic_in_use = false;
-            st.clone()
-        };
-        (self.on_change)(snap);
+        }
+        self.report();
     }
 
     pub fn send_raw(&self, pkt: &[u8]) -> bool {
@@ -264,12 +282,11 @@ impl L2capAapClient {
         }
         let ok = self.send_control(CMD_LISTENING_MODE, mode);
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.listening_mode = Some(mode);
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -290,12 +307,11 @@ impl L2capAapClient {
         }
         let ok = self.send_control(CMD_LISTENING_MODE_CONFIGS, clean);
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.listening_mode_configs = clean;
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -304,12 +320,11 @@ impl L2capAapClient {
         let v = level.min(100);
         let ok = self.send_control(CMD_AUTO_ANC_STRENGTH, v);
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.auto_anc_strength = v;
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -318,12 +333,11 @@ impl L2capAapClient {
         let v = level.min(100);
         let ok = self.send_control(CMD_CHIME_VOLUME, v);
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.chime_volume = v;
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -331,15 +345,14 @@ impl L2capAapClient {
     pub fn set_conversation_detect(&self, enabled: bool) -> bool {
         let ok = self.send_control(CMD_CONVERSATION_DETECT, if enabled { 1 } else { 2 });
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.conversation_detect = Some(enabled);
                 if !enabled {
                     st.speaking_detected = false;
                 }
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -347,12 +360,11 @@ impl L2capAapClient {
     pub fn set_adaptive_volume(&self, enabled: bool) -> bool {
         let ok = self.send_control(CMD_ADAPTIVE_VOLUME, if enabled { 1 } else { 2 });
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.adaptive_volume = Some(enabled);
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -360,12 +372,11 @@ impl L2capAapClient {
     pub fn set_one_bud_anc(&self, enabled: bool) -> bool {
         let ok = self.send_control(CMD_ONE_BUD_ANC, if enabled { 1 } else { 2 });
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.one_bud_anc = Some(enabled);
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -373,12 +384,11 @@ impl L2capAapClient {
     pub fn set_loud_sound_reduction(&self, enabled: bool) -> bool {
         let ok = self.send_control(CMD_LOUD_SOUND_REDUCTION, if enabled { 1 } else { 2 });
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.loud_sound_reduction = Some(enabled);
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -386,12 +396,11 @@ impl L2capAapClient {
     pub fn set_head_gestures(&self, enabled: bool) -> bool {
         let ok = self.send_control(CMD_HEAD_GESTURES, if enabled { 1 } else { 2 });
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.head_gestures = Some(enabled);
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -402,12 +411,11 @@ impl L2capAapClient {
         }
         let ok = self.send_control(CMD_MIC_MODE, mode);
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.mic_mode = Some(mode);
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -420,16 +428,15 @@ impl L2capAapClient {
         };
         let ok = self.send_control(ident, action.to_raw());
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 if ident == CMD_STEM_HOLD_RIGHT {
                     st.stem_right = action;
                 } else {
                     st.stem_left = action;
                 }
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -437,12 +444,11 @@ impl L2capAapClient {
     pub fn set_crown_direction(&self, dir: CrownDirection) -> bool {
         let ok = self.send_control(CMD_CROWN_DIRECTION, dir.to_raw());
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.crown_direction = dir;
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -453,12 +459,11 @@ impl L2capAapClient {
         };
         let ok = self.send_raw(&pkt);
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.device_name = new_name.trim().to_string();
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -471,12 +476,11 @@ impl L2capAapClient {
         };
         let ok = self.send_raw(pkt);
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.imu.enabled = enabled;
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -494,15 +498,14 @@ impl L2capAapClient {
                 b.enabled = enabled;
             }
         }
-        let snap = {
+        {
             let mut st = self.state.lock().unwrap();
             st.imu.opentrack_enabled = enabled;
             if let Some(t) = target {
                 st.imu.opentrack_target = t.to_string();
             }
-            st.clone()
-        };
-        (self.on_change)(snap);
+        }
+        self.report();
         true
     }
 
@@ -510,12 +513,11 @@ impl L2capAapClient {
         let pkt = build_custom_transparency_packet(&cfg);
         let ok = self.send_raw(&pkt);
         if ok {
-            let snap = {
+            {
                 let mut st = self.state.lock().unwrap();
                 st.custom_transparency = cfg;
-                st.clone()
-            };
-            (self.on_change)(snap);
+            }
+            self.report();
         }
         ok
     }
@@ -543,6 +545,7 @@ struct Session {
     opentrack: Arc<Mutex<Option<OpenTrackBridge>>>,
     on_change: OnChange,
     on_keys: OnKeys,
+    order: Arc<Mutex<()>>,
 }
 
 impl Session {
@@ -555,12 +558,8 @@ impl Session {
         if self.stopped() {
             return;
         }
-        let snap = {
-            let mut st = self.state.lock().unwrap();
-            change(&mut st);
-            st.clone()
-        };
-        (self.on_change)(snap);
+        change(&mut self.state.lock().unwrap());
+        report(&self.order, &self.state, &self.on_change, || self.stopped());
     }
 
     fn run(self) {
@@ -607,17 +606,16 @@ impl Session {
                 }
             };
             let (stop, state) = (self.stop.clone(), self.state.clone());
-            let on_change = self.on_change.clone();
+            let (on_change, order) = (self.on_change.clone(), self.order.clone());
             let on_use = move |in_use: bool| {
-                let snap = {
+                {
                     let mut st = state.lock().unwrap();
                     if stop.load(Ordering::Relaxed) || !st.aap_connected {
                         return;
                     }
                     st.mic_in_use = in_use;
-                    st.clone()
-                };
-                on_change(snap);
+                }
+                report(&order, &state, &on_change, || stop.load(Ordering::Relaxed));
             };
             StereoMic::start(&self.mac, name, send, on_use)
         });
@@ -745,6 +743,7 @@ impl L2capAapClient {
             opentrack: self.opentrack.clone(),
             on_change: self.on_change.clone(),
             on_keys: self.on_keys.clone(),
+            order: self.order.clone(),
         };
         let ours = Arc::new(ours);
         *self.link.lock().unwrap() = Some(ours.clone());
