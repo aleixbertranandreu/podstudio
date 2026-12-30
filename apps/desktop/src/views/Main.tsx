@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Check, ChevronDown, Mic, MicOff, Settings, Volume1, Volume2, VolumeX } from "lucide-react";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { artFamily } from "../components/DeviceArt";
+import { HeartCard } from "../components/HeartCard";
 import { Hero } from "../components/Hero";
 import { ModeIcon } from "../components/ModeIcon";
 import { Button, IconButton, Segmented, Slider, Tag, cx, ease } from "../components/ui";
@@ -457,6 +458,12 @@ export function MainView({
             dispatch={dispatch}
             runMicTest={runMicTest}
           />
+          {features.controls && aap.aap_connected && device!.capabilities.has_heart_rate && (
+            <HeartCard
+              heart={aap.heart}
+              onChange={(enabled) => dispatch({ action: "set_heart_rate", enabled })}
+            />
+          )}
           {!audio.is_default_sink && audio.sink_name && (
             <div className="flex items-center justify-between gap-3 pl-1">
               <span className="text-small text-fg-2">{t.otherOutput}</span>

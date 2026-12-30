@@ -3,6 +3,7 @@ import { errorText } from "../lib/i18n";
 import {
   BatteryInfo,
   BTDevice,
+  HeartRate,
   MODE_ANC,
   MicTestProgress,
   StateSnapshot,
@@ -16,6 +17,30 @@ declare global {
 }
 
 export const IS_TAURI = typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
+
+const HEART_OFF: HeartRate = {
+  status: "off",
+  bpm: null,
+  low: null,
+  high: null,
+  average: null,
+  history: [],
+};
+
+/** A made-up half hour for the browser demo: rest, a walk, and rest again. */
+function demoHeart(seconds: number): HeartRate {
+  const at = (s: number) =>
+    Math.round(66 + 32 * Math.exp(-(((s + 700) / 260) ** 2)) + 3 * Math.sin(s / 47) + 2 * Math.sin(s / 13));
+  const history = Array.from({ length: 180 }, (_, i) => at(seconds - (179 - i) * 10));
+  return {
+    status: "live",
+    bpm: at(seconds),
+    low: Math.min(...history),
+    high: Math.max(...history),
+    average: Math.round(history.reduce((a, b) => a + b) / history.length),
+    history,
+  };
+}
 
 const DEMO_DEVICES: BTDevice[] = [
   {
@@ -40,6 +65,7 @@ const DEMO_DEVICES: BTDevice[] = [
       has_case_battery: true,
       single_battery: false,
       has_head_tracking: true,
+      has_heart_rate: true,
       has_head_gestures: true,
       has_digital_crown: false,
       has_stem_controls: true,
@@ -71,6 +97,7 @@ const DEMO_DEVICES: BTDevice[] = [
       has_case_battery: true,
       single_battery: false,
       has_head_tracking: true,
+      has_heart_rate: false,
       has_head_gestures: true,
       has_digital_crown: false,
       has_stem_controls: true,
@@ -102,6 +129,7 @@ const DEMO_DEVICES: BTDevice[] = [
       has_case_battery: false,
       single_battery: true,
       has_head_tracking: true,
+      has_heart_rate: false,
       has_head_gestures: false,
       has_digital_crown: true,
       has_stem_controls: false,
@@ -133,6 +161,7 @@ const DEMO_DEVICES: BTDevice[] = [
       has_case_battery: true,
       single_battery: false,
       has_head_tracking: true,
+      has_heart_rate: false,
       has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: true,
@@ -164,6 +193,7 @@ const DEMO_DEVICES: BTDevice[] = [
       has_case_battery: false,
       single_battery: true,
       has_head_tracking: true,
+      has_heart_rate: false,
       has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
@@ -198,6 +228,7 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       has_case_battery: true,
       single_battery: false,
       has_head_tracking: false,
+      has_heart_rate: false,
       has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
@@ -229,6 +260,7 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       has_case_battery: true,
       single_battery: false,
       has_head_tracking: false,
+      has_heart_rate: false,
       has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
@@ -260,6 +292,7 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       has_case_battery: true,
       single_battery: false,
       has_head_tracking: true,
+      has_heart_rate: false,
       has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: true,
@@ -291,6 +324,7 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       has_case_battery: false,
       single_battery: true,
       has_head_tracking: false,
+      has_heart_rate: false,
       has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
@@ -322,6 +356,7 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       has_case_battery: false,
       single_battery: true,
       has_head_tracking: true,
+      has_heart_rate: false,
       has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
@@ -450,6 +485,7 @@ export function makeDemoSnapshot(
         opentrack_target: "127.0.0.1:4242",
         timestamp: Date.now() / 1000,
       },
+      heart: HEART_OFF,
       speaking_detected: false,
       firmware: "91.343104600400000.29",
       model_number: "A3064",
@@ -633,6 +669,20 @@ export function usePodStudio() {
     };
   }, [snapshot.aap.imu.enabled]);
 
+  // The same for the heart rate.
+  const measuring = snapshot.aap.heart.status !== "off";
+  useEffect(() => {
+    if (IS_TAURI || !measuring) return;
+    const start = performance.now();
+    const id = setInterval(() => {
+      const heart = demoHeart((performance.now() - start) / 1000);
+      setSnapshot((prev) =>
+        prev.aap.heart.status === "off" ? prev : { ...prev, aap: { ...prev.aap, heart } }
+      );
+    }, 1000);
+    return () => clearInterval(id);
+  }, [measuring]);
+
   /** Runs a command. Failures show as a notice unless `quiet`. */
   const dispatch = useCallback(async (cmd: Record<string, unknown>, opts?: { quiet?: boolean }): Promise<CommandResult> => {
     if (IS_TAURI) {
@@ -756,6 +806,9 @@ export function usePodStudio() {
           break;
         case "set_head_tracking":
           next.aap.imu.enabled = Boolean(cmd.enabled);
+          break;
+        case "set_heart_rate":
+          next.aap.heart = cmd.enabled ? { ...HEART_OFF, status: "measuring" } : HEART_OFF;
           break;
         case "set_open_track":
           next.aap.imu.opentrack_enabled = Boolean(cmd.enabled);

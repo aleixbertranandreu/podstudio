@@ -5,6 +5,7 @@
 pub mod aap;
 pub mod ble;
 pub mod failure;
+pub mod heart;
 pub mod i18n;
 pub mod models;
 pub mod opentrack;

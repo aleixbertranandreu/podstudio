@@ -341,7 +341,7 @@ pub fn apply_packet(state: &mut AAPState, data: &[u8], now_ts: f64) -> bool {
                 _ => {}
             }
         }
-        OP_HEAD_TRACKING if data.len() >= 55 => {
+        OP_HEAD_TRACKING if data.len() >= 55 && !crate::heart::is_list(data) => {
             // Standard AirPods Pro/Max RemoteHID IMU orientation frame:
             // int16 orientation values at payload offsets 43..55 (scaled to degrees).
             let raw_o1 = i16::from_le_bytes([data[43], data[44]]) as f32;

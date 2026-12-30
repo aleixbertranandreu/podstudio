@@ -68,6 +68,7 @@
   --c-ok: #32d74b;
   --c-warn: #ff9f0a;
   --c-bad: #ff5a4f;
+  --c-heart: #ff5c7c;
   --c-thumb: #ffffff;
   --c-seg-thumb: rgba(255, 255, 255, 0.16);
   --c-menu: #2a2a2d;
@@ -94,6 +95,7 @@
   --c-ok: #188a31;
   --c-warn: #955800;
   --c-bad: #c9281f;
+  --c-heart: #d42a55;
   --c-thumb: #ffffff;
   --c-seg-thumb: #ffffff;
   --c-menu: #ffffff;
@@ -251,4 +253,16 @@ input[type="range"].slider:focus-visible {
 input[type="range"].slider:focus-visible::-webkit-slider-thumb {
   outline: 2px solid var(--c-accent);
   outline-offset: 1px;
+}
+
+/* Beats at the measured rate; see HeartCard. */
+.heart-beat {
+  animation: heart-beat 1s ease-in-out infinite;
+}
+@keyframes heart-beat {
+  0%, 45%, 100% { transform: scale(1); }
+  15% { transform: scale(1.18); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heart-beat { animation: none; }
 }

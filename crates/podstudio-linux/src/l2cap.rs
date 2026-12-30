@@ -10,6 +10,7 @@ use podstudio_core::aap::{
     PKT_REQUEST_NOTIFICATIONS,
 };
 use crate::mic::StereoMic;
+use podstudio_core::heart;
 use podstudio_core::proximity::{self, ProximityKeys};
 use podstudio_core::{
     AAPState, CrownDirection, CustomTransparencyConfig, OpenTrackBridge, StemAction, MODE_ADAPTIVE,
@@ -182,6 +183,7 @@ pub struct L2capAapClient {
     on_keys: OnKeys,
     /// Held while reporting a change; see `report`.
     order: Arc<Mutex<()>>,
+    heart: Arc<Mutex<heart::Monitor>>,
 }
 
 impl L2capAapClient {
@@ -196,6 +198,7 @@ impl L2capAapClient {
             on_change,
             on_keys,
             order: Arc::default(),
+            heart: Arc::default(),
         }
     }
 
@@ -219,6 +222,7 @@ impl L2capAapClient {
         self.stop_flag = Arc::default();
         self.state = Arc::default();
         self.link = Arc::default();
+        self.heart = Arc::default();
         self.log.clear();
         // The OpenTrack choice outlives the connection.
         let sending = self.opentrack.lock().unwrap().as_ref().is_some_and(|b| b.enabled);
@@ -236,11 +240,16 @@ impl L2capAapClient {
             on_change: self.on_change.clone(),
             on_keys: self.on_keys.clone(),
             order: self.order.clone(),
+            heart: self.heart.clone(),
         };
         thread::spawn(move || session.run());
     }
 
     pub fn stop(&mut self) {
+        // The headphones would go on measuring for the next device.
+        for pkt in self.heart.lock().unwrap().set(false, false, now_ts()) {
+            self.send_raw(&pkt);
+        }
         self.stop_flag.store(true, Ordering::Relaxed);
         if let Some(fd) = self.link.lock().unwrap().take() {
             // Wakes the worker, which is blocked in recv().
@@ -253,6 +262,7 @@ impl L2capAapClient {
                 return;
             }
             st.mic_in_use = false;
+            st.heart = Default::default();
         }
         self.report();
     }
@@ -468,6 +478,22 @@ impl L2capAapClient {
         ok
     }
 
+    /// Starts or stops measuring the heart rate.
+    pub fn set_heart_rate(&self, on: bool) -> bool {
+        if self.link.lock().unwrap().is_none() {
+            return false;
+        }
+        let worn = self.state.lock().unwrap().in_ear_count() > 0;
+        let (send, view) = {
+            let mut heart = self.heart.lock().unwrap();
+            (heart.set(on, worn, now_ts()), heart.view().clone())
+        };
+        let ok = send.iter().all(|pkt| self.send_raw(pkt));
+        self.state.lock().unwrap().heart = view;
+        self.report();
+        ok
+    }
+
     pub fn set_head_tracking(&self, enabled: bool) -> bool {
         let pkt: &[u8] = if enabled {
             &PKT_HEAD_TRACKING_START
@@ -546,6 +572,7 @@ struct Session {
     on_change: OnChange,
     on_keys: OnKeys,
     order: Arc<Mutex<()>>,
+    heart: Arc<Mutex<heart::Monitor>>,
 }
 
 impl Session {
@@ -632,6 +659,7 @@ impl Session {
         let mut last_imu: Option<Instant> = None;
         let mut error = String::new();
         while !self.stopped() {
+            self.beat(&fd, None);
             if !subscribed && attempts < SUBSCRIBE_ATTEMPTS && asked.elapsed() > SUBSCRIBE_WAIT {
                 if send_fd(fd.as_raw_fd(), &PKT_REQUEST_NOTIFICATIONS).is_ok() {
                     self.log.push("TX", &PKT_REQUEST_NOTIFICATIONS);
@@ -661,7 +689,7 @@ impl Session {
                 }
                 subscribed |= aap::is_battery(pkt);
                 // What the microphone hears never reaches the log or the state.
-                if !mic.as_ref().is_some_and(|m| m.feed(pkt)) {
+                if !mic.as_ref().is_some_and(|m| m.feed(pkt)) && !self.beat(&fd, Some(pkt)) {
                     self.on_packet(pkt, &mut last_imu);
                 }
                 continue;
@@ -685,8 +713,32 @@ impl Session {
             st.last_error = error;
             // The headphones forget the stream when the link drops.
             st.imu.enabled = false;
+            st.heart = Default::default();
             st.mic_in_use = false;
         });
+    }
+
+    /// Moves the heart rate along, with a packet or without. True if the packet was only that.
+    fn beat(&self, fd: &OwnedFd, pkt: Option<&[u8]>) -> bool {
+        let worn = self.state.lock().unwrap().in_ear_count() > 0;
+        let (send, view) = {
+            let mut heart = self.heart.lock().unwrap();
+            let send = match pkt {
+                Some(pkt) => heart.packet(pkt, now_ts()),
+                None => Some(heart.tick(worn, now_ts())),
+            };
+            (send, heart.view().clone())
+        };
+        let mine = send.is_some();
+        for pkt in send.into_iter().flatten() {
+            if send_fd(fd.as_raw_fd(), &pkt).is_ok() {
+                self.log.push("TX", &pkt);
+            }
+        }
+        if self.state.lock().unwrap().heart != view {
+            self.update(|st| st.heart = view);
+        }
+        mine
     }
 
     fn on_packet(&self, pkt: &[u8], last_imu: &mut Option<Instant>) {
@@ -732,6 +784,7 @@ impl L2capAapClient {
         self.stop_flag = Arc::default();
         self.state = Arc::default();
         self.link = Arc::default();
+        self.heart = Arc::default();
         let session = Session {
             mac: mac.into(),
             requires_off_unlock: false,
@@ -744,6 +797,7 @@ impl L2capAapClient {
             on_change: self.on_change.clone(),
             on_keys: self.on_keys.clone(),
             order: self.order.clone(),
+            heart: self.heart.clone(),
         };
         let ours = Arc::new(ours);
         *self.link.lock().unwrap() = Some(ours.clone());
@@ -783,6 +837,57 @@ mod tests {
         let answered = thread::spawn(|| subscriptions(1, Duration::from_secs(7)));
         assert!(ignored.join().unwrap() >= 3);
         assert_eq!(answered.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn measures_the_heart_rate_and_stops_when_it_leaves() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let on_change = Arc::new(move |st: AAPState| {
+            let _ = tx.send(st);
+        });
+        let log = PacketLog::default();
+        let mut client = L2capAapClient::new(on_change, Arc::new(|_, _| {}), log.clone());
+        assert!(!client.set_heart_rate(true), "nothing to measure with");
+        let peer = client.start_over_socketpair("AA:BB:CC:DD:EE:FF");
+        set_socket_timeout(peer.as_raw_fd(), 3);
+        // The next sensor command the headphones get.
+        let command = || loop {
+            let mut buf = [0u8; 256];
+            let n = unsafe { libc::recv(peer.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+            assert!(n > 0, "no command");
+            if buf[4] == 0x17 {
+                return buf[12..n as usize].to_vec();
+            }
+        };
+        let sensors = |body: &[u8]| {
+            let mut pkt = vec![4, 0, 4, 0, 0x17, 0, 0, 0, 0x10, 0, body.len() as u8, 0];
+            pkt.extend(body);
+            send_fd(peer.as_raw_fd(), &pkt).unwrap();
+        };
+        let wait = |ready: &dyn Fn(&AAPState) -> bool| loop {
+            let st = rx.recv_timeout(Duration::from_secs(3)).expect("a state");
+            if ready(&st) {
+                return st;
+            }
+        };
+
+        send_fd(peer.as_raw_fd(), &[4, 0, 4, 0, 6, 0, 0, 0]).unwrap();
+        wait(&|st| st.in_ear_count() == 2);
+        assert!(client.set_heart_rate(true));
+        assert_eq!(command(), [0x22, 0]);
+        let mut list = vec![0x2A, 20, 8, 20, 0x12, 16];
+        list.extend(b"HeartRateService");
+        sensors(&list);
+        assert_eq!(command()[13..], 1_000_000u32.to_le_bytes());
+        let mut reading = vec![0x3A, 22, 8, 20, 0x1A, 18, 1, 72, 0xA5];
+        reading.extend([0; 15]);
+        sensors(&reading);
+        assert_eq!(wait(&|st| st.heart.bpm.is_some()).heart.bpm, Some(72));
+        assert!(log.last(50).iter().all(|line| !line.starts_with("RX 04 00 04 00 17")));
+
+        client.stop();
+        assert_eq!(command()[13..], [0; 4], "told to stop measuring");
+        assert_eq!(client.state().heart, Default::default());
     }
 
     #[test]
