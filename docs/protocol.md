@@ -73,7 +73,7 @@ channel ([measurements](https://github.com/Taardisaa/airpods-transparency-linux/
 The layout comes from [LibrePods](https://github.com/librepods-org/librepods).
 
 Up to 2.3, PodStudio sent conversation boost in opcode `0x53`. That message is for something
-else, and headphones ignored it.
+else.
 
 ## Heart rate
 
