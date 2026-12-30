@@ -10,10 +10,12 @@ import {
   PressHoldPage,
   SettingsPage,
   SettingsRoot,
+  SharingPage,
+  TransparencyPage,
 } from "./views/Settings";
 
 type Page = "main" | SettingsPage;
-const PAGES: Page[] = ["main", "settings", "press", "eq", "diagnostics"];
+const PAGES: Page[] = ["main", "settings", "press", "eq", "sharing", "transparency", "diagnostics"];
 
 const depth = (p: Page) => (p === "main" ? 0 : p === "settings" ? 1 : 2);
 const parent = (p: Page): Page => (p === "main" || p === "settings" ? "main" : "settings");
@@ -100,6 +102,8 @@ export function App() {
               {page === "settings" && <SettingsRoot {...pageProps} />}
               {page === "press" && <PressHoldPage {...pageProps} />}
               {page === "eq" && <EqPage {...pageProps} />}
+              {page === "transparency" && <TransparencyPage {...pageProps} />}
+              {page === "sharing" && <SharingPage {...pageProps} />}
               {page === "diagnostics" && <DiagnosticsPage {...pageProps} />}
             </motion.div>
           </AnimatePresence>

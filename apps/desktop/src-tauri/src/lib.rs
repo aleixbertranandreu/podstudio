@@ -13,7 +13,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast::error::RecvError;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
 
 #[cfg(target_os = "linux")]
 type PlatformService = Arc<podstudio_linux::LinuxPodStudioService>;
@@ -82,6 +85,94 @@ fn show_open_lid_popup(app: AppHandle, event: podstudio_core::BleProximityEvent)
     show_popup(&app, event);
 }
 
+/// Windows whose page can take events: a bit for each. See `bit`.
+static READY: AtomicU32 = AtomicU32::new(0);
+
+fn bit(label: &str) -> u32 {
+    if label == "main" { 1 } else { 2 }
+}
+
+fn is_ready(label: &str) -> bool {
+    READY.load(Ordering::Relaxed) & bit(label) != 0
+}
+
+/// The page has its data and listens to events.
+#[tauri::command]
+fn window_ready(window: WebviewWindow) {
+    READY.fetch_or(bit(window.label()), Ordering::Relaxed);
+}
+
+/// Waits for the page of a window that was just made. Not in the main thread, which loads it.
+fn wait_until_ready(label: &str) {
+    for _ in 0..300 {
+        if is_ready(label) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// One of the windows in tauri.conf.json, made now if it isn't there.
+fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
+    if let Some(win) = app.get_webview_window(label) {
+        return Some(win);
+    }
+    let config = app.config().app.windows.iter().find(|w| w.label == label)?;
+    READY.fetch_and(!bit(label), Ordering::Relaxed);
+    let built = WebviewWindowBuilder::from_config(app, config).and_then(|b| b.build());
+    let win = match built {
+        Ok(win) => win,
+        // Someone else made it at the same time.
+        Err(err) => return app.get_webview_window(label).or_else(|| {
+            eprintln!("[window] {label}: {err}");
+            None
+        }),
+    };
+    if label == "main" {
+        #[cfg(target_os = "linux")]
+        if hyprland::is_running() {
+            let _ = win.set_resizable(true);
+            let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
+            let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
+        }
+        #[cfg(windows)]
+        let _ = window_vibrancy::apply_acrylic(&win, None);
+    }
+    Some(win)
+}
+
+/// Closes the windows that have been hidden for a while.
+#[cfg(target_os = "linux")]
+fn spawn_reaper(app: AppHandle) {
+    const EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+    const ROUNDS: u32 = 4;
+    tauri::async_runtime::spawn(async move {
+        let mut hidden = [("main", 0), ("popup", 0)];
+        loop {
+            tokio::time::sleep(EVERY).await;
+            for (label, rounds) in &mut hidden {
+                let Some(win) = app.get_webview_window(label) else {
+                    *rounds = 0;
+                    continue;
+                };
+                *rounds = if win.is_visible().unwrap_or(true) { 0 } else { *rounds + 1 };
+                if *rounds >= ROUNDS {
+                    *rounds = 0;
+                    // Where they're shown too, so it can't be shown meanwhile.
+                    let _ = app.run_on_main_thread(move || {
+                        if !win.is_visible().unwrap_or(true) {
+                            let _ = win.destroy();
+                        }
+                    });
+                    // Once the page is gone, give back what it left in this process too.
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    podstudio_linux::release_memory();
+                }
+            }
+        }
+    });
+}
+
 /// When the popover last hid itself because it lost focus.
 static LAST_BLUR_HIDE_MS: AtomicU64 = AtomicU64::new(0);
 /// Ignore transient Hyprland blur events during window show / IPC resize.
@@ -114,14 +205,33 @@ fn toggle_main_popover(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>) {
         if now_ms().saturating_sub(LAST_BLUR_HIDE_MS.load(Ordering::Relaxed)) < 250 {
             return;
         }
+    }
+    open_main_popover(app, anchor);
+}
+
+/// Shows the popover, making it first if it isn't there. It never shows up empty.
+fn open_main_popover(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>) {
+    let Some(win) = window(app, "main") else {
+        return;
+    };
+    let present = move || {
         if let Some(click) = anchor {
             place_near_tray(&win, click);
         }
         extend_focus_grace(450);
         let _ = win.show();
+        let _ = win.unminimize();
         let _ = win.set_focus();
         refit_main_if_known(&win);
+    };
+    if is_ready("main") {
+        return present();
     }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        wait_until_ready("main");
+        let _ = app.run_on_main_thread(present);
+    });
 }
 
 /// Anchors the popover to the tray icon, inside the monitor's work area.
@@ -150,17 +260,6 @@ fn place_near_tray(win: &WebviewWindow, click: PhysicalPosition<f64>) {
         ay + ah - h - margin
     };
     let _ = win.set_position(PhysicalPosition::new(x, y));
-}
-
-/// Brings the popover up (never hides it): second launches.
-fn show_main_popover(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        extend_focus_grace(450);
-        let _ = win.show();
-        let _ = win.unminimize();
-        let _ = win.set_focus();
-        refit_main_if_known(&win);
-    }
 }
 
 fn refit_main_if_known(win: &WebviewWindow) {
@@ -234,11 +333,12 @@ const POPUP_TITLE: &str = "PodStudio Proximity";
 /// comes up empty: only once it's in place is the card told to appear, so nobody sees
 /// it being mapped and moved.
 fn show_popup(app: &AppHandle, ble: podstudio_core::BleProximityEvent) {
-    let Some(win) = app.get_webview_window("popup") else {
-        return;
-    };
     let app = app.clone();
     std::thread::spawn(move || {
+        let Some(win) = window(&app, "popup") else {
+            return;
+        };
+        wait_until_ready("popup");
         if !win.is_visible().unwrap_or(false) {
             // Where windows can place themselves (Windows, X11).
             if let (Ok(Some(m)), Ok(size)) = (win.primary_monitor(), win.outer_size()) {
@@ -343,7 +443,8 @@ pub fn run() {
     // shows the running app instead of starting another one.
     #[cfg(any(target_os = "linux", windows))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        show_main_popover(app);
+        // Never hides it.
+        open_main_popover(app, None);
     }));
     builder
         .plugin(tauri_plugin_opener::init())
@@ -354,19 +455,16 @@ pub fn run() {
             if hyprland::is_running() {
                 hyprland::leave_alone(POPUP_TITLE);
                 hyprland::keep_floating("PodStudio");
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.set_resizable(true);
-                    let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
-                    let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
-                }
             }
 
-            #[cfg(windows)]
-            {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = window_vibrancy::apply_acrylic(&win, None);
-                }
+            // Windows keeps both from the start. On Linux each hidden one takes over 100 MB,
+            // so they're made when needed.
+            #[cfg(not(target_os = "linux"))]
+            for label in ["main", "popup"] {
+                window(&handle, label);
             }
+            #[cfg(target_os = "linux")]
+            spawn_reaper(handle.clone());
 
             // Initialize platform service inside Tauri's Tokio runtime
             #[cfg(target_os = "linux")]
@@ -406,17 +504,6 @@ pub fn run() {
                 });
                 svc
             };
-
-            #[cfg(target_os = "linux")]
-            if hyprland::is_running() {
-                hyprland::leave_alone(POPUP_TITLE);
-                hyprland::keep_floating("PodStudio");
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.set_resizable(true);
-                    let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
-                    let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
-                }
-            }
 
             #[cfg(windows)]
             let service = {
@@ -539,6 +626,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            window_ready,
             get_state,
             dispatch_command,
             run_mic_test,
@@ -548,6 +636,12 @@ pub fn run() {
             open_project_page,
             open_bluetooth_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running PodStudio desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while running PodStudio desktop application")
+        .run(|_, event| {
+            // It lives in the tray: with no windows left it stays, until you quit it.
+            if let RunEvent::ExitRequested { code: None, api, .. } = event {
+                api.prevent_exit();
+            }
+        });
 }

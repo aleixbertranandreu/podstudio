@@ -1,7 +1,9 @@
 //! Native D-Bus (`zbus`) MPRIS2 media orchestration & desktop notifications.
 //! Zero subprocess spawning for auto-pause/resume on ear removal or mic tests.
 
-use zbus::{Connection, Proxy};
+use futures_util::StreamExt;
+use zbus::message::Type as MessageType;
+use zbus::{Connection, MatchRule, MessageStream, Proxy};
 
 /// Return D-Bus bus names of all MPRIS2 players currently in `"Playing"` state.
 pub async fn get_playing_players() -> Vec<String> {
@@ -44,6 +46,32 @@ pub async fn get_playing_players() -> Vec<String> {
         }
     }
     playing
+}
+
+/// Calls `changed` whenever a player starts, stops, or goes away.
+pub async fn watch_players(changed: impl Fn()) -> zbus::Result<()> {
+    let conn = Connection::session().await?;
+    let signals = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .interface("org.freedesktop.DBus.Properties")?
+        .member("PropertiesChanged")?
+        .path("/org/mpris/MediaPlayer2")?
+        .build();
+    let mut signals = MessageStream::for_match_rule(signals, &conn, None).await?;
+    let names = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .sender("org.freedesktop.DBus")?
+        .member("NameOwnerChanged")?
+        .arg0ns("org.mpris.MediaPlayer2")?
+        .build();
+    let mut names = MessageStream::for_match_rule(names, &conn, None).await?;
+    loop {
+        tokio::select! {
+            msg = signals.next() => if msg.is_none() { return Ok(()) },
+            msg = names.next() => if msg.is_none() { return Ok(()) },
+        }
+        changed();
+    }
 }
 
 pub async fn pause_players(players: &[String]) {

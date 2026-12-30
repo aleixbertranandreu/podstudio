@@ -1,11 +1,12 @@
 //! Volume, codec and microphone control through PipeWire (`pactl`, `wpctl`).
 
+use crate::away::NODE as AWAY;
 use crate::mic::NODE as STEREO_MIC;
 use podstudio_core::{AudioStatus, CodecOption, Failure};
 use serde_json::Value;
 use std::process::Command;
 
-fn run_cmd(prog: &str, args: &[&str]) -> (i32, String) {
+pub(crate) fn run_cmd(prog: &str, args: &[&str]) -> (i32, String) {
     match Command::new(prog).args(args).output() {
         Ok(out) => (
             out.status.code().unwrap_or(1),
@@ -120,7 +121,8 @@ pub fn get_audio_status(mac: &str) -> AudioStatus {
                 let name = s.get("name").and_then(Value::as_str).unwrap_or("");
                 if name.contains(&mac_u) {
                     au.sink_name = name.to_string();
-                    au.is_default_sink = name == def_sink;
+                    // They still are while they play from another device.
+                    au.is_default_sink = name == def_sink || def_sink == AWAY;
                     au.muted = s.get("mute").and_then(Value::as_bool).unwrap_or(false);
                     au.volume_pct = parse_volume_pct(&s);
                     break;

@@ -61,13 +61,22 @@ export interface BatteryInfo {
 }
 
 export interface HeartRate {
-  status: "off" | "measuring" | "live" | "not_worn" | "no_reading";
+  status: "off" | "measuring" | "live" | "not_worn" | "no_reading" | "in_use" | "unavailable";
   bpm: number | null;
   low: number | null;
   high: number | null;
   average: number | null;
   /** One value every ten seconds, oldest first; null where nothing was measured. */
   history: (number | null)[];
+}
+
+export interface Sharing {
+  /** How many other devices the headphones are connected to. */
+  others: number;
+  /** Another device is playing on them, or in a call. */
+  busy: boolean;
+  call: boolean;
+  lost: number;
 }
 
 export interface HeadTrackingImu {
@@ -84,13 +93,20 @@ export interface HeadTrackingImu {
   timestamp: number;
 }
 
-export interface CustomTransparencyConfig {
-  enabled: boolean;
+export interface TransparencyEar {
+  /** From -1 to 1. */
   amplification: number;
-  balance: number;
+  /** From -1, darker, to 1, brighter. */
   tone: number;
-  ambient_noise_reduction: number;
   conversation_boost: boolean;
+  /** From 0 to 1. */
+  noise_reduction: number;
+}
+
+export interface Transparency {
+  enabled: boolean;
+  left: TransparencyEar;
+  right: TransparencyEar;
 }
 
 export interface EqConfig {
@@ -156,9 +172,9 @@ export interface AAPState {
   stem_left: StemAction;
   stem_right: StemAction;
   crown_direction: CrownDirection;
-  custom_transparency: CustomTransparencyConfig;
   imu: HeadTrackingImu;
   heart: HeartRate;
+  sharing: Sharing;
   speaking_detected: boolean;
   firmware: string;
   model_number: string;
@@ -191,6 +207,8 @@ export interface PlatformFeatures {
   nearby: boolean;
   /** `nearby` is off because of a system setting the app can change. */
   can_enable_nearby: boolean;
+  /** Whether the headphones can be shared with an iPhone; null if it can't be changed here. */
+  sharing: boolean | null;
   controls: boolean;
   connect: boolean;
   microphone: boolean;
@@ -202,6 +220,8 @@ export interface PlatformFeatures {
 
 /** Reply to `dispatch_command`. */
 export interface CommandResult {
+  /** The answer to `get_transparency` and `set_transparency`. */
+  transparency?: Transparency;
   ok: boolean;
   /** Why it failed; see `errorText` in lib/i18n. */
   code?: string;

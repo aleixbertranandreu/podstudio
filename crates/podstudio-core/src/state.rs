@@ -5,6 +5,8 @@ use crate::models::{ChipFamily,
     lookup_by_name, lookup_by_product_id_str, AppleModelSpec, DeviceCapabilities, FormFactor,
 };
 use crate::proximity::ProximityKeys;
+use crate::sharing::Sharing;
+use crate::transparency::Transparency;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -156,34 +158,8 @@ impl Default for EqConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CustomTransparencyConfig {
-    pub enabled: bool,
-    /// 0.0..=1.0 amplification
-    pub amplification: f32,
-    /// -1.0 (left) ..= 0.0 (center) ..= 1.0 (right)
-    pub balance: f32,
-    /// -1.0 (dark) ..= 0.0 (neutral) ..= 1.0 (bright)
-    pub tone: f32,
-    /// 0.0..=1.0 ambient noise reduction
-    pub ambient_noise_reduction: f32,
-    pub conversation_boost: bool,
-}
-
-impl Default for CustomTransparencyConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            amplification: 0.5,
-            balance: 0.0,
-            tone: 0.0,
-            ambient_noise_reduction: 0.25,
-            conversation_boost: false,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct HeadTrackingImu {
     pub enabled: bool,
     pub yaw_deg: f32,
@@ -340,6 +316,7 @@ pub struct CodecOption {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct AudioStatus {
     pub card_name: String,
     pub active_profile: String,
@@ -553,6 +530,11 @@ pub struct BleProximityEvent {
     /// Connected to something: this computer, a phone...
     #[serde(default)]
     pub in_use: bool,
+    /// How many devices they're connected to, and whether one is in a call or ringing.
+    #[serde(default)]
+    pub hosts: u8,
+    #[serde(default)]
+    pub in_call: bool,
     /// Exact levels, still encrypted. See `unlock`.
     #[serde(skip)]
     pub sealed: Option<[u8; 16]>,
@@ -593,6 +575,7 @@ impl BleProximityEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AAPState {
     pub aap_connected: bool,
     pub last_error: String,
@@ -617,10 +600,11 @@ pub struct AAPState {
     pub stem_left: StemAction,
     pub stem_right: StemAction,
     pub crown_direction: CrownDirection,
-    pub custom_transparency: CustomTransparencyConfig,
     pub imu: HeadTrackingImu,
     #[serde(default)]
     pub heart: HeartRate,
+    #[serde(default)]
+    pub sharing: Sharing,
     pub speaking_detected: bool,
     pub firmware: String,
     pub model_number: String,
@@ -654,9 +638,9 @@ impl Default for AAPState {
             stem_left: StemAction::NoiseControl,
             stem_right: StemAction::NoiseControl,
             crown_direction: CrownDirection::FrontToBack,
-            custom_transparency: CustomTransparencyConfig::default(),
             imu: HeadTrackingImu::default(),
             heart: HeartRate::default(),
+            sharing: Sharing::default(),
             speaking_detected: false,
             firmware: String::new(),
             model_number: String::new(),
@@ -700,6 +684,7 @@ impl AAPState {
 
 /// What this platform's backend can really do. The UI hides the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct PlatformFeatures {
     /// Noise control and every setting stored in the headphones.
     pub controls: bool,
@@ -714,6 +699,9 @@ pub struct PlatformFeatures {
     pub nearby: bool,
     /// `nearby` is off because of a system setting that `EnableLowEnergy` can change.
     pub can_enable_nearby: bool,
+    /// Whether the headphones can be shared with an iPhone; missing if it can't be changed here.
+    #[serde(default)]
+    pub sharing: Option<bool>,
     /// Low battery notifications.
     pub notifications: bool,
     pub beta: bool,
@@ -761,8 +749,12 @@ pub enum DaemonCommand {
     RenameDevice { name: String },
     SetHeadTracking { enabled: bool },
     SetHeartRate { enabled: bool },
+    SetSharing { enabled: bool },
+    PairAgain,
     SetOpenTrack { enabled: bool, target: Option<String> },
-    SetCustomTransparency { config: CustomTransparencyConfig },
+    /// Answers with the settings as they end up in the headphones.
+    GetTransparency,
+    SetTransparency { config: Transparency },
     SetEq { config: EqConfig },
     PlayFindMyChime { side: String },
     SetAutoPause { enabled: bool },

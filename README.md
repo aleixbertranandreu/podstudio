@@ -204,6 +204,10 @@ needed.
 The protocol work builds on the reverse engineering and documentation of
 [LibrePods](https://github.com/librepods-org/librepods). The details of the stereo microphone come
 from [WPods](https://github.com/FPNDev/wpods) and [linpods](https://github.com/DriftDeV/linpods).
+The heart rate builds on [autopods](https://github.com/voltcrash/autopods),
+[Linux Client for AirPods Pro](https://github.com/ozankenangungor/linux-client-for-airpods-pro) and
+LibrePods, and sharing with an iPhone on LibrePods and
+[airpods-linux](https://github.com/RSLLES/airpods-linux).
 
 The pictures are renders of [our own 3D models](art/README.md), not product photos.
 

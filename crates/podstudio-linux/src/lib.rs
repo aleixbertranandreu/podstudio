@@ -5,9 +5,13 @@
 #[cfg(target_os = "linux")]
 pub mod appearance;
 #[cfg(target_os = "linux")]
+pub mod att;
+#[cfg(target_os = "linux")]
 pub mod attention;
 #[cfg(target_os = "linux")]
 pub mod audio;
+#[cfg(target_os = "linux")]
+pub mod away;
 #[cfg(target_os = "linux")]
 pub mod bluez;
 #[cfg(target_os = "linux")]
@@ -29,3 +33,12 @@ pub mod system_battery;
 
 #[cfg(target_os = "linux")]
 pub use service::{LinuxPodStudioService, MicTestProgress, PodStudioEvent};
+
+/// Returns to the system the memory this process freed but keeps for later.
+#[cfg(target_os = "linux")]
+pub fn release_memory() {
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}

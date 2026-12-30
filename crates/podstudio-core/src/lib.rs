@@ -10,7 +10,9 @@ pub mod i18n;
 pub mod models;
 pub mod opentrack;
 pub mod proximity;
+pub mod sharing;
 pub mod state;
+pub mod transparency;
 
 pub use aap::{apply_packet, AAP_HEADER, AAP_PSM};
 pub use ble::parse_apple_continuity;

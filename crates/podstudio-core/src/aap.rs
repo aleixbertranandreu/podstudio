@@ -4,7 +4,7 @@
 //! Windows KMDF `\\.\PodStudioAAP` bridge).
 
 use crate::state::{
-    AAPState, BatteryInfo, CrownDirection, CustomTransparencyConfig, StemAction, MODE_ADAPTIVE,
+    AAPState, BatteryInfo, CrownDirection, StemAction, MODE_ADAPTIVE,
     MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 
@@ -57,7 +57,6 @@ pub const OP_HEAD_TRACKING: u16 = 0x0017;
 pub const OP_RENAME: u16 = 0x001A;
 pub const OP_METADATA: u16 = 0x001D;
 pub const OP_CONVERSATION_ALERT: u16 = 0x004B;
-pub const OP_HEARING_ACCOMMODATION: u16 = 0x0053;
 pub const OP_MICROPHONE: u16 = 0x0058;
 
 // Control command identifiers (byte 6 when opcode == OP_CONTROL)
@@ -154,21 +153,6 @@ pub fn build_rename_packet(name: &str) -> Option<Vec<u8>> {
     pkt.extend_from_slice(&len.to_le_bytes());
     pkt.extend_from_slice(&bytes);
     Some(pkt)
-}
-
-/// Build Custom Transparency / Conversation Boost packet (`opcode 0x53`).
-pub fn build_custom_transparency_packet(cfg: &CustomTransparencyConfig) -> Vec<u8> {
-    let mut pkt = Vec::with_capacity(42);
-    pkt.extend_from_slice(&AAP_HEADER);
-    pkt.extend_from_slice(&OP_HEARING_ACCOMMODATION.to_le_bytes());
-    pkt.extend_from_slice(&[0x01, 0x00]); // version/flags
-    pkt.push(if cfg.enabled { 0x01 } else { 0x02 });
-    pkt.extend_from_slice(&cfg.amplification.clamp(0.0, 1.0).to_le_bytes());
-    pkt.extend_from_slice(&cfg.balance.clamp(-1.0, 1.0).to_le_bytes());
-    pkt.extend_from_slice(&cfg.tone.clamp(-1.0, 1.0).to_le_bytes());
-    pkt.extend_from_slice(&cfg.ambient_noise_reduction.clamp(0.0, 1.0).to_le_bytes());
-    pkt.push(if cfg.conversation_boost { 0x01 } else { 0x02 });
-    pkt
 }
 
 /// Build a Find My / Play Sound chime trigger packet targeting "left", "right", or "both".

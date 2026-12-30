@@ -7,15 +7,28 @@ import { Button, cx } from "./ui";
 /** Seconds each point of the history covers. */
 const SPAN = 10;
 const HEIGHT = 44;
+/** Points across, at least: the line starts at the right and grows, instead of stretching. */
+const ACROSS = 30;
 
 /** The line of the last half hour. Breaks where nothing was measured. */
-function History({ points, low, high }: { points: (number | null)[]; low: number; high: number }) {
+function History({
+  points,
+  low,
+  high,
+  average,
+}: {
+  points: (number | null)[];
+  low: number;
+  high: number;
+  average: number | null;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   // A steady pulse should look steady: never zoom in on less than 30 beats.
   const middle = (low + high) / 2;
   const half = Math.max(15, (high - low) / 2 + 3);
   const last = points.length - 1;
-  const x = (i: number) => (i / Math.max(1, last)) * 100;
+  const across = Math.max(ACROSS, last);
+  const x = (i: number) => 100 - ((last - i) / across) * 100;
   const y = (bpm: number) => HEIGHT / 2 - ((bpm - middle) / half) * (HEIGHT / 2 - 5);
 
   let path = "";
@@ -35,15 +48,18 @@ function History({ points, low, high }: { points: (number | null)[]; low: number
       style={{ height: HEIGHT }}
       onPointerMove={(e) => {
         const box = e.currentTarget.getBoundingClientRect();
-        const i = Math.round(((e.clientX - box.left) / box.width) * last);
-        setHover(Math.max(0, Math.min(last, i)));
+        const i = last - Math.round((1 - (e.clientX - box.left) / box.width) * across);
+        setHover(i >= 0 ? Math.min(last, i) : null);
       }}
       onPointerLeave={() => setHover(null)}
     >
+      {average !== null && (
+        <span className="absolute inset-x-0 h-px bg-edge" style={{ top: y(average) }} aria-hidden />
+      )}
       <svg
         viewBox={`0 0 100 ${HEIGHT}`}
         preserveAspectRatio="none"
-        className="h-full w-full overflow-visible"
+        className="relative h-full w-full overflow-visible"
         role="img"
         aria-label={t.heartRange(low, high)}
       >
@@ -91,13 +107,16 @@ function History({ points, low, high }: { points: (number | null)[]; low: number
 export function HeartCard({ heart, onChange }: { heart: HeartRate; onChange: (on: boolean) => void }) {
   const on = heart.status !== "off";
   const live = heart.status === "live" && heart.bpm !== null;
-  const line = heart.low !== null && heart.high !== null && heart.history.length > 1;
+  const sensing = live || heart.status === "measuring";
+  const line = heart.low !== null && heart.high !== null;
   const status = {
     off: t.heartHint,
     measuring: t.heartMeasuring,
     live: "",
     not_worn: t.heartNotWorn,
     no_reading: t.heartNoReading,
+    in_use: t.heartInUse,
+    unavailable: t.heartUnavailable,
   }[heart.status];
 
   return (
@@ -107,9 +126,13 @@ export function HeartCard({ heart, onChange }: { heart: HeartRate; onChange: (on
           <Heart
             size={16}
             aria-hidden
-            className={cx(on ? "fill-current" : "text-fg-2", live && "heart-beat")}
+            className={cx(
+              sensing ? "fill-current" : "text-fg-2",
+              live && "heart-beat",
+              heart.status === "measuring" && "heart-seek"
+            )}
             style={{
-              ...(on && { color: "var(--c-heart)" }),
+              ...(sensing && { color: "var(--c-heart)" }),
               ...(live && { animationDuration: `${(60 / heart.bpm!).toFixed(2)}s` }),
             }}
           />
@@ -135,9 +158,9 @@ export function HeartCard({ heart, onChange }: { heart: HeartRate; onChange: (on
       </div>
       {line && (
         <>
-          <History points={heart.history} low={heart.low!} high={heart.high!} />
+          <History points={heart.history} low={heart.low!} high={heart.high!} average={heart.average} />
           <div className="flex justify-between px-1 pb-0.5 text-small text-fg-2 tabular-nums">
-            <span>{t.heartRange(heart.low!, heart.high!)}</span>
+            <span>{heart.low !== heart.high && t.heartRange(heart.low!, heart.high!)}</span>
             {heart.average !== null && <span>{t.heartAverage(heart.average)}</span>}
           </div>
         </>
