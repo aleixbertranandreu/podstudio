@@ -118,6 +118,9 @@ fn parse_proximity_body(
         right_in_ear,
         is_pairing_mode,
         in_use: body.get(8).is_some_and(|&b| b != 0),
+        // Two bits for what they do, and above those the number of devices.
+        hosts: body.get(8).map_or(0, |b| b >> 2),
+        in_call: body.get(8).is_some_and(|b| b >> 2 > 2 || b & 3 >= 2),
         sealed,
         main_is_left,
         connected: false,

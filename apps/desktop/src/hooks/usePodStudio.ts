@@ -391,6 +391,7 @@ export function makeDemoSnapshot(
     features: {
       nearby: true,
       can_enable_nearby: false,
+      sharing: false,
       controls: true,
       connect: true,
       microphone: true,
@@ -486,6 +487,7 @@ export function makeDemoSnapshot(
         timestamp: Date.now() / 1000,
       },
       heart: HEART_OFF,
+      sharing: { others: 0, busy: false, call: false, lost: 0 },
       speaking_detected: false,
       firmware: "91.343104600400000.29",
       model_number: "A3064",
@@ -575,6 +577,7 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
     snap.features = {
       nearby: true,
       can_enable_nearby: false,
+      sharing: null,
       controls: false,
       connect: false,
       microphone: false,
@@ -806,6 +809,13 @@ export function usePodStudio() {
           break;
         case "set_head_tracking":
           next.aap.imu.enabled = Boolean(cmd.enabled);
+          break;
+        case "set_sharing":
+          next.features = { ...next.features, sharing: Boolean(cmd.enabled) };
+          next.aap.sharing = { ...next.aap.sharing, others: 0 };
+          break;
+        case "pair_again":
+          next.aap.sharing = { ...next.aap.sharing, others: 1 };
           break;
         case "set_heart_rate":
           next.aap.heart = cmd.enabled ? { ...HEART_OFF, status: "measuring" } : HEART_OFF;

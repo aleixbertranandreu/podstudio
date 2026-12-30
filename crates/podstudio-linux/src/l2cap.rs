@@ -11,6 +11,7 @@ use podstudio_core::aap::{
 };
 use crate::mic::StereoMic;
 use podstudio_core::heart;
+use podstudio_core::sharing::{Activity, Address, Turns};
 use podstudio_core::proximity::{self, ProximityKeys};
 use podstudio_core::{
     AAPState, CrownDirection, CustomTransparencyConfig, OpenTrackBridge, StemAction, MODE_ADAPTIVE,
@@ -106,6 +107,16 @@ fn connect_l2cap(mac: &str) -> io::Result<OwnedFd> {
     Ok(fd)
 }
 
+/// This computer's address, as the headphones know it.
+fn own_address(fd: libc::c_int) -> Option<Address> {
+    let mut addr: SockAddrL2 = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<SockAddrL2>() as libc::socklen_t;
+    let rc = unsafe { libc::getsockname(fd, (&mut addr as *mut SockAddrL2).cast(), &mut len) };
+    let mut own = addr.l2_bdaddr;
+    own.reverse();
+    (rc == 0 && addr.l2_family == libc::AF_BLUETOOTH as libc::sa_family_t).then_some(own)
+}
+
 fn send_fd(fd: libc::c_int, data: &[u8]) -> io::Result<()> {
     let n = unsafe { libc::send(fd, data.as_ptr().cast(), data.len(), 0) };
     if n < 0 {
@@ -184,6 +195,9 @@ pub struct L2capAapClient {
     /// Held while reporting a change; see `report`.
     order: Arc<Mutex<()>>,
     heart: Arc<Mutex<heart::Monitor>>,
+    /// What this computer plays. It outlives the connection.
+    activity: Arc<Mutex<Activity>>,
+    turns: Arc<Mutex<Turns>>,
 }
 
 impl L2capAapClient {
@@ -199,6 +213,8 @@ impl L2capAapClient {
             on_keys,
             order: Arc::default(),
             heart: Arc::default(),
+            activity: Arc::new(Mutex::new(Activity::IDLE)),
+            turns: Arc::default(),
         }
     }
 
@@ -223,6 +239,7 @@ impl L2capAapClient {
         self.state = Arc::default();
         self.link = Arc::default();
         self.heart = Arc::default();
+        self.turns = Arc::default();
         self.log.clear();
         // The OpenTrack choice outlives the connection.
         let sending = self.opentrack.lock().unwrap().as_ref().is_some_and(|b| b.enabled);
@@ -241,6 +258,8 @@ impl L2capAapClient {
             on_keys: self.on_keys.clone(),
             order: self.order.clone(),
             heart: self.heart.clone(),
+            activity: self.activity.clone(),
+            turns: self.turns.clone(),
         };
         thread::spawn(move || session.run());
     }
@@ -263,6 +282,7 @@ impl L2capAapClient {
             }
             st.mic_in_use = false;
             st.heart = Default::default();
+            st.sharing = Default::default();
         }
         self.report();
     }
@@ -478,6 +498,19 @@ impl L2capAapClient {
         ok
     }
 
+    /// Tells the other devices what this computer plays, and takes the headphones if it's
+    /// this computer's turn.
+    pub fn set_activity(&self, now: Activity) {
+        let send = {
+            let mut activity = self.activity.lock().unwrap();
+            *activity = now;
+            self.turns.lock().unwrap().set_here(now)
+        };
+        for pkt in send {
+            self.send_raw(&pkt);
+        }
+    }
+
     /// Starts or stops measuring the heart rate.
     pub fn set_heart_rate(&self, on: bool) -> bool {
         if self.link.lock().unwrap().is_none() {
@@ -573,6 +606,9 @@ struct Session {
     on_keys: OnKeys,
     order: Arc<Mutex<()>>,
     heart: Arc<Mutex<heart::Monitor>>,
+    /// What this computer plays. It outlives the connection.
+    activity: Arc<Mutex<Activity>>,
+    turns: Arc<Mutex<Turns>>,
 }
 
 impl Session {
@@ -608,6 +644,11 @@ impl Session {
     }
 
     fn serve(&self, fd: Arc<OwnedFd>) {
+        {
+            let activity = self.activity.lock().unwrap();
+            let own = own_address(fd.as_raw_fd()).unwrap_or_default();
+            *self.turns.lock().unwrap() = Turns::new(own, *activity);
+        }
         *self.link.lock().unwrap() = Some(fd.clone());
         self.update(|st| {
             st.aap_connected = true;
@@ -691,6 +732,7 @@ impl Session {
                 // What the microphone hears never reaches the log or the state.
                 if !mic.as_ref().is_some_and(|m| m.feed(pkt)) && !self.beat(&fd, Some(pkt)) {
                     self.on_packet(pkt, &mut last_imu);
+                    self.take_turns(&fd, pkt);
                 }
                 continue;
             }
@@ -714,6 +756,7 @@ impl Session {
             // The headphones forget the stream when the link drops.
             st.imu.enabled = false;
             st.heart = Default::default();
+            st.sharing = Default::default();
             st.mic_in_use = false;
         });
     }
@@ -739,6 +782,22 @@ impl Session {
             self.update(|st| st.heart = view);
         }
         mine
+    }
+
+    /// Agrees with the other devices on who has the headphones.
+    fn take_turns(&self, fd: &OwnedFd, pkt: &[u8]) {
+        let (send, view) = {
+            let mut turns = self.turns.lock().unwrap();
+            (turns.packet(pkt), turns.view().clone())
+        };
+        for pkt in send {
+            if send_fd(fd.as_raw_fd(), &pkt).is_ok() {
+                self.log.push("TX", &pkt);
+            }
+        }
+        if self.state.lock().unwrap().sharing != view {
+            self.update(|st| st.sharing = view);
+        }
     }
 
     fn on_packet(&self, pkt: &[u8], last_imu: &mut Option<Instant>) {
@@ -785,6 +844,7 @@ impl L2capAapClient {
         self.state = Arc::default();
         self.link = Arc::default();
         self.heart = Arc::default();
+        self.turns = Arc::default();
         let session = Session {
             mac: mac.into(),
             requires_off_unlock: false,
@@ -798,6 +858,8 @@ impl L2capAapClient {
             on_keys: self.on_keys.clone(),
             order: self.order.clone(),
             heart: self.heart.clone(),
+            activity: self.activity.clone(),
+            turns: self.turns.clone(),
         };
         let ours = Arc::new(ours);
         *self.link.lock().unwrap() = Some(ours.clone());
@@ -837,6 +899,47 @@ mod tests {
         let answered = thread::spawn(|| subscriptions(1, Duration::from_secs(7)));
         assert!(ignored.join().unwrap() >= 3);
         assert_eq!(answered.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn takes_and_hands_over_shared_headphones() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let on_change = Arc::new(move |st: AAPState| {
+            let _ = tx.send(st);
+        });
+        let mut client = L2capAapClient::new(on_change, Arc::new(|_, _| {}), PacketLog::default());
+        let peer = client.start_over_socketpair("AA:BB:CC:DD:EE:FF");
+        set_socket_timeout(peer.as_raw_fd(), 3);
+        let say = |body: &[u8]| {
+            let mut pkt = vec![4, 0, 4, 0];
+            pkt.extend(body);
+            send_fd(peer.as_raw_fd(), &pkt).unwrap();
+        };
+        let owns = |value: u8| loop {
+            let mut buf = [0u8; 256];
+            let n = unsafe { libc::recv(peer.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+            assert!(n > 0, "never said {value}");
+            if buf[4..8] == [9, 0, 6, value] {
+                return;
+            }
+        };
+        let wait = |ready: &dyn Fn(&AAPState) -> bool| loop {
+            if ready(&rx.recv_timeout(Duration::from_secs(3)).expect("a state")) {
+                return;
+            }
+        };
+        say(&[0x2E, 0, 1, 0, 1, 0xBB, 0, 0, 0, 0, 2, 2, 1]);
+        say(&[0x0E, 0, 2, 0, 0, 0, 0, 0xBB, 2]);
+        wait(&|st| st.sharing.others == 1 && st.sharing.busy);
+        client.set_activity(Activity::MEDIA);
+        owns(1);
+        say(&[9, 0, 6, 1, 0, 0, 0]);
+        let mut wanted = vec![0x11, 0, 2, 0, 0, 0, 0, 0xBB, 33, 0, 1, 0xE1, 0x5F];
+        wanted.extend(b"audioRoutingSetOwnershipToFalse");
+        wanted.push(1);
+        say(&wanted);
+        owns(0);
+        wait(&|st| st.sharing.lost == 1);
     }
 
     #[test]

@@ -16,6 +16,10 @@ pub enum Failure {
     InvalidValue,
     /// Changing the system's Bluetooth settings failed or was cancelled.
     LowEnergyFailed,
+    /// Changing how the computer introduces itself failed or was cancelled.
+    SharingFailed,
+    /// The headphones never showed up ready to pair.
+    PairingFailed,
     Unsupported,
 }
 
@@ -31,6 +35,8 @@ impl Failure {
             Self::EqFailed => "eq_failed",
             Self::InvalidValue => "invalid_value",
             Self::LowEnergyFailed => "low_energy_failed",
+            Self::SharingFailed => "sharing_failed",
+            Self::PairingFailed => "pairing_failed",
             Self::Unsupported => "unsupported",
         }
     }
@@ -45,6 +51,8 @@ impl Failure {
             Self::MicFailed => "Couldn't use the microphone",
             Self::EqFailed => "Couldn't start the equalizer",
             Self::InvalidValue => "That value isn't valid",
+            Self::SharingFailed => "Couldn't change the Bluetooth settings",
+            Self::PairingFailed => "The headphones didn't show up ready to pair",
             Self::LowEnergyFailed => "Bluetooth LE wasn't turned on",
             Self::Unsupported => "Not available on this system",
         }

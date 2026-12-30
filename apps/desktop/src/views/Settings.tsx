@@ -6,7 +6,7 @@ import { t } from "../lib/i18n";
 import { openProjectPage } from "../lib/system";
 import { CommandResult, EqPreset, StateSnapshot, StemAction } from "../types/podstudio";
 
-export type SettingsPage = "settings" | "press" | "eq" | "diagnostics";
+export type SettingsPage = "settings" | "press" | "eq" | "sharing" | "diagnostics";
 
 type Dispatch = (cmd: Record<string, unknown>, opts?: { quiet?: boolean }) => Promise<CommandResult>;
 
@@ -320,6 +320,11 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPo
             />
           </Row>
         )}
+        {features.sharing !== null && (
+          <Row label={t.sharing} onClick={() => go("sharing")} chevron>
+            <Value>{features.sharing ? t.on : t.off}</Value>
+          </Row>
+        )}
         {features.notifications && (
           <Row label={t.lowBattery}>
             <Switch
@@ -366,6 +371,62 @@ export function PressHoldPage({ snapshot, notice, dispatch, back }: PageProps) {
           </Group>
         );
       })}
+    </Page>
+  );
+}
+
+/* ── Sharing with an iPhone ──────────────────────────── */
+
+export function SharingPage({ snapshot, notice, dispatch, back }: PageProps) {
+  const { features, aap, device } = snapshot;
+  const [busy, setBusy] = useState<"" | "set_sharing" | "pair_again">("");
+  const on = Boolean(features.sharing);
+  const run = async (action: "set_sharing" | "pair_again", args = {}) => {
+    setBusy(action);
+    await dispatch({ action, ...args });
+    setBusy("");
+  };
+  const others = device?.connected ? aap.sharing.others : 0;
+  return (
+    <Page title={t.sharing} back={back} notice={notice}>
+      <p className="m-0 px-1 text-body text-fg-2">{t.sharingIntro}</p>
+      <Group>
+        <Row label={t.sharingSwitch} detail={busy === "set_sharing" ? t.sharingChanging : t.sharingSwitchDetail}>
+          <Switch
+            label={t.sharingSwitch}
+            checked={on}
+            disabled={busy !== ""}
+            onChange={(enabled) => run("set_sharing", { enabled })}
+          />
+        </Row>
+      </Group>
+      {on && others > 0 && (
+        <p role="status" className="m-0 flex items-center gap-2 px-1 text-body text-fg">
+          <Check size={15} className="shrink-0 text-ok" aria-hidden />
+          {t.sharingWorks}
+        </p>
+      )}
+      {on && others === 0 && (
+        <Group title={t.pairAgain}>
+          <div className="flex flex-col gap-3 p-3">
+            <p className="m-0 text-body text-fg-2">{t.pairAgainWhy}</p>
+            <ol className="m-0 flex list-decimal flex-col gap-1.5 pl-5 text-body text-fg marker:text-fg-3">
+              {t.pairAgainSteps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+            <Button
+              variant="primary"
+              size="lg"
+              disabled={busy !== "" || !device}
+              onClick={() => run("pair_again")}
+            >
+              {busy === "pair_again" ? t.pairAgainLooking : t.pairAgain}
+            </Button>
+          </div>
+        </Group>
+      )}
+      <p className="m-0 px-1 text-small text-fg-2">{t.sharingSideEffect}</p>
     </Page>
   );
 }

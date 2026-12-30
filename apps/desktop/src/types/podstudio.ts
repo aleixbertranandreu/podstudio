@@ -70,6 +70,15 @@ export interface HeartRate {
   history: (number | null)[];
 }
 
+export interface Sharing {
+  /** How many other devices the headphones are connected to. */
+  others: number;
+  /** Another device is playing on them, or in a call. */
+  busy: boolean;
+  call: boolean;
+  lost: number;
+}
+
 export interface HeadTrackingImu {
   enabled: boolean;
   yaw_deg: number;
@@ -159,6 +168,7 @@ export interface AAPState {
   custom_transparency: CustomTransparencyConfig;
   imu: HeadTrackingImu;
   heart: HeartRate;
+  sharing: Sharing;
   speaking_detected: boolean;
   firmware: string;
   model_number: string;
@@ -191,6 +201,8 @@ export interface PlatformFeatures {
   nearby: boolean;
   /** `nearby` is off because of a system setting the app can change. */
   can_enable_nearby: boolean;
+  /** Whether the headphones can be shared with an iPhone; null if it can't be changed here. */
+  sharing: boolean | null;
   controls: boolean;
   connect: boolean;
   microphone: boolean;

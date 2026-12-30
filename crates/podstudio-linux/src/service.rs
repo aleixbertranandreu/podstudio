@@ -15,6 +15,7 @@ use crate::mic;
 use crate::mpris;
 use crate::system_battery;
 use podstudio_core::ble::OpenLidDetector;
+use podstudio_core::sharing::Activity;
 use podstudio_core::{
     AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo, BleProximityEvent, CachedBattery,
     DaemonCommand, DriverStatus, Failure, Lang, PlatformFeatures, ProximityKeys, Reading,
@@ -86,6 +87,13 @@ struct SharedState {
     worn: HashMap<String, bool>,
     attention: Attention,
     connected_on_wear_ts: f64,
+    /// This computer says it's made by Apple, so the headphones can be shared.
+    apple: bool,
+    can_change_settings: bool,
+    /// Disconnected from the app: they stay away until they're wanted here.
+    sent_away: bool,
+    /// Something plays on this computer, wherever it sounds.
+    playing: bool,
     /// Last stereo profile per card, to return to after using the microphone.
     last_a2dp: HashMap<String, String>,
     /// The computer microphone in use before switching to the headphones'.
@@ -169,7 +177,8 @@ impl SharedState {
         let now = now_ts();
         let due = before == Some(false)
             && ev.is_worn()
-            && !ev.in_use
+            // Joining while something plays here would take them from the other device.
+            && (!ev.in_use || (self.apple && !self.sent_away && !self.playing && has_room(ev)))
             && ev.rssi >= WEAR_MIN_RSSI
             && self.cfg.connect_on_wear
             && now - self.connected_on_wear_ts > 20.0
@@ -178,6 +187,22 @@ impl SharedState {
             self.connected_on_wear_ts = now;
         }
         due
+    }
+
+    /// The headphones to bring here when something starts playing: shared ones, being worn,
+    /// that aren't here yet.
+    fn wanted_here(&mut self) -> Option<String> {
+        let ev = self.ble_proximity.as_ref()?;
+        let mac = ev.address.clone();
+        let due = self.apple
+            && !self.devices.iter().any(|d| d.connected)
+            && self.worn.get(&mac) == Some(&true)
+            && has_room(ev)
+            && now_ts() - ev.timestamp < 600.0;
+        due.then(|| {
+            self.connected_on_wear_ts = now_ts();
+            mac
+        })
     }
 
     fn set_audio(&mut self, audio: AudioStatus) {
@@ -212,6 +237,11 @@ impl SharedState {
         }
         players
     }
+}
+
+/// One other device has them, and it isn't in a call: this computer can join.
+fn has_room(ev: &BleProximityEvent) -> bool {
+    ev.hosts <= 1 && !ev.in_call
 }
 
 /// Browsers cancel the echo of what they play, and take part of the voice with it.
@@ -270,6 +300,8 @@ pub struct LinuxPodStudioService {
     scanner_stale: AtomicBool,
     /// The headphones did something: no need to wait for the next turn.
     look_closely: tokio::sync::Notify,
+    /// Something may have started or stopped playing here.
+    playing_changed: tokio::sync::Notify,
     events: broadcast::Sender<PodStudioEvent>,
     system_battery: watch::Sender<system_battery::Level>,
     stop: Arc<AtomicBool>,
@@ -417,6 +449,10 @@ impl LinuxPodStudioService {
             worn: HashMap::new(),
             attention: Attention::default(),
             connected_on_wear_ts: 0.0,
+            apple: false,
+            can_change_settings: false,
+            sent_away: false,
+            playing: false,
             last_a2dp: HashMap::new(),
             last_mic: None,
             pending_mic: None,
@@ -441,6 +477,7 @@ impl LinuxPodStudioService {
             connecting: AtomicBool::new(false),
             scanner_stale: AtomicBool::new(false),
             look_closely: tokio::sync::Notify::new(),
+            playing_changed: tokio::sync::Notify::new(),
             events,
             system_battery: watch::Sender::new(None),
             stop: Arc::new(AtomicBool::new(false)),
@@ -519,6 +556,23 @@ impl LinuxPodStudioService {
             scanner.set(Listen::Off).await;
         });
 
+        // Tell the headphones' other devices what plays here.
+        let svc_play = svc.clone();
+        rt_handle.spawn(async move {
+            let mut playing = false;
+            while !svc_play.stop.load(Ordering::Relaxed) {
+                svc_play.playing_changed.notified().await;
+                playing = svc_play.share_activity(playing).await;
+            }
+        });
+        let svc_play = svc.clone();
+        rt_handle.spawn(async move {
+            while !svc_play.stop.load(Ordering::Relaxed) {
+                let _ = mpris::watch_players(|| svc_play.playing_changed.notify_one()).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+
         // Unix IPC socket listener for `podstudio-cli` and Waybar
         let svc_ipc = svc.clone();
         rt_handle.spawn(async move {
@@ -526,6 +580,30 @@ impl LinuxPodStudioService {
         });
 
         svc
+    }
+
+    /// Tells the headphones what this computer does, or goes and gets them if something just
+    /// started playing. Returns whether something plays.
+    async fn share_activity(self: &Arc<Self>, before: bool) -> bool {
+        let playing = !mpris::get_playing_players().await.is_empty();
+        let (activity, bring) = {
+            let mut s = self.shared.lock().unwrap();
+            s.playing = playing;
+            let activity = if s.aap_state.mic_in_use {
+                Activity::CALL
+            } else if playing && s.audio.is_default_sink {
+                Activity::MEDIA
+            } else {
+                Activity::IDLE
+            };
+            let bring = (playing && !before).then(|| s.wanted_here()).flatten();
+            (activity, bring)
+        };
+        self.aap.lock().unwrap().set_activity(activity);
+        if let Some(mac) = bring {
+            self.execute(DaemonCommand::Connect { mac: Some(mac) }).await;
+        }
+        playing
     }
 
     /// Creates the AAP client, reporting to this service.
@@ -598,6 +676,7 @@ impl LinuxPodStudioService {
             features: PlatformFeatures {
                 nearby: s.low_energy,
                 can_enable_nearby: s.can_enable_low_energy,
+                sharing: (s.apple || s.can_change_settings).then_some(s.apple),
                 controls: true,
                 connect: true,
                 microphone: true,
@@ -761,6 +840,7 @@ impl LinuxPodStudioService {
         let mut popup = None;
         let mut mic_started = false;
         let mut mic_ended = false;
+        let lost;
 
         {
             let mut s = self.shared.lock().unwrap();
@@ -773,6 +853,13 @@ impl LinuxPodStudioService {
                 }
             }
 
+            // Another device started playing on them: it's its turn. Like between Apple devices,
+            // this one waits for the user to press play again.
+            lost = st.sharing.lost > s.aap_state.sharing.lost;
+            if lost {
+                s.paused_players.clear();
+                s.mic_paused.clear();
+            }
             let prev_count = s.prev_in_ear_count;
             if s.cfg.auto_pause && st.ear_data_received {
                 let now_count = st.in_ear_count();
@@ -844,6 +931,14 @@ impl LinuxPodStudioService {
             let _ = self.events.send(PodStudioEvent::OpenLidPopup(ev));
         }
 
+        if lost {
+            self.rt_handle.spawn(async {
+                mpris::pause_players(&mpris::get_playing_players().await).await;
+            });
+        }
+        if mic_started || mic_ended {
+            self.playing_changed.notify_one();
+        }
         if mic_started {
             self.rt_handle.spawn(pause_for_mic(self.shared.clone()));
         }
@@ -888,9 +983,12 @@ impl LinuxPodStudioService {
     pub async fn refresh(&self) {
         let devs = bluez::list_paired_devices().await;
         let low_energy = bluez::has_low_energy().await;
+        let apple = bluez::looks_apple().await;
         let dev_opt = {
             let mut s = self.shared.lock().unwrap();
             s.low_energy = low_energy;
+            s.apple = apple;
+            s.can_change_settings = bluez::can_change_settings();
             s.can_enable_low_energy = !low_energy && bluez::can_enable_low_energy();
             s.devices = devs;
             Self::pick_device(&s.devices, &s.active_mac).cloned()
@@ -906,6 +1004,7 @@ impl LinuxPodStudioService {
                     let mut s = self.shared.lock().unwrap();
                     let newly = !s.prev_connected;
                     s.prev_connected = true;
+                    s.sent_away = false;
                     if newly {
                         s.warned_low_bat = false;
                         let now = now_ts();
@@ -948,6 +1047,7 @@ impl LinuxPodStudioService {
         }
 
         // Disconnected
+        let dev_mac = self.aap.lock().unwrap().mac().map(str::to_string);
         {
             let mut aap = self.aap.lock().unwrap();
             if aap.mac().is_some() {
@@ -962,6 +1062,11 @@ impl LinuxPodStudioService {
             if s.prev_connected {
                 // Still in the ears: disconnected on purpose, or taken by another device.
                 s.worn.clear();
+                if s.apple && !s.sent_away {
+                    // They sometimes let go of a device when a bud comes out, or when a third one
+                    // comes along: join again if they're worn.
+                    s.worn.extend(dev_mac.map(|mac| (mac, false)));
+                }
             }
             s.prev_connected = false;
             s.seen_disconnected = true;
@@ -1006,6 +1111,7 @@ impl LinuxPodStudioService {
             s.audio != before
         };
         if changed {
+            self.playing_changed.notify_one();
             self.sync_eq().await;
             self.publish_state();
         }
@@ -1129,6 +1235,7 @@ impl LinuxPodStudioService {
                 self.reply(Ok(()))
             }
             DaemonCommand::Disconnect { mac } => {
+                self.shared.lock().unwrap().sent_away = true;
                 let Some(target) = mac.or(dev_opt.map(|d| d.mac)) else {
                     return self.reply(Err(Failure::NoDevice));
                 };
@@ -1208,6 +1315,39 @@ impl LinuxPodStudioService {
             DaemonCommand::SetHeartRate { enabled } => {
                 let ok = aap().set_heart_rate(enabled);
                 self.sent(ok)
+            }
+            DaemonCommand::SetSharing { enabled } => {
+                if !bluez::can_change_settings() {
+                    return self.reply(Err(Failure::Unsupported));
+                }
+                let result = tokio::task::spawn_blocking(move || bluez::set_apple(enabled))
+                    .await
+                    .unwrap_or(Err(Failure::SharingFailed));
+                if result.is_ok() {
+                    // Bluetooth is restarting.
+                    for _ in 0..20 {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        if bluez::looks_apple().await == enabled
+                            && !bluez::list_paired_devices().await.is_empty()
+                        {
+                            break;
+                        }
+                    }
+                }
+                self.scanner_stale.store(true, Ordering::Relaxed);
+                self.refresh().await;
+                self.reply(result)
+            }
+            DaemonCommand::PairAgain => {
+                let Some(dev) = dev_opt else {
+                    return self.reply(Err(Failure::NoDevice));
+                };
+                self.shared.lock().unwrap().popup_quiet_until = now_ts() + 120.0;
+                self.connecting.store(true, Ordering::Relaxed);
+                let result = bluez::pair_again(&dev.mac).await;
+                self.connecting.store(false, Ordering::Relaxed);
+                self.refresh().await;
+                self.reply(result)
             }
             DaemonCommand::SetOpenTrack { enabled, target } => {
                 if !aap().set_opentrack(enabled, target.as_deref()) {
@@ -1657,6 +1797,49 @@ mod tests {
             timestamp: 100.0,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn joins_shared_headphones_only_with_room() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        s.cfg.connect_on_wear = true;
+        let joins = |s: &mut SharedState, hosts: u8, in_call: bool| {
+            s.connected_on_wear_ts = 0.0;
+            s.worn.insert(MAC.into(), false);
+            let ev = BleProximityEvent { left_in_ear: true, in_use: hosts > 0, hosts, in_call, rssi: -60, ..Default::default() };
+            s.just_put_on(MAC, &ev)
+        };
+        assert!(joins(&mut s, 0, false));
+        assert!(!joins(&mut s, 1, false), "it would take them from the phone");
+        s.apple = true;
+        assert!(joins(&mut s, 1, false));
+        assert!(!joins(&mut s, 1, true), "in a call");
+        assert!(!joins(&mut s, 2, false), "it would push one out");
+        s.playing = true;
+        assert!(!joins(&mut s, 1, false), "the phone would go quiet");
+        s.playing = false;
+        s.sent_away = true;
+        assert!(!joins(&mut s, 1, false), "the user disconnected them");
+    }
+
+    #[test]
+    fn playing_brings_them_only_if_worn_and_shared() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        let near = |hosts, ts| BleProximityEvent { address: MAC.into(), hosts, timestamp: ts, ..Default::default() };
+        s.ble_proximity = Some(near(1, now_ts()));
+        s.worn.insert(MAC.into(), true);
+        assert_eq!(s.wanted_here(), None, "not shared");
+        s.apple = true;
+        assert_eq!(s.wanted_here().as_deref(), Some(MAC));
+        s.ble_proximity = Some(near(2, now_ts()));
+        assert_eq!(s.wanted_here(), None);
+        s.ble_proximity = Some(near(1, now_ts() - 3600.0));
+        assert_eq!(s.wanted_here(), None, "heard long ago");
+        s.ble_proximity = Some(near(1, now_ts()));
+        s.worn.insert(MAC.into(), false);
+        assert_eq!(s.wanted_here(), None, "not worn");
     }
 
     #[test]

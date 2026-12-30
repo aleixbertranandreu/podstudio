@@ -20,7 +20,39 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x0053` | Custom Transparency Amplification, Balance, Tone, Ambient NR & Conversation Boost |
 | **L2CAP `0x1001`** | `0x0058` | **Microphone while in stereo** (H2 chip): start, stop, and audio in 30 ms packets |
 | **L2CAP `0x1001`** | `0x0030` / `0x0031` | Ask for the keys to their broadcasts, and the answer |
+| **L2CAP `0x1001`** | `0x000E`, `0x0010`, `0x0011`, `0x002E`, `0x0009` (`0x06`) | [Sharing](#sharing-with-an-iphone) the headphones with another device |
 | **BLE `0x004C`** | Type `0x07` | Proximity Pairing broadcast (battery, in-ear flags, lid), see [Broadcasts](#broadcasts) |
+
+## Sharing with an iPhone
+
+Headphones stay connected to two devices at once, but only between devices whose Bluetooth
+identity is Apple's (`DeviceID = bluetooth:004C:0000:0000` in `/etc/bluetooth/main.conf`),
+and they remember the identity from when they were paired. One device at a time owns them, and
+the devices settle who:
+
+| Message | |
+|---|---|
+| `2E` | The devices connected: two bytes, a count, and 8 bytes each, the address first |
+| `0E` | Who they play for: the address, last byte first, and 0 nothing, 1 a call, 2 anything else |
+| `09 00 06` | Owning them: 1 to take them, 0 to let go. They report changes the same way |
+| `10` | A note for another device: its address, last byte first, a length (`u16`), `01`, and a dictionary in Apple's OPACK format |
+| `11` | A note from another device, in the same format |
+
+In `otherDeviceAudioCategory` a device says what it's doing: 100 nothing, 301 playing, 501 a
+call. One that starts something takes them if it's at least as important as what the owner is
+doing. A note with `SetOwnershipToFalse` asks the owner to let go. Pausing gives nothing back.
+
+`04 00 04 00 10 00`, for example, carries `playingApp`, `hostStreamingState` (`YES` or `NO`),
+`btAddress`, `btName` and `otherDeviceAudioCategory`.
+
+In their broadcasts, byte 8 after the type and length has the number of devices in the upper
+six bits, and in the lower two 0 idle, 1 music, 2 a call, 3 ringing.
+
+The messages come from [LibrePods](https://github.com/librepods-org/librepods) and its
+[linux-parity fork](https://github.com/mhijazi1/librepods); the rules and the meaning of the
+categories were measured there and in
+[airpods-linux](https://github.com/RSLLES/airpods-linux). The broadcast byte comes from
+[autopods](https://github.com/voltcrash/autopods). No code from them is used here.
 
 ## Heart rate
 

@@ -5,6 +5,7 @@ use crate::models::{ChipFamily,
     lookup_by_name, lookup_by_product_id_str, AppleModelSpec, DeviceCapabilities, FormFactor,
 };
 use crate::proximity::ProximityKeys;
+use crate::sharing::Sharing;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -553,6 +554,11 @@ pub struct BleProximityEvent {
     /// Connected to something: this computer, a phone...
     #[serde(default)]
     pub in_use: bool,
+    /// How many devices they're connected to, and whether one is in a call or ringing.
+    #[serde(default)]
+    pub hosts: u8,
+    #[serde(default)]
+    pub in_call: bool,
     /// Exact levels, still encrypted. See `unlock`.
     #[serde(skip)]
     pub sealed: Option<[u8; 16]>,
@@ -621,6 +627,8 @@ pub struct AAPState {
     pub imu: HeadTrackingImu,
     #[serde(default)]
     pub heart: HeartRate,
+    #[serde(default)]
+    pub sharing: Sharing,
     pub speaking_detected: bool,
     pub firmware: String,
     pub model_number: String,
@@ -657,6 +665,7 @@ impl Default for AAPState {
             custom_transparency: CustomTransparencyConfig::default(),
             imu: HeadTrackingImu::default(),
             heart: HeartRate::default(),
+            sharing: Sharing::default(),
             speaking_detected: false,
             firmware: String::new(),
             model_number: String::new(),
@@ -714,6 +723,9 @@ pub struct PlatformFeatures {
     pub nearby: bool,
     /// `nearby` is off because of a system setting that `EnableLowEnergy` can change.
     pub can_enable_nearby: bool,
+    /// Whether the headphones can be shared with an iPhone; missing if it can't be changed here.
+    #[serde(default)]
+    pub sharing: Option<bool>,
     /// Low battery notifications.
     pub notifications: bool,
     pub beta: bool,
@@ -761,6 +773,8 @@ pub enum DaemonCommand {
     RenameDevice { name: String },
     SetHeadTracking { enabled: bool },
     SetHeartRate { enabled: bool },
+    SetSharing { enabled: bool },
+    PairAgain,
     SetOpenTrack { enabled: bool, target: Option<String> },
     SetCustomTransparency { config: CustomTransparencyConfig },
     SetEq { config: EqConfig },

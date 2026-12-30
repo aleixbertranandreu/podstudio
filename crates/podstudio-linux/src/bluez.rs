@@ -253,6 +253,84 @@ pub fn enable_low_energy() -> Result<(), Failure> {
     done.then_some(()).ok_or(Failure::LowEnergyFailed)
 }
 
+/// Whether this computer says it's made by Apple. Headphones share themselves only between
+/// devices that do.
+pub async fn looks_apple() -> bool {
+    let Ok(conn) = Connection::system().await else {
+        return false;
+    };
+    adapters(&conn).await.is_some_and(|mut all| {
+        all.any(|(_, ifaces)| {
+            let modalias = ifaces.get("org.bluez.Adapter1").and_then(|p| p.get("Modalias"));
+            modalias
+                .and_then(|m| <&str>::try_from(m).ok())
+                .is_some_and(|m| m.to_ascii_lowercase().starts_with("bluetooth:v004c"))
+        })
+    })
+}
+
+pub fn can_change_settings() -> bool {
+    ["/usr/bin/pkexec", "/bin/pkexec"].iter().any(|p| std::path::Path::new(p).exists())
+}
+
+/// Changes who this computer says it is, and restarts Bluetooth. The system asks for the
+/// password. Blocks until that's answered.
+pub fn set_apple(on: bool) -> Result<(), Failure> {
+    let edit = if on { LOOK_APPLE } else { LOOK_NORMAL };
+    let script = format!("f={MAIN_CONF}; {edit} && systemctl restart bluetooth.service");
+    let done = std::process::Command::new("pkexec")
+        .args(["/bin/sh", "-c", &script])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    done.then_some(()).ok_or(Failure::SharingFailed)
+}
+
+/// Sets any other identity aside, to put it back afterwards.
+const LOOK_APPLE: &str = r#"touch "$f" && { grep -q '^\[General\]' "$f" || echo '[General]' >> "$f"; } && sed -i -e '/^# Set by PodStudio/,+1d' -e 's/^[[:space:]]*DeviceID[[:space:]]*=/#PodStudio# &/' -e '/^\[General\]/a # Set by PodStudio to share headphones with an iPhone\nDeviceID = bluetooth:004C:0000:0000' "$f""#;
+/// Also turns off an Apple identity that someone set by hand.
+const LOOK_NORMAL: &str = r#"sed -i -e '/^# Set by PodStudio/,+1d' -e 's/^#PodStudio# //' -e 's/^[[:space:]]*DeviceID[[:space:]]*=[[:space:]]*bluetooth:004[Cc]/#&/' "$f""#;
+
+/// Pairs again with headphones the user has put in pairing mode: they remember who this
+/// computer said it was the first time. They stay paired until they show up ready.
+pub async fn pair_again(mac: &str) -> Result<(), Failure> {
+    let failed = |_| Failure::PairingFailed;
+    let conn = Connection::system().await.map_err(|_| Failure::BluetoothOff)?;
+    let (adapter, _) =
+        adapters(&conn).await.and_then(|mut all| all.next()).ok_or(Failure::BluetoothOff)?;
+    let adapter = Proxy::new(&conn, "org.bluez", adapter, "org.bluez.Adapter1").await.map_err(failed)?;
+    let _ = disconnect_device(mac).await;
+    let classic: HashMap<&str, Value<'_>> = HashMap::from([("Transport", Value::from("bredr"))]);
+    adapter.call::<_, _, ()>("SetDiscoveryFilter", &(classic,)).await.map_err(failed)?;
+    adapter.call::<_, _, ()>("StartDiscovery", &()).await.map_err(failed)?;
+    let mut result = Err(Failure::PairingFailed);
+    let mut forgotten = false;
+    for _ in 0..90 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Only devices in pairing mode answer a search, and only those get a signal strength.
+        let Some(path) = find_device_path(&conn, mac).await else { continue };
+        let Ok(device) = Proxy::new(&conn, "org.bluez", path.clone(), "org.bluez.Device1").await
+        else {
+            continue;
+        };
+        if device.get_property::<i16>("RSSI").await.is_err() {
+            continue;
+        }
+        if !forgotten {
+            adapter.call::<_, _, ()>("RemoveDevice", &(path,)).await.map_err(failed)?;
+            forgotten = true;
+            continue;
+        }
+        if device.call::<_, _, ()>("Pair", &()).await.is_ok() {
+            let _ = device.set_property("Trusted", true).await;
+            result = device.call::<_, _, ()>("Connect", &()).await.map_err(|_| Failure::ConnectFailed);
+            break;
+        }
+    }
+    let _ = adapter.call::<_, _, ()>("StopDiscovery", &()).await;
+    result
+}
+
 const ENABLE_LE: &str =
     "sed -i -E 's/^[[:space:]]*ControllerMode[[:space:]]*=[[:space:]]*bredr[[:space:]]*$/ControllerMode = dual/'";
 
@@ -594,6 +672,39 @@ mod tests {
         assert!(is_classic_only("[General]\nControllerMode = bredr\n"));
         assert!(!is_classic_only("[General]\n#ControllerMode = bredr\n"));
         assert!(!is_classic_only("ControllerMode = dual\n"));
+    }
+
+    #[test]
+    fn looking_like_apple_can_be_undone() {
+        let run = |edit: &str, conf: &str| {
+            static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let file = std::env::temp_dir().join(format!("podstudio-id-{}-{n}.conf", std::process::id()));
+            std::fs::write(&file, conf).unwrap();
+            let script = format!("f={}; {edit}", file.display());
+            assert!(std::process::Command::new("/bin/sh").args(["-c", &script]).status().unwrap().success());
+            let after = std::fs::read_to_string(&file).unwrap();
+            let _ = std::fs::remove_file(&file);
+            after
+        };
+        let ids = |conf: &str| {
+            let ids = conf.lines().filter(|l| l.trim_start().starts_with("DeviceID"));
+            ids.map(str::to_string).collect::<Vec<_>>()
+        };
+        for conf in [
+            "[General]\n#DeviceID = bluetooth:1234:5678:abcd\n\n[Policy]\nAutoEnable=true\n",
+            "[General]\n DeviceID=usb:1:2:3\nName = x\n",
+        ] {
+            let on = run(LOOK_APPLE, conf);
+            assert_eq!(ids(&on), ["DeviceID = bluetooth:004C:0000:0000"]);
+            assert_eq!(run(LOOK_APPLE, &on), on, "twice is the same");
+            assert_eq!(run(LOOK_NORMAL, &on), conf);
+        }
+        let on = run(LOOK_APPLE, "");
+        assert_eq!(ids(&on).len(), 1);
+        assert_eq!(run(LOOK_NORMAL, &on), "[General]\n");
+        let by_hand = run(LOOK_NORMAL, "[General]\nDeviceID = bluetooth:004C:0000:0000\n");
+        assert!(ids(&by_hand).is_empty());
     }
 
     #[test]

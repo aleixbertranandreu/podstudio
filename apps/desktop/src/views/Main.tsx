@@ -373,6 +373,10 @@ export function MainView({
       ? t.notConnected
       : aap.speaking_detected
         ? t.speaking
+        : aap.sharing.busy
+          ? aap.sharing.call
+            ? t.elsewhereCall
+            : t.elsewhere
         : device.name === device.model_name
           ? t.connected
           : device.model_name;
