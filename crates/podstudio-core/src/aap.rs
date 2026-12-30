@@ -61,14 +61,10 @@ pub const OP_MICROPHONE: u16 = 0x0058;
 
 // Control command identifiers (byte 6 when opcode == OP_CONTROL)
 pub const CMD_MIC_MODE: u8 = 0x01;
-pub const CMD_DOUBLE_TAP_LEFT: u8 = 0x02;
-pub const CMD_DOUBLE_TAP_RIGHT: u8 = 0x03;
 pub const CMD_EAR_DETECTION_ENABLE: u8 = 0x0A;
 pub const CMD_LISTENING_MODE: u8 = 0x0D;
-pub const CMD_STEM_HOLD_LEFT: u8 = 0x16;
-pub const CMD_STEM_HOLD_RIGHT: u8 = 0x17;
-pub const CMD_PRESS_SPEED: u8 = 0x18;
-pub const CMD_PRESS_DURATION: u8 = 0x19;
+/// Press and hold: what the right one does, then the left one.
+pub const CMD_STEM_HOLD: u8 = 0x16;
 pub const CMD_LISTENING_MODE_CONFIGS: u8 = 0x1A;
 pub const CMD_ONE_BUD_ANC: u8 = 0x1B;
 pub const CMD_CROWN_DIRECTION: u8 = 0x1C;
@@ -78,10 +74,6 @@ pub const CMD_CONVERSATION_DETECT: u8 = 0x28;
 pub const CMD_AUTO_ANC_STRENGTH: u8 = 0x2E;
 /// Unlocks "Off" listening mode on AirPods Pro 2/3 & AirPods 4 ANC (iOS 18+ firmware).
 pub const CMD_ALLOW_OFF_MODE: u8 = 0x34;
-/// Head Gestures (Nod to accept, Shake to decline) on H2 models (Pro 2/3, AirPods 4).
-pub const CMD_HEAD_GESTURES: u8 = 0x36;
-/// Loud Sound Reduction on AirPods Pro 2/3.
-pub const CMD_LOUD_SOUND_REDUCTION: u8 = 0x38;
 
 const BAT_SINGLE: u8 = 0x01;
 const BAT_RIGHT: u8 = 0x02;
@@ -116,6 +108,11 @@ pub fn mic_frames(pkt: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
 
 /// Build a standard 11-byte AAP control packet (`04 00 04 00 09 00 <ident> <val> 00 00 00`).
 pub fn build_control_packet(ident: u8, data1: u8) -> [u8; 11] {
+    build_control_pair(ident, data1, 0)
+}
+
+/// The same, for settings with a second value.
+pub fn build_control_pair(ident: u8, data1: u8, data2: u8) -> [u8; 11] {
     [
         AAP_HEADER[0],
         AAP_HEADER[1],
@@ -125,7 +122,7 @@ pub fn build_control_packet(ident: u8, data1: u8) -> [u8; 11] {
         0x00,
         ident,
         data1,
-        0x00,
+        data2,
         0x00,
         0x00,
     ]
@@ -153,17 +150,6 @@ pub fn build_rename_packet(name: &str) -> Option<Vec<u8>> {
     pkt.extend_from_slice(&len.to_le_bytes());
     pkt.extend_from_slice(&bytes);
     Some(pkt)
-}
-
-/// Build a Find My / Play Sound chime trigger packet targeting "left", "right", or "both".
-pub fn build_chime_trigger_packet(side: &str) -> [u8; 11] {
-    let mask = match side.to_ascii_lowercase().as_str() {
-        "left" | "l" => 0x01,
-        "right" | "r" => 0x02,
-        _ => 0x03,
-    };
-    // Control sub-command for chime/tone test
-    build_control_packet(0x2A, mask)
 }
 
 /// Build the initial handshake sequence executed immediately upon L2CAP connect.
@@ -298,24 +284,13 @@ pub fn apply_packet(state: &mut AAPState, data: &[u8], now_ts: f64) -> bool {
                     state.one_bud_anc = Some(val == 1);
                     updated = true;
                 }
-                CMD_LOUD_SOUND_REDUCTION if val == 1 || val == 2 => {
-                    state.loud_sound_reduction = Some(val == 1);
-                    updated = true;
-                }
-                CMD_HEAD_GESTURES if val == 1 || val == 2 => {
-                    state.head_gestures = Some(val == 1);
-                    updated = true;
-                }
                 CMD_MIC_MODE if val <= 2 => {
                     state.mic_mode = Some(val);
                     updated = true;
                 }
-                CMD_STEM_HOLD_LEFT | CMD_DOUBLE_TAP_LEFT => {
-                    state.stem_left = StemAction::from_raw(val);
-                    updated = true;
-                }
-                CMD_STEM_HOLD_RIGHT | CMD_DOUBLE_TAP_RIGHT => {
+                CMD_STEM_HOLD if data.len() >= 9 => {
                     state.stem_right = StemAction::from_raw(val);
+                    state.stem_left = StemAction::from_raw(data[8]);
                     updated = true;
                 }
                 CMD_CROWN_DIRECTION if val == 1 || val == 2 => {
@@ -512,19 +487,17 @@ mod tests {
     }
 
     #[test]
-    fn test_head_gestures_and_crown() {
+    fn press_and_hold_and_crown() {
         let mut st = AAPState::default();
-        assert!(apply_packet(
-            &mut st,
-            &build_control_packet(CMD_HEAD_GESTURES, 0x01),
-            1.0
-        ));
-        assert_eq!(st.head_gestures, Some(true));
-        assert!(apply_packet(
-            &mut st,
-            &build_control_packet(CMD_CROWN_DIRECTION, 0x02),
-            2.0
-        ));
-        assert_eq!(st.crown_direction, CrownDirection::BackToFront);
+        assert_eq!((st.stem_left, st.stem_right, st.crown_direction), (None, None, None));
+        let pkt = build_control_pair(CMD_STEM_HOLD, StemAction::Siri as u8, StemAction::NoiseControl as u8);
+        assert_eq!(pkt[6..], [0x16, 5, 1, 0, 0]);
+        assert!(apply_packet(&mut st, &pkt, 1.0));
+        assert_eq!((st.stem_right, st.stem_left), (Some(StemAction::Siri), Some(StemAction::NoiseControl)));
+        // 17 is how fast a double press is, not the other side.
+        assert!(!apply_packet(&mut st, &build_control_packet(0x17, 0), 2.0));
+        assert_eq!(st.stem_right, Some(StemAction::Siri));
+        assert!(apply_packet(&mut st, &build_control_packet(CMD_CROWN_DIRECTION, 0x01), 3.0));
+        assert_eq!(st.crown_direction, Some(CrownDirection::BackToFront));
     }
 }

@@ -7,7 +7,6 @@ use futures_util::StreamExt;
 use podstudio_core::ble::{
     parse_apple_continuity, APPLE_COMPANY_ID, CONTINUITY_PROXIMITY_PAIRING,
 };
-use podstudio_core::transparency;
 use podstudio_core::{BTDevice, BleProximityEvent, Failure};
 use crate::attention::Listen;
 use crate::returning::Left;
@@ -277,18 +276,20 @@ pub async fn looks_apple() -> bool {
 pub struct Characteristic(Proxy<'static>);
 
 impl Characteristic {
-    /// The headphones' custom Transparency, if BlueZ has found it.
-    pub async fn transparency(mac: &str) -> Option<Self> {
+    /// The one whose value is at `handle`, if BlueZ has found it.
+    pub async fn find(mac: &str, handle: u16) -> Option<Self> {
         let conn = Connection::system().await.ok()?;
         let device = find_device_path(&conn, mac).await?;
         let proxy =
             Proxy::new(&conn, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager").await.ok()?;
         let objects: ManagedObjects = proxy.call("GetManagedObjects", &()).await.ok()?;
         let inside = format!("{}/", device.as_str());
+        // BlueZ names them after the entry that announces them, which goes right before.
+        let name = format!("/char{:04x}", handle.checked_sub(1)?);
         let (path, _) = objects.into_iter().find(|(path, ifaces)| {
-            let uuid = ifaces.get("org.bluez.GattCharacteristic1").and_then(|c| c.get("UUID"));
-            path.as_str().starts_with(&inside)
-                && uuid.and_then(|u| <&str>::try_from(u).ok()) == Some(transparency::UUID)
+            path.starts_with(&inside)
+                && path.ends_with(&name)
+                && ifaces.contains_key("org.bluez.GattCharacteristic1")
         })?;
         Proxy::new(&conn, "org.bluez", path, "org.bluez.GattCharacteristic1").await.ok().map(Self)
     }

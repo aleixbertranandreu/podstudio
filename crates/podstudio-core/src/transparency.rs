@@ -8,8 +8,6 @@ use serde::{Deserialize, Serialize};
 /// Bluetooth's attribute protocol, over classic Bluetooth.
 pub const ATT_PSM: u16 = 0x001F;
 pub const HANDLE: u16 = 0x0018;
-/// The same characteristic, for when BlueZ has already found it.
-pub const UUID: &str = "d5621cc1-f7ab-45db-9403-9eaf744d5390";
 
 const EAR: usize = 12;
 

@@ -1,12 +1,12 @@
 //! Native Linux `AF_BLUETOOTH` / `BTPROTO_L2CAP` (`PSM 0x1001`) AAP transport.
 
 use podstudio_core::aap::{
-    self, build_chime_trigger_packet, build_control_packet, 
+    self, build_control_packet, build_control_pair,
     build_rename_packet, hex_string, init_sequence, next_cycle_mode, AAP_PSM,
     CMD_ADAPTIVE_VOLUME, CMD_ALLOW_OFF_MODE, CMD_AUTO_ANC_STRENGTH, CMD_CHIME_VOLUME,
-    CMD_CONVERSATION_DETECT, CMD_CROWN_DIRECTION, CMD_HEAD_GESTURES, CMD_LISTENING_MODE,
-    CMD_LISTENING_MODE_CONFIGS, CMD_LOUD_SOUND_REDUCTION, CMD_MIC_MODE, CMD_ONE_BUD_ANC,
-    CMD_STEM_HOLD_LEFT, CMD_STEM_HOLD_RIGHT, PKT_HEAD_TRACKING_START, PKT_HEAD_TRACKING_STOP,
+    CMD_CONVERSATION_DETECT, CMD_CROWN_DIRECTION, CMD_LISTENING_MODE,
+    CMD_LISTENING_MODE_CONFIGS, CMD_MIC_MODE, CMD_ONE_BUD_ANC,
+    CMD_STEM_HOLD, PKT_HEAD_TRACKING_START, PKT_HEAD_TRACKING_STOP,
     PKT_REQUEST_NOTIFICATIONS,
 };
 use crate::mic::StereoMic;
@@ -199,7 +199,7 @@ fn report(order: &Mutex<()>, state: &Mutex<AAPState>, on_change: &OnChange, stop
 pub struct PacketLog(Arc<Mutex<VecDeque<String>>>);
 
 impl PacketLog {
-    const CAPACITY: usize = 60;
+    const CAPACITY: usize = 120;
 
     fn push(&self, dir: &str, bytes: &[u8]) {
         // This log is shown and shared: keys never get here.
@@ -463,30 +463,6 @@ impl L2capAapClient {
         ok
     }
 
-    pub fn set_loud_sound_reduction(&self, enabled: bool) -> bool {
-        let ok = self.send_control(CMD_LOUD_SOUND_REDUCTION, if enabled { 1 } else { 2 });
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.loud_sound_reduction = Some(enabled);
-            }
-            self.report();
-        }
-        ok
-    }
-
-    pub fn set_head_gestures(&self, enabled: bool) -> bool {
-        let ok = self.send_control(CMD_HEAD_GESTURES, if enabled { 1 } else { 2 });
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.head_gestures = Some(enabled);
-            }
-            self.report();
-        }
-        ok
-    }
-
     pub fn set_mic_mode(&self, mode: u8) -> bool {
         if mode > 2 {
             return false;
@@ -503,20 +479,21 @@ impl L2capAapClient {
     }
 
     pub fn set_stem_action(&self, side: &str, action: StemAction) -> bool {
-        let ident = if side.eq_ignore_ascii_case("right") || side.eq_ignore_ascii_case("r") {
-            CMD_STEM_HOLD_RIGHT
-        } else {
-            CMD_STEM_HOLD_LEFT
+        let is_right = side.eq_ignore_ascii_case("right") || side.eq_ignore_ascii_case("r");
+        // Both sides travel together: without the other one's, this would change it too.
+        let (left, right) = {
+            let st = self.state.lock().unwrap();
+            let (Some(left), Some(right)) = (st.stem_left, st.stem_right) else {
+                return false;
+            };
+            if is_right { (left, action) } else { (action, right) }
         };
-        let ok = self.send_control(ident, action.to_raw());
+        let ok = self.send_raw(&build_control_pair(CMD_STEM_HOLD, right as u8, left as u8));
         if ok {
             {
                 let mut st = self.state.lock().unwrap();
-                if ident == CMD_STEM_HOLD_RIGHT {
-                    st.stem_right = action;
-                } else {
-                    st.stem_left = action;
-                }
+                st.stem_left = Some(left);
+                st.stem_right = Some(right);
             }
             self.report();
         }
@@ -524,11 +501,11 @@ impl L2capAapClient {
     }
 
     pub fn set_crown_direction(&self, dir: CrownDirection) -> bool {
-        let ok = self.send_control(CMD_CROWN_DIRECTION, dir.to_raw());
+        let ok = self.send_control(CMD_CROWN_DIRECTION, dir as u8);
         if ok {
             {
                 let mut st = self.state.lock().unwrap();
-                st.crown_direction = dir;
+                st.crown_direction = Some(dir);
             }
             self.report();
         }
@@ -621,11 +598,6 @@ impl L2capAapClient {
         }
         self.report();
         true
-    }
-
-    pub fn play_find_my_chime(&self, side: &str) -> bool {
-        let pkt = build_chime_trigger_packet(side);
-        self.send_raw(&pkt)
     }
 }
 
