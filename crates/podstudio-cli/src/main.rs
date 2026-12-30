@@ -97,7 +97,8 @@ fn print_waybar_status() {
             }
             if let Some(c) = snap.aap.case.level {
                 if snap.aap.case.cached {
-                    bat_parts.push(format!("Case ~{c}%"));
+                    let ago = snap.aap.case.seen_ts.map(|ts| ago(snap.timestamp - ts));
+                    bat_parts.push(format!("Case ~{c}%{}", ago.unwrap_or_default()));
                 } else {
                     bat_parts.push(format!(
                         "Case {c}%{}",
@@ -256,4 +257,15 @@ fn run(cmd: &Value) -> ExitCode {
 
 fn dispatch_mode(mode: u8) -> ExitCode {
     run(&json!({ "action": "set_mode", "mode": mode }))
+}
+
+/// How long ago an old level was read, once that's worth saying.
+fn ago(secs: f64) -> String {
+    let minutes = (secs / 60.0) as u64;
+    match minutes {
+        0 => String::new(),
+        1..=59 => format!(" ({minutes} min ago)"),
+        60..=1439 => format!(" ({} h ago)", minutes / 60),
+        _ => format!(" ({} d ago)", minutes / 1440),
+    }
 }

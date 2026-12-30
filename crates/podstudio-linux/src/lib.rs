@@ -13,6 +13,7 @@ pub mod config;
 #[cfg(target_os = "linux")]
 pub mod eq;
 #[cfg(target_os = "linux")]
+pub mod keys;
 pub mod l2cap;
 #[cfg(target_os = "linux")]
 pub mod mic;

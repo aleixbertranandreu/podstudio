@@ -25,6 +25,10 @@ const en = {
   left: "Left",
   right: "Right",
   case: "Case",
+  leOff: "Bluetooth LE is off, so the case level may be old.",
+  leOn: "Turn on",
+  leTurningOn: "Turning on…",
+  leHint: "Asks for your password and restarts Bluetooth",
 
   noiseControl: "Noise control",
   off: "Off",
@@ -111,6 +115,8 @@ const en = {
   dark: "Dark",
   popup: "Pop-up when the case opens",
   popupNoLe: "Bluetooth LE is off, so it shows once they connect",
+  connectOnWear: "Connect when you put them on",
+  connectOnWearDetail: "Unless another device is using them",
   preview: "Preview",
   lowBattery: "Low battery alerts",
   about: "About",
@@ -143,6 +149,7 @@ const en = {
     audio_failed: "The sound system didn't accept the change.",
     mic_failed: "Couldn't use that microphone.",
     eq_failed: "Couldn't start the equalizer.",
+    low_energy_failed: "Bluetooth LE wasn't turned on.",
     invalid_value: "That value isn't valid.",
     unsupported: "Not available on this system.",
     unknown: "Something went wrong. Try again.",
@@ -172,6 +179,10 @@ const es: Strings = {
   left: "Izquierdo",
   right: "Derecho",
   case: "Estuche",
+  leOff: "Bluetooth LE está apagado: el nivel del estuche puede ser antiguo.",
+  leOn: "Activar",
+  leTurningOn: "Activando…",
+  leHint: "Pide tu contraseña y reinicia el Bluetooth",
 
   noiseControl: "Control de ruido",
   off: "Desactivado",
@@ -258,6 +269,8 @@ const es: Strings = {
   dark: "Oscuro",
   popup: "Aviso al abrir el estuche",
   popupNoLe: "Bluetooth LE está apagado: saldrá cuando se conecten",
+  connectOnWear: "Conectar al ponértelos",
+  connectOnWearDetail: "Si no los está usando otro dispositivo",
   preview: "Ver",
   lowBattery: "Avisar si queda poca batería",
   about: "Acerca de",
@@ -290,6 +303,7 @@ const es: Strings = {
     audio_failed: "El sistema de sonido no ha aceptado el cambio.",
     mic_failed: "No se ha podido usar ese micrófono.",
     eq_failed: "No se ha podido iniciar el ecualizador.",
+    low_energy_failed: "No se ha activado Bluetooth LE.",
     invalid_value: "Ese valor no es válido.",
     unsupported: "No está disponible en este sistema.",
     unknown: "Algo ha fallado. Inténtalo de nuevo.",
@@ -317,6 +331,10 @@ const ca: Strings = {
   left: "Esquerre",
   right: "Dret",
   case: "Estoig",
+  leOff: "Bluetooth LE està apagat: el nivell de l'estoig pot ser antic.",
+  leOn: "Activa",
+  leTurningOn: "Activant…",
+  leHint: "Demana la contrasenya i reinicia el Bluetooth",
 
   noiseControl: "Control de soroll",
   off: "Desactivat",
@@ -403,6 +421,8 @@ const ca: Strings = {
   dark: "Fosc",
   popup: "Avís en obrir l'estoig",
   popupNoLe: "Bluetooth LE està apagat: sortirà quan es connectin",
+  connectOnWear: "Connecta en posar-te'ls",
+  connectOnWearDetail: "Si no els fa servir un altre dispositiu",
   preview: "Mostra",
   lowBattery: "Avisa si queda poca bateria",
   about: "Quant a",
@@ -435,6 +455,7 @@ const ca: Strings = {
     audio_failed: "El sistema de so no ha acceptat el canvi.",
     mic_failed: "No s'ha pogut usar aquest micròfon.",
     eq_failed: "No s'ha pogut iniciar l'equalitzador.",
+    low_energy_failed: "No s'ha activat el Bluetooth LE.",
     invalid_value: "Aquest valor no és vàlid.",
     unsupported: "No està disponible en aquest sistema.",
     unknown: "Alguna cosa ha fallat. Torna-ho a provar.",
@@ -453,4 +474,15 @@ document.documentElement.lang = lang in dictionaries ? lang : "en";
 /** Text for a failed command, from the backend's error code. */
 export function errorText(code?: string): string {
   return (t.errors as Record<string, string>)[code ?? ""] ?? t.errors.unknown;
+}
+
+const relative = new Intl.RelativeTimeFormat(document.documentElement.lang, { style: "narrow" });
+
+/** "3 h ago" for a time in seconds, or nothing if it was just now. */
+export function ago(ts: number | null | undefined, now = Date.now() / 1000): string | null {
+  const minutes = ts ? Math.floor((now - ts) / 60) : 0;
+  if (minutes < 1) return null;
+  if (minutes < 60) return relative.format(-minutes, "minute");
+  if (minutes < 60 * 24) return relative.format(-Math.floor(minutes / 60), "hour");
+  return relative.format(-Math.floor(minutes / (60 * 24)), "day");
 }

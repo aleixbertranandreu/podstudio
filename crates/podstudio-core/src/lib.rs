@@ -8,6 +8,7 @@ pub mod failure;
 pub mod i18n;
 pub mod models;
 pub mod opentrack;
+pub mod proximity;
 pub mod state;
 
 pub use aap::{apply_packet, AAP_HEADER, AAP_PSM};
@@ -19,4 +20,5 @@ pub use models::{
     AppleModelSpec, ChipFamily, DeviceCapabilities, FormFactor, APPLE_ECOSYSTEM_CATALOG,
 };
 pub use opentrack::OpenTrackBridge;
+pub use proximity::ProximityKeys;
 pub use state::*;

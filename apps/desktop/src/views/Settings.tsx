@@ -311,6 +311,15 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPo
             onChange={(enabled) => dispatch({ action: "set_ble_open_lid_popup", enabled })}
           />
         </Row>
+        {features.connect && features.nearby && (
+          <Row label={t.connectOnWear} detail={t.connectOnWearDetail}>
+            <Switch
+              label={t.connectOnWear}
+              checked={config.connect_on_wear}
+              onChange={(enabled) => dispatch({ action: "set_connect_on_wear", enabled })}
+            />
+          </Row>
+        )}
         {features.notifications && (
           <Row label={t.lowBattery}>
             <Switch

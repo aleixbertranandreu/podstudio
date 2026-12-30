@@ -14,6 +14,8 @@ pub enum Failure {
     MicFailed,
     EqFailed,
     InvalidValue,
+    /// Changing the system's Bluetooth settings failed or was cancelled.
+    LowEnergyFailed,
     Unsupported,
 }
 
@@ -28,6 +30,7 @@ impl Failure {
             Self::MicFailed => "mic_failed",
             Self::EqFailed => "eq_failed",
             Self::InvalidValue => "invalid_value",
+            Self::LowEnergyFailed => "low_energy_failed",
             Self::Unsupported => "unsupported",
         }
     }
@@ -42,6 +45,7 @@ impl Failure {
             Self::MicFailed => "Couldn't use the microphone",
             Self::EqFailed => "Couldn't start the equalizer",
             Self::InvalidValue => "That value isn't valid",
+            Self::LowEnergyFailed => "Bluetooth LE wasn't turned on",
             Self::Unsupported => "Not available on this system",
         }
     }

@@ -10,6 +10,7 @@ use podstudio_core::aap::{
     PKT_REQUEST_NOTIFICATIONS,
 };
 use crate::mic::StereoMic;
+use podstudio_core::proximity::{self, ProximityKeys};
 use podstudio_core::{
     AAPState, CrownDirection, CustomTransparencyConfig, OpenTrackBridge, StemAction, MODE_ADAPTIVE,
     MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
@@ -114,6 +115,8 @@ fn send_fd(fd: libc::c_int, data: &[u8]) -> io::Result<()> {
 }
 
 type OnChange = Arc<dyn Fn(AAPState) + Send + Sync>;
+/// Called with the address of the headphones that sent their keys.
+type OnKeys = Arc<dyn Fn(&str, ProximityKeys) + Send + Sync>;
 type Link = Arc<Mutex<Option<Arc<OwnedFd>>>>;
 
 /// Recent packets, readable without going through the client (and its lock).
@@ -124,11 +127,13 @@ impl PacketLog {
     const CAPACITY: usize = 60;
 
     fn push(&self, dir: &str, bytes: &[u8]) {
+        // This log is shown and shared: keys never get here.
+        let shown = if proximity::is_keys(bytes) { &bytes[..6] } else { bytes };
         let mut q = self.0.lock().unwrap();
         if q.len() >= Self::CAPACITY {
             q.pop_front();
         }
-        q.push_back(format!("{dir} {}", hex_string(bytes)));
+        q.push_back(format!("{dir} {}", hex_string(shown)));
     }
 
     fn clear(&self) {
@@ -144,6 +149,8 @@ impl PacketLog {
 /// How long to wait for the battery, which they send as soon as they accept the subscription.
 const SUBSCRIBE_WAIT: Duration = Duration::from_secs(2);
 const SUBSCRIBE_ATTEMPTS: u32 = 6;
+/// Not every model hands over its keys: don't insist.
+const KEY_ATTEMPTS: u32 = 3;
 
 /// How often head-tracking frames (about 100 a second) reach the UI.
 /// OpenTrack still gets every frame.
@@ -161,10 +168,11 @@ pub struct L2capAapClient {
     active_mac: Option<String>,
     stop_flag: Arc<AtomicBool>,
     on_change: OnChange,
+    on_keys: OnKeys,
 }
 
 impl L2capAapClient {
-    pub fn new(on_change: OnChange, log: PacketLog) -> Self {
+    pub fn new(on_change: OnChange, on_keys: OnKeys, log: PacketLog) -> Self {
         Self {
             state: Arc::default(),
             link: Arc::default(),
@@ -173,6 +181,7 @@ impl L2capAapClient {
             active_mac: None,
             stop_flag: Arc::new(AtomicBool::new(true)),
             on_change,
+            on_keys,
         }
     }
 
@@ -207,6 +216,7 @@ impl L2capAapClient {
             log: self.log.clone(),
             opentrack: self.opentrack.clone(),
             on_change: self.on_change.clone(),
+            on_keys: self.on_keys.clone(),
         };
         thread::spawn(move || session.run());
     }
@@ -532,6 +542,7 @@ struct Session {
     log: PacketLog,
     opentrack: Arc<Mutex<Option<OpenTrackBridge>>>,
     on_change: OnChange,
+    on_keys: OnKeys,
 }
 
 impl Session {
@@ -617,6 +628,9 @@ impl Session {
         let mut subscribed = false;
         let mut asked = Instant::now();
         let mut attempts = 1;
+        // Asked for every time: a factory reset changes them.
+        let mut has_keys = false;
+        let mut key_attempts = 0;
         let mut last_imu: Option<Instant> = None;
         let mut error = String::new();
         while !self.stopped() {
@@ -627,9 +641,26 @@ impl Session {
                 asked = Instant::now();
                 attempts += 1;
             }
+            if subscribed
+                && !has_keys
+                && key_attempts < KEY_ATTEMPTS
+                && (key_attempts == 0 || asked.elapsed() > SUBSCRIBE_WAIT)
+            {
+                if send_fd(fd.as_raw_fd(), &proximity::PKT_REQUEST_KEYS).is_ok() {
+                    self.log.push("TX", &proximity::PKT_REQUEST_KEYS);
+                }
+                asked = Instant::now();
+                key_attempts += 1;
+            }
             let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
             if n > 0 {
                 let pkt = &buf[..n as usize];
+                if let Some(keys) = ProximityKeys::parse(pkt) {
+                    has_keys = true;
+                    if !self.stopped() {
+                        (self.on_keys)(&self.mac, keys);
+                    }
+                }
                 subscribed |= aap::is_battery(pkt);
                 // What the microphone hears never reaches the log or the state.
                 if !mic.as_ref().is_some_and(|m| m.feed(pkt)) {
@@ -713,6 +744,7 @@ impl L2capAapClient {
             log: self.log.clone(),
             opentrack: self.opentrack.clone(),
             on_change: self.on_change.clone(),
+            on_keys: self.on_keys.clone(),
         };
         let ours = Arc::new(ours);
         *self.link.lock().unwrap() = Some(ours.clone());
@@ -727,7 +759,7 @@ mod tests {
 
     /// Subscriptions received by headphones that answer the `answer_at`th one, or never.
     fn subscriptions(answer_at: usize, wait: Duration) -> usize {
-        let mut client = L2capAapClient::new(Arc::new(|_| {}), PacketLog::default());
+        let mut client = L2capAapClient::new(Arc::new(|_| {}), Arc::new(|_, _| {}), PacketLog::default());
         let peer = client.start_over_socketpair("AA:BB:CC:DD:EE:FF");
         set_socket_timeout(peer.as_raw_fd(), 1);
         let start = Instant::now();
@@ -752,5 +784,33 @@ mod tests {
         let answered = thread::spawn(|| subscriptions(1, Duration::from_secs(7)));
         assert!(ignored.join().unwrap() >= 3);
         assert_eq!(answered.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn receives_the_keys_without_logging_them() {
+        use podstudio_core::proximity::testing;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let log = PacketLog::default();
+        let on_keys = Arc::new(move |mac: &str, keys| {
+            let _ = tx.send((mac.to_string(), keys));
+        });
+        let mut client = L2capAapClient::new(Arc::new(|_| {}), on_keys, log.clone());
+        let peer = client.start_over_socketpair("AA:BB:CC:DD:EE:FF");
+        set_socket_timeout(peer.as_raw_fd(), 1);
+        send_fd(peer.as_raw_fd(), &[4, 0, 4, 0, 4, 0, 1, 2, 1, 90, 2, 1]).unwrap();
+
+        let start = Instant::now();
+        let mut buf = [0u8; 256];
+        while start.elapsed() < Duration::from_secs(5) {
+            let n = unsafe { libc::recv(peer.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if n > 0 && buf[..n as usize] == proximity::PKT_REQUEST_KEYS {
+                send_fd(peer.as_raw_fd(), &testing::reply()).unwrap();
+                break;
+            }
+        }
+        let (mac, keys) = rx.recv_timeout(Duration::from_secs(3)).expect("keys");
+        assert_eq!((mac.as_str(), keys), ("AA:BB:CC:DD:EE:FF", testing::keys()));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(log.last(1), ["RX 04 00 04 00 31 00"]);
     }
 }

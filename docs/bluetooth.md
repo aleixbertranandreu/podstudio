@@ -11,8 +11,10 @@ Some guides for AirPods on Linux tell you to add this to
 ControllerMode = bredr
 ```
 
-To turn LE back on, change it to `dual` and restart Bluetooth. Your devices
-disconnect for a moment and stay paired.
+Without LE, the case can only tell its battery while the headphones are connected here with an
+earbud still inside, so the level you see can be old: PodStudio shows it as `~11%` with how long ago it was read, and a button to turn LE on.
+The button asks for your password, changes that line to `dual` and restarts Bluetooth. Your
+devices disconnect for a moment and stay paired. By hand:
 
 ```sh
 sudo sed -i 's/^ControllerMode *= *bredr/ControllerMode = dual/' /etc/bluetooth/main.conf
@@ -24,3 +26,12 @@ then go back to `dual`.
 
 With both earbuds in your ears, opening the empty case shows nothing: it reports
 its battery through an earbud that's inside.
+
+## Exact levels, and only yours
+
+The first time your headphones connect, PodStudio asks them for the keys to their broadcasts.
+From then on it reads exact percentages instead of steps of 10%, and ignores other people's
+headphones of the same model. [How it works](protocol.md#broadcasts).
+
+It also connects them when you put them on near the computer, unless a phone or another device
+is using them. You can turn that off in Settings.

@@ -355,6 +355,7 @@ export function makeDemoSnapshot(
     driver_status: "native_linux_l2cap",
     features: {
       nearby: true,
+      can_enable_nearby: false,
       controls: true,
       connect: true,
       microphone: true,
@@ -369,6 +370,7 @@ export function makeDemoSnapshot(
       pause_on_mic: true,
       auto_popup: true,
       ble_open_lid_popup: true,
+      connect_on_wear: true,
       notifications: true,
       theme,
       low_battery_warn: 20,
@@ -485,7 +487,7 @@ function emptySnapshot(): StateSnapshot {
 /**
  * Browser demo knobs, for design review and screenshots:
  * ?connected=0 · ?devices=0 · ?link=opening|failed · ?platform=windows ·
- * ?other_output=1 · ?mic=headphones · ?mode=1..4 · ?lang=en|es|ca
+ * ?le=off · ?other_output=1 · ?mic=headphones · ?mode=1..4 · ?lang=en|es|ca
  */
 function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): StateSnapshot {
   if (!params) return snap;
@@ -496,7 +498,13 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
   if (params.get("connected") === "0" && snap.device) {
     snap.device = { ...snap.device, connected: false };
     snap.devices = snap.devices.map((d) => ({ ...d, connected: false }));
-    const last = (b: BatteryInfo) => ({ ...b, available: false, charging: false, cached: true });
+    const last = (b: BatteryInfo) => ({
+      ...b,
+      available: false,
+      charging: false,
+      cached: true,
+      seen_ts: Date.now() / 1000 - 3 * 3600,
+    });
     const { left, right, case: box } = snap.aap;
     snap.aap = {
       ...snap.aap,
@@ -504,6 +512,17 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
       left: last(left),
       right: last(right),
       case: last(box),
+    };
+  }
+  if (params.get("le") === "off") {
+    snap.features = { ...snap.features, nearby: false, can_enable_nearby: true };
+    snap.aap.case = {
+      ...snap.aap.case,
+      level: 11,
+      charging: false,
+      available: false,
+      cached: true,
+      seen_ts: Date.now() / 1000 - 3 * 86400,
     };
   }
   const link = params.get("link");
@@ -519,6 +538,7 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
     snap.driver_status = "windows_ble_only";
     snap.features = {
       nearby: true,
+      can_enable_nearby: false,
       controls: false,
       connect: false,
       microphone: false,
@@ -689,6 +709,12 @@ export function usePodStudio() {
           break;
         case "set_ble_open_lid_popup":
           next.config.ble_open_lid_popup = Boolean(cmd.enabled);
+          break;
+        case "set_connect_on_wear":
+          next.config.connect_on_wear = Boolean(cmd.enabled);
+          break;
+        case "enable_low_energy":
+          next.features = { ...next.features, nearby: true, can_enable_nearby: false };
           break;
         case "set_notifications":
           next.config.notifications = Boolean(cmd.enabled);

@@ -216,15 +216,39 @@ fn extract_apple_ble_from_mfr(
     parse_apple_continuity(addr, rssi, &bytes, now_ts())
 }
 
-/// False if BlueZ is set to classic Bluetooth only, a common tweak for pairing AirPods.
-/// Without LE there are no broadcasts to hear.
-pub fn has_low_energy() -> bool {
-    static LE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *LE.get_or_init(|| {
-        let conf = std::fs::read_to_string("/etc/bluetooth/main.conf").unwrap_or_default();
-        !is_classic_only(&conf)
-    })
+const MAIN_CONF: &str = "/etc/bluetooth/main.conf";
+
+/// Whether broadcasts can be heard. BlueZ may be set to classic Bluetooth only, a common
+/// tweak for pairing AirPods.
+pub async fn has_low_energy() -> bool {
+    // An adapter with LE running offers this interface; without it, ask the settings.
+    adapter_with("org.bluez.LEAdvertisingManager1").await || !is_set_to_classic()
 }
+
+fn is_set_to_classic() -> bool {
+    is_classic_only(&std::fs::read_to_string(MAIN_CONF).unwrap_or_default())
+}
+
+/// Whether `enable_low_energy` can work here.
+pub fn can_enable_low_energy() -> bool {
+    is_set_to_classic()
+        && ["/usr/bin/pkexec", "/bin/pkexec"].iter().any(|p| std::path::Path::new(p).exists())
+}
+
+/// Takes back that tweak and restarts Bluetooth. The system asks for the password.
+/// Blocks until that's answered.
+pub fn enable_low_energy() -> Result<(), Failure> {
+    let script = format!("{ENABLE_LE} {MAIN_CONF} && systemctl restart bluetooth.service");
+    let done = std::process::Command::new("pkexec")
+        .args(["/bin/sh", "-c", &script])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    done.then_some(()).ok_or(Failure::LowEnergyFailed)
+}
+
+const ENABLE_LE: &str =
+    "sed -i -E 's/^[[:space:]]*ControllerMode[[:space:]]*=[[:space:]]*bredr[[:space:]]*$/ControllerMode = dual/'";
 
 fn is_classic_only(conf: &str) -> bool {
     conf.lines().any(|l| {
@@ -284,16 +308,30 @@ impl Scanner {
     }
 }
 
+/// Whether an adapter that's switched on offers an interface.
+async fn adapter_with(interface: &str) -> bool {
+    let Ok(conn) = Connection::system().await else {
+        return false;
+    };
+    adapters(&conn).await.is_some_and(|mut all| all.any(|(_, ifaces)| ifaces.contains_key(interface)))
+}
+
 /// The first adapter that's switched on.
 async fn adapter_path(conn: &Connection) -> Option<OwnedObjectPath> {
+    adapters(conn).await?.next().map(|(path, _)| path)
+}
+
+/// Adapters that are switched on, with everything they offer.
+async fn adapters(
+    conn: &Connection,
+) -> Option<impl Iterator<Item = (OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>)>> {
     let proxy = Proxy::new(conn, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager")
         .await
         .ok()?;
     let objects: ManagedObjects = proxy.call("GetManagedObjects", &()).await.ok()?;
-    objects.into_iter().find_map(|(path, ifaces)| {
-        let on = extract_bool(ifaces.get("org.bluez.Adapter1")?, "Powered");
-        on.then_some(path)
-    })
+    Some(objects.into_iter().filter(|(_, ifaces)| {
+        ifaces.get("org.bluez.Adapter1").is_some_and(|a| extract_bool(a, "Powered"))
+    }))
 }
 
 /// Follows BlueZ's signals: devices that connect, pair or change name, and Apple
@@ -329,6 +367,9 @@ where
                 else {
                     continue;
                 };
+                if iface == "org.bluez.Adapter1" && changed.contains_key("Powered") {
+                    on_signal(BluezSignal::DeviceStateChanged);
+                }
                 if iface != "org.bluez.Device1" {
                     continue;
                 }
@@ -343,14 +384,26 @@ where
                 let Ok((path, mut ifaces)) = body.deserialize::<Added>() else {
                     continue;
                 };
-                let Some(props) = ifaces.remove("org.bluez.Device1") else {
+                // An adapter that comes back, as when Bluetooth restarts, brings LE and
+                // the paired devices with it.
+                let restarted = ["org.bluez.Adapter1", "org.bluez.LEAdvertisingManager1"]
+                    .iter()
+                    .any(|i| ifaces.contains_key(*i));
+                let props = ifaces.remove("org.bluez.Device1");
+                if restarted || props.as_ref().is_some_and(|p| extract_bool(p, "Paired")) {
+                    on_signal(BluezSignal::DeviceStateChanged);
+                }
+                let Some(props) = props else {
                     continue;
                 };
                 (path.to_string(), props)
             }
             "InterfacesRemoved" => {
-                if let Ok((path, _)) = body.deserialize::<(OwnedObjectPath, Vec<String>)>() {
+                if let Ok((path, ifaces)) = body.deserialize::<(OwnedObjectPath, Vec<String>)>() {
                     strength.remove(path.as_str());
+                    if ifaces.iter().any(|i| i == "org.bluez.Adapter1") {
+                        on_signal(BluezSignal::DeviceStateChanged);
+                    }
                 }
                 continue;
             }
@@ -381,5 +434,18 @@ mod tests {
         assert!(is_classic_only("[General]\nControllerMode = bredr\n"));
         assert!(!is_classic_only("[General]\n#ControllerMode = bredr\n"));
         assert!(!is_classic_only("ControllerMode = dual\n"));
+    }
+
+    #[test]
+    fn turning_le_on_changes_only_that_line() {
+        let file = std::env::temp_dir().join(format!("podstudio-main-{}.conf", std::process::id()));
+        let conf = "[General]\n#ControllerMode = bredr\n ControllerMode=bredr \nFastConnectable = true\n";
+        std::fs::write(&file, conf).unwrap();
+        let script = format!("{ENABLE_LE} {}", file.display());
+        assert!(std::process::Command::new("/bin/sh").args(["-c", &script]).status().unwrap().success());
+        let after = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(after, conf.replace(" ControllerMode=bredr ", "ControllerMode = dual"));
+        assert!(!is_classic_only(&after));
     }
 }
