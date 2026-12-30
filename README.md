@@ -235,8 +235,8 @@ If the pop-up only shows after connecting, see [docs/bluetooth.md](docs/bluetoot
 
 ## Does it work with mine?
 
-It's developed and tested on **AirPods Pro 3**. The other 29 models follow the same protocol,
-but nobody has confirmed them yet, and the app only shows what your model supports.
+PodStudio knows 30 models, and the app only shows what yours supports. It's developed on
+**AirPods Pro 3**, so if yours does something odd, tell us and we'll fix it.
 
 | | |
 | --- | --- |
