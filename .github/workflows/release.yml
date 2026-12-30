@@ -66,6 +66,11 @@ jobs:
         working-directory: apps/desktop
         run: npm ci
 
+      # The packages carry them.
+      - name: Put the desktop panels together
+        if: runner.os == 'Linux'
+        run: panels/build.sh
+
       - name: Build and upload
         uses: tauri-apps/tauri-action@v0
         env:
@@ -96,10 +101,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p podstudio-cli
       - name: Package
-        run: tar -czf podstudio-cli-linux-${{ matrix.arch }}.tar.gz -C target/release podstudio
+        run: |
+          tar -czf podstudio-cli-linux-${{ matrix.arch }}.tar.gz -C target/release podstudio
+          panels/build.sh
+          tar -czf podstudio-panels.tar.gz -C panels/dist share
       - name: Attach to the draft release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release upload "$GITHUB_REF_NAME" podstudio-cli-linux-${{ matrix.arch }}.tar.gz --clobber
+          # The same for every processor.
+          [ "${{ matrix.arch }}" != x86_64 ] || gh release upload "$GITHUB_REF_NAME" podstudio-panels.tar.gz --clobber
