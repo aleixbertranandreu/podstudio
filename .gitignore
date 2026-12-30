@@ -9,3 +9,4 @@ drivers/windows-kmdf/x64/
 drivers/windows-kmdf/packages/
 __pycache__/
 site/dist/
+/panels/dist

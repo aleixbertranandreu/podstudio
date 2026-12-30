@@ -51,6 +51,9 @@ impl Lang {
     pub fn connect(self) -> &'static str {
         self.pick("Connect", "Conectar", "Connecta")
     }
+    pub fn connecting(self) -> &'static str {
+        self.pick("Connecting…", "Conectando…", "Connectant…")
+    }
     pub fn disconnect(self) -> &'static str {
         self.pick("Disconnect", "Desconectar", "Desconnecta")
     }

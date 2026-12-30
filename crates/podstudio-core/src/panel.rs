@@ -82,6 +82,7 @@ pub struct Switch {
 pub struct Labels {
     pub open: &'static str,
     pub connect: &'static str,
+    pub connecting: &'static str,
     pub disconnect: &'static str,
     pub noise: &'static str,
 }
@@ -91,6 +92,7 @@ impl Panel {
         let labels = Labels {
             open: lang.open(),
             connect: lang.connect(),
+            connecting: lang.connecting(),
             disconnect: lang.disconnect(),
             noise: lang.noise_control(),
         };
