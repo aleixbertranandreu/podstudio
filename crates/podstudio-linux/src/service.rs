@@ -4,6 +4,7 @@
 //! detection, native L2CAP `PSM 0x1001` AAP transport, PipeWire audio control, MPRIS2
 //! auto-pause/resume, Unix socket IPC (for `podstudio-cli` / Waybar), and live broadcast events.
 
+use crate::att;
 use crate::attention::{Attention, Listen};
 use crate::audio;
 use crate::bluez::{self, BluezSignal, Scanner};
@@ -16,6 +17,7 @@ use crate::mpris;
 use crate::system_battery;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::sharing::Activity;
+use podstudio_core::transparency::Transparency;
 use podstudio_core::{
     AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo, BleProximityEvent, CachedBattery,
     DaemonCommand, DriverStatus, Failure, Lang, PlatformFeatures, ProximityKeys, Reading,
@@ -92,6 +94,8 @@ struct SharedState {
     can_change_settings: bool,
     /// Disconnected from the app: they stay away until they're wanted here.
     sent_away: bool,
+    /// The last broadcast that was surely theirs, with their paired address.
+    last_genuine: Option<BleProximityEvent>,
     /// Something plays on this computer, wherever it sounds.
     playing: bool,
     /// Last stereo profile per card, to return to after using the microphone.
@@ -192,7 +196,7 @@ impl SharedState {
     /// The headphones to bring here when something starts playing: shared ones, being worn,
     /// that aren't here yet.
     fn wanted_here(&mut self) -> Option<String> {
-        let ev = self.ble_proximity.as_ref()?;
+        let ev = self.last_genuine.as_ref()?;
         let mac = ev.address.clone();
         let due = self.apple
             && !self.devices.iter().any(|d| d.connected)
@@ -300,6 +304,7 @@ pub struct LinuxPodStudioService {
     scanner_stale: AtomicBool,
     /// The headphones did something: no need to wait for the next turn.
     look_closely: tokio::sync::Notify,
+    transparency_lock: tokio::sync::Mutex<()>,
     /// Something may have started or stopped playing here.
     playing_changed: tokio::sync::Notify,
     events: broadcast::Sender<PodStudioEvent>,
@@ -452,6 +457,7 @@ impl LinuxPodStudioService {
             apple: false,
             can_change_settings: false,
             sent_away: false,
+            last_genuine: None,
             playing: false,
             last_a2dp: HashMap::new(),
             last_mic: None,
@@ -477,6 +483,7 @@ impl LinuxPodStudioService {
             connecting: AtomicBool::new(false),
             scanner_stale: AtomicBool::new(false),
             look_closely: tokio::sync::Notify::new(),
+            transparency_lock: Default::default(),
             playing_changed: tokio::sync::Notify::new(),
             events,
             system_battery: watch::Sender::new(None),
@@ -787,6 +794,10 @@ impl LinuxPodStudioService {
                 // and idle, so a known address and a block that opens are enough.
                 let genuine = proven && (exact[0] || exact[1]);
                 connect = genuine && s.just_put_on(&dev.mac, &ev);
+                if genuine {
+                    let address = dev.mac.clone();
+                    s.last_genuine = Some(BleProximityEvent { address, ..ev.clone() });
+                }
                 // Show the best there is of each part, not only what this broadcast says.
                 let known = &s.last_battery[&dev.mac];
                 for (reading, shown) in
@@ -1152,6 +1163,29 @@ impl LinuxPodStudioService {
         self.reply(ok.then_some(()).ok_or(Failure::NotReady))
     }
 
+    async fn transparency(&self, dev: Option<BTDevice>, new: Option<Transparency>) -> Value {
+        let Some(dev) = dev.filter(|d| d.connected) else {
+            return self.reply(Err(Failure::NoDevice));
+        };
+        let ready = {
+            let s = self.shared.lock().unwrap();
+            s.apple && !lacks_output(&s.audio) && !lacks_stereo(&s.audio)
+        };
+        if !ready {
+            return self.reply(Err(Failure::NotReady));
+        }
+        // One at a time: there's a single channel for this.
+        let _turn = self.transparency_lock.lock().await;
+        match att::transparency(&dev.mac, new).await {
+            Ok(now) => {
+                let mut out = self.reply(Ok(()));
+                out["transparency"] = json!(now);
+                out
+            }
+            Err(failure) => self.reply(Err(failure)),
+        }
+    }
+
     /// Runs a blocking sound command, then re-reads the sound state.
     async fn audio_command(
         &self,
@@ -1344,7 +1378,7 @@ impl LinuxPodStudioService {
                 };
                 self.shared.lock().unwrap().popup_quiet_until = now_ts() + 120.0;
                 self.connecting.store(true, Ordering::Relaxed);
-                let result = bluez::pair_again(&dev.mac).await;
+                let result = bluez::pair_again(&dev.mac, &dev.product_id).await;
                 self.connecting.store(false, Ordering::Relaxed);
                 self.refresh().await;
                 self.reply(result)
@@ -1358,9 +1392,9 @@ impl LinuxPodStudioService {
                 }
                 self.reply(Ok(()))
             }
-            DaemonCommand::SetCustomTransparency { config: ct } => {
-                let ok = aap().set_custom_transparency(ct);
-                self.sent(ok)
+            DaemonCommand::GetTransparency => self.transparency(dev_opt, None).await,
+            DaemonCommand::SetTransparency { config } => {
+                self.transparency(dev_opt, Some(config)).await
             }
             DaemonCommand::PlayFindMyChime { side } => {
                 let ok = aap().play_find_my_chime(&side);
@@ -1828,16 +1862,21 @@ mod tests {
         let (_rt, svc) = service(false);
         let mut s = svc.shared.lock().unwrap();
         let near = |hosts, ts| BleProximityEvent { address: MAC.into(), hosts, timestamp: ts, ..Default::default() };
+        // Anyone can send one that only looks like theirs.
         s.ble_proximity = Some(near(1, now_ts()));
         s.worn.insert(MAC.into(), true);
+        s.apple = true;
+        assert_eq!(s.wanted_here(), None);
+        s.apple = false;
+        s.last_genuine = Some(near(1, now_ts()));
         assert_eq!(s.wanted_here(), None, "not shared");
         s.apple = true;
         assert_eq!(s.wanted_here().as_deref(), Some(MAC));
-        s.ble_proximity = Some(near(2, now_ts()));
+        s.last_genuine = Some(near(2, now_ts()));
         assert_eq!(s.wanted_here(), None);
-        s.ble_proximity = Some(near(1, now_ts() - 3600.0));
+        s.last_genuine = Some(near(1, now_ts() - 3600.0));
         assert_eq!(s.wanted_here(), None, "heard long ago");
-        s.ble_proximity = Some(near(1, now_ts()));
+        s.last_genuine = Some(near(1, now_ts()));
         s.worn.insert(MAC.into(), false);
         assert_eq!(s.wanted_here(), None, "not worn");
     }

@@ -17,7 +17,7 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x001A` | **On-chip device rename** (UTF-8 up to 64 bytes) |
 | **L2CAP `0x1001`** | `0x001D` | Hardware model number (`A3064`), real firmware version, serial & device metadata |
 | **L2CAP `0x1001`** | `0x004B` | Live Conversation Awareness voice activity alerts |
-| **L2CAP `0x1001`** | `0x0053` | Custom Transparency Amplification, Balance, Tone, Ambient NR & Conversation Boost |
+| **L2CAP `0x001F`** (ATT) | Handle `0x0018` | [Custom Transparency](#custom-transparency), for each ear |
 | **L2CAP `0x1001`** | `0x0058` | **Microphone while in stereo** (H2 chip): start, stop, and audio in 30 ms packets |
 | **L2CAP `0x1001`** | `0x0030` / `0x0031` | Ask for the keys to their broadcasts, and the answer |
 | **L2CAP `0x1001`** | `0x000E`, `0x0010`, `0x0011`, `0x002E`, `0x0009` (`0x06`) | [Sharing](#sharing-with-an-iphone) the headphones with another device |
@@ -53,6 +53,27 @@ The messages come from [LibrePods](https://github.com/librepods-org/librepods) a
 categories were measured there and in
 [airpods-linux](https://github.com/RSLLES/airpods-linux). The broadcast byte comes from
 [autopods](https://github.com/voltcrash/autopods). No code from them is used here.
+
+## Custom Transparency
+
+Not an AAP message: headphones keep it in a characteristic
+(`d5621cc1-f7ab-45db-9403-9eaf744d5390`, handle `0x0018`), over classic Bluetooth's ATT on
+`PSM 0x001F`. They refuse to show it (error `0E`) unless the computer has Apple's Bluetooth
+identity; see [Sharing](#sharing-with-an-iphone). It holds 25 or 26 little-endian floats:
+
+| Floats | |
+|---|---|
+| 1 | On (1) or off (0) |
+| 12 for the left ear, then 12 for the right | Eight corrections from a hearing test, how loud (-1 to 1), tone (-1 to 1), conversation boost (0 or 1), and noise reduction (0 to 1) |
+| 1, on some models | How loud your own voice is |
+
+PodStudio reads the values, changes only the ones it shows, and closes the channel right away.
+AirPods Pro 3 were seen to disconnect after half a minute when it's opened before their sound
+channel ([measurements](https://github.com/Taardisaa/airpods-transparency-linux/blob/main/docs/hardware-validation.md)).
+The layout comes from [LibrePods](https://github.com/librepods-org/librepods).
+
+Up to 2.3, PodStudio sent conversation boost in opcode `0x53`. That message is for something
+else, and headphones ignored it.
 
 ## Heart rate
 

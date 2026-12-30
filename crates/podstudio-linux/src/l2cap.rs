@@ -1,7 +1,7 @@
 //! Native Linux `AF_BLUETOOTH` / `BTPROTO_L2CAP` (`PSM 0x1001`) AAP transport.
 
 use podstudio_core::aap::{
-    self, build_chime_trigger_packet, build_control_packet, build_custom_transparency_packet,
+    self, build_chime_trigger_packet, build_control_packet, 
     build_rename_packet, hex_string, init_sequence, next_cycle_mode, AAP_PSM,
     CMD_ADAPTIVE_VOLUME, CMD_ALLOW_OFF_MODE, CMD_AUTO_ANC_STRENGTH, CMD_CHIME_VOLUME,
     CMD_CONVERSATION_DETECT, CMD_CROWN_DIRECTION, CMD_HEAD_GESTURES, CMD_LISTENING_MODE,
@@ -14,7 +14,7 @@ use podstudio_core::heart;
 use podstudio_core::sharing::{Activity, Address, Turns};
 use podstudio_core::proximity::{self, ProximityKeys};
 use podstudio_core::{
-    AAPState, CrownDirection, CustomTransparencyConfig, OpenTrackBridge, StemAction, MODE_ADAPTIVE,
+    AAPState, CrownDirection, OpenTrackBridge, StemAction, MODE_ADAPTIVE,
     MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 use std::collections::VecDeque;
@@ -77,6 +77,10 @@ fn set_socket_timeout(fd: libc::c_int, secs: i64) {
 }
 
 fn connect_l2cap(mac: &str) -> io::Result<OwnedFd> {
+    connect_psm(mac, AAP_PSM)
+}
+
+pub(crate) fn connect_psm(mac: &str, psm: u16) -> io::Result<OwnedFd> {
     let bdaddr = parse_bdaddr(mac)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid Bluetooth MAC"))?;
     let raw_fd = unsafe { libc::socket(libc::AF_BLUETOOTH, libc::SOCK_SEQPACKET, 0) };
@@ -88,7 +92,7 @@ fn connect_l2cap(mac: &str) -> io::Result<OwnedFd> {
 
     let addr = SockAddrL2 {
         l2_family: libc::AF_BLUETOOTH as libc::sa_family_t,
-        l2_psm: AAP_PSM.to_le(),
+        l2_psm: psm.to_le(),
         l2_bdaddr: bdaddr,
         l2_cid: 0,
         l2_bdaddr_type: 0,
@@ -566,19 +570,6 @@ impl L2capAapClient {
         }
         self.report();
         true
-    }
-
-    pub fn set_custom_transparency(&self, cfg: CustomTransparencyConfig) -> bool {
-        let pkt = build_custom_transparency_packet(&cfg);
-        let ok = self.send_raw(&pkt);
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.custom_transparency = cfg;
-            }
-            self.report();
-        }
-        ok
     }
 
     pub fn play_find_my_chime(&self, side: &str) -> bool {

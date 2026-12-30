@@ -7,6 +7,7 @@ import {
   MODE_ANC,
   MicTestProgress,
   StateSnapshot,
+  Transparency,
   CommandResult,
 } from "../types/podstudio";
 
@@ -26,6 +27,9 @@ const HEART_OFF: HeartRate = {
   average: null,
   history: [],
 };
+
+const DEMO_EAR = { amplification: 0.35, tone: 0.1, conversation_boost: true, noise_reduction: 0.3 };
+let demoTransparency: Transparency = { enabled: true, left: DEMO_EAR, right: DEMO_EAR };
 
 /** A made-up half hour for the browser demo: rest, a walk, and rest again. */
 function demoHeart(seconds: number): HeartRate {
@@ -465,14 +469,6 @@ export function makeDemoSnapshot(
       stem_left: "noise_control",
       stem_right: "noise_control",
       crown_direction: "front_to_back",
-      custom_transparency: {
-        enabled: false,
-        amplification: 0.52,
-        balance: 0.0,
-        tone: 0.1,
-        ambient_noise_reduction: 0.28,
-        conversation_boost: true,
-      },
       imu: {
         enabled: false,
         yaw_deg: 0,
@@ -698,7 +694,13 @@ export function usePodStudio() {
       }
       if (res.state) setSnapshot(res.state);
       if (!res.ok && !opts?.quiet) setNotice(errorText(res.code));
-      return { ok: res.ok, code: res.code };
+      return { ok: res.ok, code: res.code, transparency: res.transparency };
+    }
+
+    if (cmd.action === "get_transparency") return { ok: true, transparency: demoTransparency };
+    if (cmd.action === "set_transparency") {
+      demoTransparency = cmd.config as Transparency;
+      return { ok: true, transparency: demoTransparency };
     }
 
     // Browser Demo Mode instant state reducer
@@ -823,9 +825,6 @@ export function usePodStudio() {
         case "set_open_track":
           next.aap.imu.opentrack_enabled = Boolean(cmd.enabled);
           if (cmd.target) next.aap.imu.opentrack_target = String(cmd.target);
-          break;
-        case "set_custom_transparency":
-          next.aap.custom_transparency = cmd.config as any;
           break;
         case "set_eq":
           next.config.eq = cmd.config as any;

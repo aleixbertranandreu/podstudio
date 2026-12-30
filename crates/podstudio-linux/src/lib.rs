@@ -5,6 +5,8 @@
 #[cfg(target_os = "linux")]
 pub mod appearance;
 #[cfg(target_os = "linux")]
+pub mod att;
+#[cfg(target_os = "linux")]
 pub mod attention;
 #[cfg(target_os = "linux")]
 pub mod audio;

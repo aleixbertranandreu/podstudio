@@ -93,13 +93,20 @@ export interface HeadTrackingImu {
   timestamp: number;
 }
 
-export interface CustomTransparencyConfig {
-  enabled: boolean;
+export interface TransparencyEar {
+  /** From -1 to 1. */
   amplification: number;
-  balance: number;
+  /** From -1, darker, to 1, brighter. */
   tone: number;
-  ambient_noise_reduction: number;
   conversation_boost: boolean;
+  /** From 0 to 1. */
+  noise_reduction: number;
+}
+
+export interface Transparency {
+  enabled: boolean;
+  left: TransparencyEar;
+  right: TransparencyEar;
 }
 
 export interface EqConfig {
@@ -165,7 +172,6 @@ export interface AAPState {
   stem_left: StemAction;
   stem_right: StemAction;
   crown_direction: CrownDirection;
-  custom_transparency: CustomTransparencyConfig;
   imu: HeadTrackingImu;
   heart: HeartRate;
   sharing: Sharing;
@@ -214,6 +220,8 @@ export interface PlatformFeatures {
 
 /** Reply to `dispatch_command`. */
 export interface CommandResult {
+  /** The answer to `get_transparency` and `set_transparency`. */
+  transparency?: Transparency;
   ok: boolean;
   /** Why it failed; see `errorText` in lib/i18n. */
   code?: string;

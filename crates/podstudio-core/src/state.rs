@@ -6,6 +6,7 @@ use crate::models::{ChipFamily,
 };
 use crate::proximity::ProximityKeys;
 use crate::sharing::Sharing;
+use crate::transparency::Transparency;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -153,33 +154,6 @@ impl Default for EqConfig {
             enabled: false,
             preset: EqPreset::Flat,
             bands_db: [0.0; 5],
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CustomTransparencyConfig {
-    pub enabled: bool,
-    /// 0.0..=1.0 amplification
-    pub amplification: f32,
-    /// -1.0 (left) ..= 0.0 (center) ..= 1.0 (right)
-    pub balance: f32,
-    /// -1.0 (dark) ..= 0.0 (neutral) ..= 1.0 (bright)
-    pub tone: f32,
-    /// 0.0..=1.0 ambient noise reduction
-    pub ambient_noise_reduction: f32,
-    pub conversation_boost: bool,
-}
-
-impl Default for CustomTransparencyConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            amplification: 0.5,
-            balance: 0.0,
-            tone: 0.0,
-            ambient_noise_reduction: 0.25,
-            conversation_boost: false,
         }
     }
 }
@@ -623,7 +597,6 @@ pub struct AAPState {
     pub stem_left: StemAction,
     pub stem_right: StemAction,
     pub crown_direction: CrownDirection,
-    pub custom_transparency: CustomTransparencyConfig,
     pub imu: HeadTrackingImu,
     #[serde(default)]
     pub heart: HeartRate,
@@ -662,7 +635,6 @@ impl Default for AAPState {
             stem_left: StemAction::NoiseControl,
             stem_right: StemAction::NoiseControl,
             crown_direction: CrownDirection::FrontToBack,
-            custom_transparency: CustomTransparencyConfig::default(),
             imu: HeadTrackingImu::default(),
             heart: HeartRate::default(),
             sharing: Sharing::default(),
@@ -776,7 +748,9 @@ pub enum DaemonCommand {
     SetSharing { enabled: bool },
     PairAgain,
     SetOpenTrack { enabled: bool, target: Option<String> },
-    SetCustomTransparency { config: CustomTransparencyConfig },
+    /// Answers with the settings as they end up in the headphones.
+    GetTransparency,
+    SetTransparency { config: Transparency },
     SetEq { config: EqConfig },
     PlayFindMyChime { side: String },
     SetAutoPause { enabled: bool },

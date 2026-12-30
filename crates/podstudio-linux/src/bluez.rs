@@ -7,6 +7,7 @@ use futures_util::StreamExt;
 use podstudio_core::ble::{
     parse_apple_continuity, APPLE_COMPANY_ID, CONTINUITY_PROXIMITY_PAIRING,
 };
+use podstudio_core::transparency;
 use podstudio_core::{BTDevice, BleProximityEvent, Failure};
 use crate::attention::Listen;
 use std::collections::HashMap;
@@ -269,6 +270,37 @@ pub async fn looks_apple() -> bool {
     })
 }
 
+/// A setting that BlueZ reads and writes for us.
+pub struct Characteristic(Proxy<'static>);
+
+impl Characteristic {
+    /// The headphones' custom Transparency, if BlueZ has found it.
+    pub async fn transparency(mac: &str) -> Option<Self> {
+        let conn = Connection::system().await.ok()?;
+        let device = find_device_path(&conn, mac).await?;
+        let proxy =
+            Proxy::new(&conn, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager").await.ok()?;
+        let objects: ManagedObjects = proxy.call("GetManagedObjects", &()).await.ok()?;
+        let inside = format!("{}/", device.as_str());
+        let (path, _) = objects.into_iter().find(|(path, ifaces)| {
+            let uuid = ifaces.get("org.bluez.GattCharacteristic1").and_then(|c| c.get("UUID"));
+            path.as_str().starts_with(&inside)
+                && uuid.and_then(|u| <&str>::try_from(u).ok()) == Some(transparency::UUID)
+        })?;
+        Proxy::new(&conn, "org.bluez", path, "org.bluez.GattCharacteristic1").await.ok().map(Self)
+    }
+
+    pub async fn read(&self) -> Option<Vec<u8>> {
+        let options: HashMap<&str, Value<'_>> = HashMap::new();
+        self.0.call("ReadValue", &(options,)).await.ok()
+    }
+
+    pub async fn write(&self, value: &[u8]) -> Option<()> {
+        let options = HashMap::from([("type", Value::from("request"))]);
+        self.0.call("WriteValue", &(value, options)).await.ok()
+    }
+}
+
 pub fn can_change_settings() -> bool {
     ["/usr/bin/pkexec", "/bin/pkexec"].iter().any(|p| std::path::Path::new(p).exists())
 }
@@ -291,9 +323,22 @@ const LOOK_APPLE: &str = r#"touch "$f" && { grep -q '^\[General\]' "$f" || echo 
 /// Also turns off an Apple identity that someone set by hand.
 const LOOK_NORMAL: &str = r#"sed -i -e '/^# Set by PodStudio/,+1d' -e 's/^#PodStudio# //' -e 's/^[[:space:]]*DeviceID[[:space:]]*=[[:space:]]*bluetooth:004[Cc]/#&/' "$f""#;
 
+/// Major device class 4: headphones, speakers and the like.
+fn is_audio(class: u32) -> bool {
+    (class >> 8) & 0x1F == 4
+}
+
+/// Apple headphones of that model, that don't also claim to be a keyboard or a mouse.
+fn is_same_model(modalias: &str, uuids: &[String], product_id: &str) -> bool {
+    let product = product_id.trim_start_matches("0x").to_ascii_lowercase();
+    let input = |uuid: &String| uuid.starts_with("00001124") || uuid.starts_with("00001812");
+    modalias.to_ascii_lowercase().starts_with(&format!("bluetooth:v004cp{product}"))
+        && !uuids.iter().any(input)
+}
+
 /// Pairs again with headphones the user has put in pairing mode: they remember who this
 /// computer said it was the first time. They stay paired until they show up ready.
-pub async fn pair_again(mac: &str) -> Result<(), Failure> {
+pub async fn pair_again(mac: &str, product_id: &str) -> Result<(), Failure> {
     let failed = |_| Failure::PairingFailed;
     let conn = Connection::system().await.map_err(|_| Failure::BluetoothOff)?;
     let (adapter, _) =
@@ -313,7 +358,8 @@ pub async fn pair_again(mac: &str) -> Result<(), Failure> {
         else {
             continue;
         };
-        if device.get_property::<i16>("RSSI").await.is_err() {
+        let class = device.get_property::<u32>("Class").await.unwrap_or(0);
+        if device.get_property::<i16>("RSSI").await.is_err() || !is_audio(class) {
             continue;
         }
         if !forgotten {
@@ -322,6 +368,21 @@ pub async fn pair_again(mac: &str) -> Result<(), Failure> {
             continue;
         }
         if device.call::<_, _, ()>("Pair", &()).await.is_ok() {
+            // Anything can answer with that address: make sure it's the same headphones.
+            let mut same = false;
+            for _ in 0..10 {
+                let modalias = device.get_property::<String>("Modalias").await.unwrap_or_default();
+                let uuids = device.get_property::<Vec<String>>("UUIDs").await.unwrap_or_default();
+                same = is_same_model(&modalias, &uuids, product_id);
+                if same {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            if !same {
+                let _ = adapter.call::<_, _, ()>("RemoveDevice", &(path,)).await;
+                break;
+            }
             let _ = device.set_property("Trusted", true).await;
             result = device.call::<_, _, ()>("Connect", &()).await.map_err(|_| Failure::ConnectFailed);
             break;
@@ -672,6 +733,17 @@ mod tests {
         assert!(is_classic_only("[General]\nControllerMode = bredr\n"));
         assert!(!is_classic_only("[General]\n#ControllerMode = bredr\n"));
         assert!(!is_classic_only("ControllerMode = dual\n"));
+    }
+
+    #[test]
+    fn pairs_only_with_the_same_headphones() {
+        let sink = vec!["0000110b-0000-1000-8000-00805f9b34fb".to_string()];
+        let keyboard = vec!["00001124-0000-1000-8000-00805f9b34fb".to_string()];
+        assert!(is_same_model("bluetooth:v004Cp2027d0F3A", &sink, "0x2027"));
+        assert!(!is_same_model("bluetooth:v004Cp2014d0F3A", &sink, "0x2027"));
+        assert!(!is_same_model("bluetooth:v004Cp2027d0F3A", &keyboard, "0x2027"));
+        assert!(!is_same_model("", &sink, "0x2027"));
+        assert!(is_audio(0x240418) && !is_audio(0x002540));
     }
 
     #[test]

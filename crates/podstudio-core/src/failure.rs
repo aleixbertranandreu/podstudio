@@ -20,6 +20,8 @@ pub enum Failure {
     SharingFailed,
     /// The headphones never showed up ready to pair.
     PairingFailed,
+    /// The headphones didn't show or take their Transparency settings.
+    TransparencyFailed,
     Unsupported,
 }
 
@@ -37,6 +39,7 @@ impl Failure {
             Self::LowEnergyFailed => "low_energy_failed",
             Self::SharingFailed => "sharing_failed",
             Self::PairingFailed => "pairing_failed",
+            Self::TransparencyFailed => "transparency_failed",
             Self::Unsupported => "unsupported",
         }
     }
@@ -53,6 +56,7 @@ impl Failure {
             Self::InvalidValue => "That value isn't valid",
             Self::SharingFailed => "Couldn't change the Bluetooth settings",
             Self::PairingFailed => "The headphones didn't show up ready to pair",
+            Self::TransparencyFailed => "The headphones didn't answer about Transparency",
             Self::LowEnergyFailed => "Bluetooth LE wasn't turned on",
             Self::Unsupported => "Not available on this system",
         }

@@ -1,12 +1,20 @@
 import { Check, ChevronLeft, Pencil } from "lucide-react";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import pkg from "../../package.json";
-import { Button, Group, IconButton, Row, Segmented, Slider, Switch, Tag, Value } from "../components/ui";
+import { Button, Group, IconButton, Row, Segmented, Slider, Switch, Tag, Value, cx } from "../components/ui";
 import { t } from "../lib/i18n";
 import { openProjectPage } from "../lib/system";
-import { CommandResult, EqPreset, StateSnapshot, StemAction } from "../types/podstudio";
+import {
+  CommandResult,
+  EqPreset,
+  MODE_TRANSPARENCY,
+  StateSnapshot,
+  StemAction,
+  Transparency,
+  TransparencyEar,
+} from "../types/podstudio";
 
-export type SettingsPage = "settings" | "press" | "eq" | "sharing" | "diagnostics";
+export type SettingsPage = "settings" | "press" | "eq" | "sharing" | "transparency" | "diagnostics";
 
 type Dispatch = (cmd: Record<string, unknown>, opts?: { quiet?: boolean }) => Promise<CommandResult>;
 
@@ -180,20 +188,13 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPo
               {caps.has_loud_sound_reduction &&
                 toggle("set_loud_sound_reduction", aap.loud_sound_reduction, t.loudSounds)}
               {caps.has_one_bud_anc && toggle("set_one_bud_anc", aap.one_bud_anc, t.oneBud)}
-              {caps.has_custom_transparency && (
-                <Row label={t.conversationBoost} detail={t.conversationBoostDetail} disabled={!ready}>
-                  <Switch
-                    label={t.conversationBoost}
-                    checked={aap.custom_transparency.enabled && aap.custom_transparency.conversation_boost}
-                    disabled={!ready}
-                    onChange={(on) =>
-                      dispatch({
-                        action: "set_custom_transparency",
-                        config: { ...aap.custom_transparency, enabled: true, conversation_boost: on },
-                      })
-                    }
-                  />
-                </Row>
+              {caps.has_custom_transparency && features.sharing !== null && (
+                <Row
+                  label={t.customTransparency}
+                  disabled={!ready}
+                  onClick={ready ? () => go("transparency") : undefined}
+                  chevron
+                />
               )}
               {caps.has_head_gestures &&
                 toggle("set_head_gestures", aap.head_gestures, t.headGestures, t.headGesturesDetail)}
@@ -427,6 +428,184 @@ export function SharingPage({ snapshot, notice, dispatch, back }: PageProps) {
         </Group>
       )}
       <p className="m-0 px-1 text-small text-fg-2">{t.sharingSideEffect}</p>
+    </Page>
+  );
+}
+
+/* ── Custom transparency ─────────────────────────────── */
+
+const EAR_DEFAULT: TransparencyEar = {
+  amplification: 0,
+  tone: 0,
+  conversation_boost: false,
+  noise_reduction: 0,
+};
+
+function EarSliders({
+  title,
+  ear,
+  disabled,
+  onChange,
+}: {
+  title?: string;
+  ear: TransparencyEar;
+  disabled: boolean;
+  onChange: (change: Partial<TransparencyEar>) => void;
+}) {
+  const sliders = [
+    ["amplification", t.worldVolume, t.quieter, t.louder, -1],
+    ["tone", t.tone, t.darker, t.brighter, -1],
+    ["noise_reduction", t.lessBackground, t.none, t.most, 0],
+  ] as const;
+  return (
+    <Group title={title}>
+      {sliders.map(([key, label, low, high, min]) => (
+        <div key={key} className={cx("flex flex-col gap-1 px-3 py-2", disabled && "opacity-40")}>
+          <span className="text-body text-fg">{label}</span>
+          <div className="flex items-center gap-3">
+            <span className="w-14 shrink-0 text-small text-fg-2">{low}</span>
+            <Slider
+              label={title ? `${label}, ${title}` : label}
+              bipolar={min < 0}
+              min={min}
+              max={1}
+              step={0.05}
+              value={ear[key]}
+              disabled={disabled}
+              onChange={(v) => onChange({ [key]: v })}
+            />
+            <span className="w-14 shrink-0 text-right text-small text-fg-2">{high}</span>
+          </div>
+        </div>
+      ))}
+    </Group>
+  );
+}
+
+export function TransparencyPage({ snapshot, notice, dispatch, go, back }: PageProps) {
+  const { features, device, aap } = snapshot;
+  const [value, setValue] = useState<Transparency | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [apart, setApart] = useState(false);
+  const waiting = useRef<number | null>(null);
+  const shared = Boolean(features.sharing);
+
+  const load = async () => {
+    setFailed(false);
+    const { transparency } = await dispatch({ action: "get_transparency" }, { quiet: true });
+    if (!transparency) return setFailed(true);
+    setValue(transparency);
+    const { left, right } = transparency;
+    setApart((["amplification", "tone", "noise_reduction"] as const).some((k) => left[k] !== right[k]));
+  };
+  useEffect(() => {
+    if (shared) load();
+    return () => {
+      if (waiting.current) clearTimeout(waiting.current);
+    };
+  }, [shared, device?.mac]);
+
+  /** Shows the change at once, and sends it when the slider rests. */
+  const change = (next: Transparency) => {
+    setValue(next);
+    if (waiting.current) clearTimeout(waiting.current);
+    waiting.current = window.setTimeout(async () => {
+      waiting.current = null;
+      const { transparency } = await dispatch({ action: "set_transparency", config: next });
+      // What the headphones kept, unless there's something newer to send.
+      if (!waiting.current) transparency ? setValue(transparency) : load();
+    }, 250);
+  };
+  const both = (part: Partial<TransparencyEar>) =>
+    value && change({ ...value, left: { ...value.left, ...part }, right: { ...value.right, ...part } });
+
+  if (!shared) {
+    return (
+      <Page title={t.customTransparency} back={back} notice={notice}>
+        <p className="m-0 px-1 text-body text-fg-2">{t.transparencyNeedsSharing}</p>
+        <Button variant="primary" size="lg" onClick={() => go("sharing")}>
+          {t.sharing}
+        </Button>
+      </Page>
+    );
+  }
+  if (!value) {
+    return (
+      <Page title={t.customTransparency} back={back} notice={notice}>
+        <p role="status" className="m-0 px-1 text-body text-fg-2">
+          {failed ? t.transparencyFailed : t.linkOpening}
+        </p>
+        {failed && (
+          <div className="flex gap-2">
+            <Button onClick={load}>{t.tryAgain}</Button>
+            <Button onClick={() => go("sharing")}>{t.pairAgain}</Button>
+          </div>
+        )}
+      </Page>
+    );
+  }
+  const off = !value.enabled;
+  return (
+    <Page
+      title={t.customTransparency}
+      back={back}
+      notice={notice}
+      action={
+        <Button variant="plain" size="sm" className="mr-1" disabled={off} onClick={() => both(EAR_DEFAULT)}>
+          {t.reset}
+        </Button>
+      }
+    >
+      <Group>
+        <Row label={t.customTransparency}>
+          <Switch
+            label={t.customTransparency}
+            checked={value.enabled}
+            onChange={(enabled) => change({ ...value, enabled })}
+          />
+        </Row>
+        <Row label={t.conversationBoost} detail={t.conversationBoostDetail} disabled={off}>
+          <Switch
+            label={t.conversationBoost}
+            checked={value.left.conversation_boost && value.right.conversation_boost}
+            disabled={off}
+            onChange={(on) => both({ conversation_boost: on })}
+          />
+        </Row>
+        <Row label={t.eachEar} disabled={off}>
+          <Switch
+            label={t.eachEar}
+            checked={apart}
+            disabled={off}
+            onChange={(on) => {
+              setApart(on);
+              const { amplification, tone, noise_reduction } = value.left;
+              if (!on) both({ amplification, tone, noise_reduction });
+            }}
+          />
+        </Row>
+      </Group>
+      {!off && aap.listening_mode !== MODE_TRANSPARENCY && (
+        <div className="flex items-center justify-between gap-3 pl-1">
+          <span className="text-small text-fg-2">{t.hearTransparency}</span>
+          <Button size="sm" onClick={() => dispatch({ action: "set_mode", mode: MODE_TRANSPARENCY })}>
+            {t.turnOn}
+          </Button>
+        </div>
+      )}
+      {apart ? (
+        (["left", "right"] as const).map((side) => (
+          <EarSliders
+            key={side}
+            title={t[side]}
+            ear={value[side]}
+            disabled={off}
+            onChange={(part) => change({ ...value, [side]: { ...value[side], ...part } })}
+          />
+        ))
+      ) : (
+        <EarSliders ear={value.left} disabled={off} onChange={both} />
+      )}
     </Page>
   );
 }
