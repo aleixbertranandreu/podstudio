@@ -630,6 +630,8 @@ export function usePodStudio() {
       unlistenMic = await listen<MicTestProgress>("podstudio://mic-test", (ev) => {
         setMicTest(ev.payload);
       });
+      // Shown from now on, so it never appears empty.
+      await invoke("window_ready").catch(() => {});
     })();
 
     return () => {

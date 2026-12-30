@@ -52,6 +52,8 @@ export function OpenLidPopup({
         setError("");
         setEvent(ev.payload);
       });
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("window_ready").catch(() => {});
     })();
     return () => unlisten?.();
   }, [onClose]);
