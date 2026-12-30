@@ -535,6 +535,9 @@ pub struct BleProximityEvent {
     pub hosts: u8,
     #[serde(default)]
     pub in_call: bool,
+    /// One of them is playing music on them.
+    #[serde(default)]
+    pub plays: bool,
     /// Exact levels, still encrypted. See `unlock`.
     #[serde(skip)]
     pub sealed: Option<[u8; 16]>,

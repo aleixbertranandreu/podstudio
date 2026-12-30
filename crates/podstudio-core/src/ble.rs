@@ -121,6 +121,7 @@ fn parse_proximity_body(
         // Two bits for what they do, and above those the number of devices.
         hosts: body.get(8).map_or(0, |b| b >> 2),
         in_call: body.get(8).is_some_and(|b| b >> 2 > 2 || b & 3 >= 2),
+        plays: body.get(8).is_some_and(|b| b & 3 == 1),
         sealed,
         main_is_left,
         connected: false,

@@ -7,6 +7,7 @@
 use crate::att;
 use crate::away::{self, Away};
 use crate::attention::{Attention, Listen};
+use crate::returning::{Left, Returning};
 use crate::audio;
 use crate::bluez::{self, BluezSignal, Scanner};
 use crate::config;
@@ -88,10 +89,14 @@ struct SharedState {
     /// Whether broadcasts can be heard, and if not, whether that can be fixed from here.
     low_energy: bool,
     can_enable_low_energy: bool,
-    /// Per device, whether its last broadcast since disconnecting said it was in the ears.
-    worn: HashMap<String, bool>,
+    returning: Returning,
+    /// Why each device disconnected, until it's dealt with.
+    left: HashMap<String, Left>,
+    /// The headphones that were here when the computer went to sleep, and until when a
+    /// disconnection is due to that.
+    slept_with: Option<String>,
+    sleep_until: f64,
     attention: Attention,
-    connected_on_wear_ts: f64,
     /// This computer says it's made by Apple, so the headphones can be shared.
     apple: bool,
     can_change_settings: bool,
@@ -178,22 +183,51 @@ impl SharedState {
             .map(|d| (d.clone(), false))
     }
 
-    /// Whether they were just put on, near this computer and with nothing else using them.
-    fn just_put_on(&mut self, mac: &str, ev: &BleProximityEvent) -> bool {
-        let before = self.worn.insert(mac.to_string(), ev.is_worn());
+    /// Whether to connect them now: they were put on, or are back with their owner, near this
+    /// computer and with nothing else using them.
+    fn should_connect(&mut self, mac: &str, ev: &BleProximityEvent) -> bool {
         let now = now_ts();
-        let due = before == Some(false)
-            && ev.is_worn()
-            // Joining while something plays here would take them from the other device.
-            && (!ev.in_use || (self.apple && !self.sent_away && !self.playing && has_room(ev)))
+        let due = self.returning.heard(mac, ev.is_worn(), now)
+            // Joining while something plays here would take them from the other device, and
+            // while it plays there, there's no hurry.
+            && (!ev.in_use
+                || (self.apple && !self.sent_away && !self.playing && !ev.plays && has_room(ev)))
             && ev.rssi >= WEAR_MIN_RSSI
             && self.cfg.connect_on_wear
-            && now - self.connected_on_wear_ts > 20.0
             && !self.devices.iter().any(|d| d.connected);
         if due {
-            self.connected_on_wear_ts = now;
+            self.returning.tried(mac, now);
         }
         due
+    }
+
+    /// They disconnected: whether to bring them back when they're near, or only once they've
+    /// been taken off.
+    fn on_left(&mut self, mac: &str, why: Option<Left>) {
+        let asleep = now_ts() < self.sleep_until;
+        if why == Some(Left::Dismissed) && !asleep {
+            self.sent_away = true;
+        }
+        // Shared ones sometimes let go of a device when a bud comes out, or when a third one
+        // comes along. Otherwise, another device took them.
+        let expected = !self.sent_away && (asleep || why == Some(Left::Lost) || self.apple);
+        self.returning.left(mac, expected);
+    }
+
+    /// The computer is going to sleep, or just woke up.
+    fn on_sleep(&mut self, asleep: bool) {
+        if asleep {
+            self.slept_with = self.devices.iter().find(|d| d.connected).map(|d| d.mac.clone());
+            self.sleep_until = f64::MAX;
+        } else {
+            // It may take a while to notice that they're gone.
+            self.sleep_until = now_ts() + 30.0;
+            if let Some(mac) = self.slept_with.take() {
+                if !self.devices.iter().any(|d| d.connected) {
+                    self.returning.left(&mac, true);
+                }
+            }
+        }
     }
 
     /// The headphones to bring here when something starts playing: shared ones, being worn,
@@ -203,11 +237,11 @@ impl SharedState {
         let mac = ev.address.clone();
         let due = self.apple
             && !self.devices.iter().any(|d| d.connected)
-            && self.worn.get(&mac) == Some(&true)
+            && self.returning.is_worn(&mac)
             && has_room(ev)
             && now_ts() - ev.timestamp < 600.0;
         due.then(|| {
-            self.connected_on_wear_ts = now_ts();
+            self.returning.tried(&mac, now_ts());
             mac
         })
     }
@@ -465,9 +499,11 @@ impl LinuxPodStudioService {
             keys: keys::load(),
             low_energy: true,
             can_enable_low_energy: false,
-            worn: HashMap::new(),
+            returning: Returning::default(),
+            left: HashMap::new(),
+            slept_with: None,
+            sleep_until: 0.0,
             attention: Attention::default(),
-            connected_on_wear_ts: 0.0,
             apple: false,
             can_change_settings: false,
             sent_away: false,
@@ -531,6 +567,25 @@ impl LinuxPodStudioService {
                 }
                 BluezSignal::BleProximity(ev) => {
                     svc_inner.on_ble_proximity(ev);
+                }
+                // It comes before the change of state or after it.
+                BluezSignal::Left(mac, why) => {
+                    let mut s = svc_inner.shared.lock().unwrap();
+                    if s.devices.iter().any(|d| d.mac == mac) {
+                        s.on_left(&mac, Some(why));
+                        s.left.insert(mac, why);
+                    }
+                }
+            })
+            .await;
+        });
+
+        let svc_sleep = svc.clone();
+        rt_handle.spawn(async move {
+            let _ = bluez::watch_sleep(|asleep| {
+                svc_sleep.shared.lock().unwrap().on_sleep(asleep);
+                if !asleep {
+                    svc_sleep.scanner_stale.store(true, Ordering::Relaxed);
                 }
             })
             .await;
@@ -864,7 +919,7 @@ impl LinuxPodStudioService {
                 // ear flags. At most it connects the user's own headphones, when they're near
                 // and idle, so a known address and a block that opens are enough.
                 let genuine = proven && (exact[0] || exact[1]);
-                connect = genuine && s.just_put_on(&dev.mac, &ev);
+                connect = genuine && s.should_connect(&dev.mac, &ev);
                 if genuine {
                     let address = dev.mac.clone();
                     s.last_genuine = Some(BleProximityEvent { address, ..ev.clone() });
@@ -1079,6 +1134,7 @@ impl LinuxPodStudioService {
             Self::pick_device(&s.devices, &s.active_mac).cloned()
         };
 
+        let active = dev_opt.as_ref().map(|d| d.mac.clone());
         if let Some(dev) = dev_opt {
             if dev.connected {
                 let mac_clone = dev.mac.clone();
@@ -1090,6 +1146,8 @@ impl LinuxPodStudioService {
                     let newly = !s.prev_connected;
                     s.prev_connected = true;
                     s.sent_away = false;
+                    s.returning.arrived(&dev.mac);
+                    s.left.remove(&dev.mac);
                     if newly {
                         s.warned_low_bat = false;
                         let now = now_ts();
@@ -1127,7 +1185,7 @@ impl LinuxPodStudioService {
         }
 
         // Disconnected
-        let dev_mac = self.aap.lock().unwrap().mac().map(str::to_string);
+        let dev_mac = self.aap.lock().unwrap().mac().map(str::to_string).or(active);
         {
             let mut aap = self.aap.lock().unwrap();
             if aap.mac().is_some() {
@@ -1140,12 +1198,9 @@ impl LinuxPodStudioService {
         {
             let mut s = self.shared.lock().unwrap();
             if s.prev_connected {
-                // Still in the ears: disconnected on purpose, or taken by another device.
-                s.worn.clear();
-                if s.apple && !s.sent_away {
-                    // They sometimes let go of a device when a bud comes out, or when a third one
-                    // comes along: join again if they're worn.
-                    s.worn.extend(dev_mac.map(|mac| (mac, false)));
+                if let Some(mac) = dev_mac {
+                    let why = s.left.remove(&mac);
+                    s.on_left(&mac, why);
                 }
             }
             s.prev_connected = false;
@@ -1940,10 +1995,9 @@ mod tests {
         let mut s = svc.shared.lock().unwrap();
         s.cfg.connect_on_wear = true;
         let joins = |s: &mut SharedState, hosts: u8, in_call: bool| {
-            s.connected_on_wear_ts = 0.0;
-            s.worn.insert(MAC.into(), false);
+            s.returning = Returning::default();
             let ev = BleProximityEvent { left_in_ear: true, in_use: hosts > 0, hosts, in_call, rssi: -60, ..Default::default() };
-            s.just_put_on(MAC, &ev)
+            s.should_connect(MAC, &ev)
         };
         assert!(joins(&mut s, 0, false));
         assert!(!joins(&mut s, 1, false), "it would take them from the phone");
@@ -1977,7 +2031,7 @@ mod tests {
         let near = |hosts, ts| BleProximityEvent { address: MAC.into(), hosts, timestamp: ts, ..Default::default() };
         // Anyone can send one that only looks like theirs.
         s.ble_proximity = Some(near(1, now_ts()));
-        s.worn.insert(MAC.into(), true);
+        s.returning.heard(MAC, true, now_ts());
         s.apple = true;
         assert_eq!(s.wanted_here(), None);
         s.apple = false;
@@ -1990,7 +2044,7 @@ mod tests {
         s.last_genuine = Some(near(1, now_ts() - 3600.0));
         assert_eq!(s.wanted_here(), None, "heard long ago");
         s.last_genuine = Some(near(1, now_ts()));
-        s.worn.insert(MAC.into(), false);
+        s.returning.heard(MAC, false, now_ts());
         assert_eq!(s.wanted_here(), None, "not worn");
     }
 
@@ -2313,24 +2367,80 @@ mod tests {
         assert_eq!(svc.snapshot().aap.case.level, Some(90));
     }
 
-    #[test]
-    fn connects_only_when_put_on_with_nothing_else_using_them() {
-        let (_rt, svc) = service(false);
-        let put_on = |before: Option<bool>, worn: bool, in_use: bool| {
-            let mut s = svc.shared.lock().unwrap();
-            s.worn.clear();
-            s.worn.extend(before.map(|worn| (MAC.to_string(), worn)));
-            s.connected_on_wear_ts = 0.0;
-            let ev = BleProximityEvent { left_in_ear: worn, in_use, rssi: -70, ..Default::default() };
-            s.just_put_on(MAC, &ev)
+    /// What a broadcast from the ears leads to.
+    fn worn(s: &mut SharedState, rssi: i16, hosts: u8, plays: bool) -> bool {
+        let ev = BleProximityEvent {
+            left_in_ear: true, in_use: hosts > 0, hosts, plays, rssi, ..Default::default()
         };
-        assert!(put_on(Some(false), true, false));
-        assert!(!put_on(Some(false), true, true), "a phone has them");
-        assert!(!put_on(None, true, false), "already on when they disconnected");
-        assert!(!put_on(Some(true), true, false));
-        assert!(!put_on(Some(false), false, false));
-        svc.shared.lock().unwrap().cfg.connect_on_wear = false;
-        assert!(!put_on(Some(false), true, false));
+        s.should_connect(MAC, &ev)
+    }
+
+    #[test]
+    fn connects_when_put_on_with_nothing_else_using_them() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        s.on_left(MAC, Some(Left::Gone));
+        assert!(!worn(&mut s, -60, 0, false), "another device took them");
+        assert!(!s.should_connect(MAC, &BleProximityEvent { rssi: -60, ..Default::default() }));
+        assert!(!worn(&mut s, -60, 1, false), "a phone has them");
+        s.cfg.connect_on_wear = false;
+        assert!(!worn(&mut s, -60, 0, false));
+        s.cfg.connect_on_wear = true;
+        assert!(worn(&mut s, -60, 0, false));
+        assert!(!worn(&mut s, -60, 0, false), "already trying");
+    }
+
+    #[test]
+    fn walking_back_in_with_them_on_connects_once_near() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        s.on_left(MAC, Some(Left::Lost));
+        assert!(!worn(&mut s, -92, 0, false), "at the door");
+        assert!(worn(&mut s, -70, 0, false), "at the desk");
+    }
+
+    #[test]
+    fn walking_back_in_leaves_the_phone_its_music() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        s.apple = true;
+        s.on_left(MAC, Some(Left::Lost));
+        assert!(!worn(&mut s, -60, 1, true));
+        assert!(worn(&mut s, -60, 1, false), "the music stopped");
+    }
+
+    #[test]
+    fn disconnected_by_hand_they_stay_away() {
+        for (why, apple) in [(Left::Dismissed, true), (Left::Dismissed, false)] {
+            let (_rt, svc) = service(false);
+            let mut s = svc.shared.lock().unwrap();
+            s.apple = apple;
+            s.on_left(MAC, Some(why));
+            // The change of state comes later, and says nothing about why.
+            s.on_left(MAC, None);
+            assert!(!worn(&mut s, -50, 0, false));
+            assert!(!worn(&mut s, -50, 1, false));
+        }
+    }
+
+    #[test]
+    fn waking_up_brings_them_back() {
+        for order in [[true, false], [false, true]] {
+            let (_rt, svc) = service(true);
+            let mut s = svc.shared.lock().unwrap();
+            s.returning.arrived(MAC);
+            s.on_sleep(true);
+            for wakes in order {
+                if wakes {
+                    s.on_sleep(false);
+                } else {
+                    s.devices[0].connected = false;
+                    s.on_left(MAC, Some(Left::Dismissed));
+                }
+            }
+            assert!(!s.sent_away);
+            assert!(worn(&mut s, -60, 0, false), "{order:?}");
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ use podstudio_core::ble::{
 use podstudio_core::transparency;
 use podstudio_core::{BTDevice, BleProximityEvent, Failure};
 use crate::attention::Listen;
+use crate::returning::Left;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -195,6 +196,8 @@ pub enum BluezSignal {
     /// An adapter was switched on or off, came or went.
     AdapterChanged,
     BleProximity(BleProximityEvent),
+    /// A device disconnected, and why.
+    Left(String, Left),
 }
 
 fn extract_apple_ble_from_mfr(
@@ -656,6 +659,24 @@ async fn adapters(
     }))
 }
 
+/// Tells when the computer is about to sleep (`true`) and when it wakes up.
+pub async fn watch_sleep(mut on_change: impl FnMut(bool)) -> zbus::Result<()> {
+    let conn = Connection::system().await?;
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.login1")?
+        .interface("org.freedesktop.login1.Manager")?
+        .member("PrepareForSleep")?
+        .build();
+    let mut stream = MessageStream::for_match_rule(rule, &conn, None).await?;
+    while let Some(msg) = stream.next().await {
+        if let Ok(asleep) = msg?.body().deserialize::<bool>() {
+            on_change(asleep);
+        }
+    }
+    Ok(())
+}
+
 /// Follows BlueZ's signals: devices that connect, pair or change name, and Apple
 /// broadcasts (`0x004C`), both from devices already known and from new ones.
 pub async fn watch_bluez_signals<F>(mut on_signal: F)
@@ -721,6 +742,13 @@ where
                     continue;
                 };
                 (path.to_string(), props)
+            }
+            "Disconnected" => {
+                if let Ok((reason, _)) = body.deserialize::<(String, String)>() {
+                    let path = header.path().map(|p| p.to_string()).unwrap_or_default();
+                    on_signal(BluezSignal::Left(address_of(&path), Left::from_reason(&reason)));
+                }
+                continue;
             }
             "InterfacesRemoved" => {
                 if let Ok((path, ifaces)) = body.deserialize::<(OwnedObjectPath, Vec<String>)>() {
