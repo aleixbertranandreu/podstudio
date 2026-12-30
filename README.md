@@ -9,8 +9,11 @@
 
 ### Your AirPods and Beats, at home on Linux.
 
-Battery, noise control, and a microphone that doesn't ruin your music.<br>
-A small app that lives in your tray. Free and open source, with no account and no telemetry.
+They move between your computer and your iPhone by themselves, show your heart rate,<br>
+and keep your music in stereo while you talk. Like on a Mac, without the Mac.
+
+Written in Rust. A 7 MB download that opens in under half a second.<br>
+Free and open source, with no account and no telemetry.
 
 [**Try it in your browser**](https://aleixbertranandreu.github.io/podstudio/) &nbsp;·&nbsp; [**Install**](#install) &nbsp;·&nbsp; [What works](#what-works) &nbsp;·&nbsp; [Help out](CONTRIBUTING.md)
 
@@ -21,6 +24,9 @@ A small app that lives in your tray. Free and open source, with no account and n
 <br>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/modes-dark.svg"><img src="docs/readme/modes-light.svg" width="100%" alt="The app switching between Off, Cancellation, Transparency and Adaptive, and what each one does to the sound around you"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/handover-dark.svg"><img src="docs/readme/handover-light.svg" width="49%" alt="The headphones move between the computer and the iPhone, to whichever starts playing"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/heart-dark.svg"><img src="docs/readme/heart-light.svg" width="49%" alt="The heart rate card measuring"></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/mic-dark.svg"><img src="docs/readme/mic-light.svg" width="100%" alt="When the microphone turns on, usual Bluetooth drops to call quality. With PodStudio the music stays in stereo."></picture>
 
@@ -34,14 +40,14 @@ A small app that lives in your tray. Free and open source, with no account and n
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/family-dark.svg"><img src="docs/readme/family-light.svg" width="100%" alt="AirPods, AirPods Pro, AirPods Max and Beats models"></picture>
 
-<sub>26 models. The app only shows what yours can do.</sub>
+<sub>30 models. The app only shows what yours can do.</sub>
 
 </div>
 
 ## Install
 
-Pair your headphones in your Bluetooth settings first. You need a 64-bit PC with BlueZ and
-PipeWire.
+Pair your headphones in your Bluetooth settings first. You need BlueZ and PipeWire, on a
+64-bit PC or ARM.
 
 ```sh
 curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
@@ -123,6 +129,33 @@ If the pop-up only shows after connecting, see [docs/bluetooth.md](docs/bluetoot
 
 ## What works
 
+What a Mac does with your AirPods, and what PodStudio does on Linux:
+
+| On a Mac | On Linux, with PodStudio |
+| --- | --- |
+| Battery of each bud and the case | ✓ Exact, and in your desktop and your bar |
+| Moves to and from your iPhone when you press play | ✓ |
+| Noise Cancellation, Transparency and Adaptive | ✓ |
+| Conversation Awareness and Personalized Volume | ✓ |
+| Pauses when you take one out | ✓ |
+| Press and hold, name, head gestures, loud sounds | ✓ |
+| Transparency tuned for each ear | ✓ |
+| An equalizer | ✓ Five bands |
+| Records without losing the stereo | ✓ |
+| Plays a sound to find a bud | ✓ While connected |
+| Spatial Audio that follows your head | Not yet. It reads the movement, for games |
+| Pauses when you fall asleep | Not yet |
+| Siri, Find My and firmware updates | No |
+
+And your **live heart rate**, a **pop-up** when you open the case and a **command** for your
+bar and your scripts. Some of it needs a model that has it: the app only shows what yours can do.
+
+**How light is it?** Measured on a Fedora laptop: 87 MB of memory in the tray after you log
+in, about 170 MB once you've opened the window and closed it, and 0.5% of one processor core
+with the headphones connected. The window only exists while you use it.
+
+<details><summary>What works on Linux and on Windows</summary>
+
 | | Linux | Windows (beta) |
 | --- | :---: | :---: |
 | Battery for each bud and the case | ✓, exact | ✓, in steps of 10% |
@@ -135,6 +168,9 @@ If the pop-up only shows after connecting, see [docs/bluetooth.md](docs/bluetoot
 | Equalizer | ✓ (WirePlumber 0.5+) | – |
 | Microphone in stereo (AirPods with the H2 chip) | ✓ (needs libfdk-aac) | – |
 | Codec, microphone choice and test | ✓ | – |
+| Move to and from your iPhone | ✓ | – |
+| Heart rate (AirPods Pro 3; not tried on Powerbeats Pro 2) | ✓ | – |
+| Transparency for each ear | ✓ | – |
 | Head tracking, with OpenTrack output | ✓ | – |
 | Connect and disconnect from the app | ✓ | – |
 
@@ -142,6 +178,18 @@ Windows only lets kernel drivers open the channel that noise control needs, and 
 drivers signed by Microsoft. PodStudio doesn't ask you to turn off Secure Boot to get
 around that. There's an [experimental driver](drivers/windows-kmdf/README.md) for
 developers, not connected to the app yet.
+
+</details>
+
+**Sharing with your iPhone:** turn it on in Settings. Both stay connected, and the headphones
+go to whichever starts playing; a call is never interrupted. Headphones only do this between
+Apple devices, so your computer introduces itself as one to everything it connects to over
+Bluetooth. PodStudio asks for your password to change that, and can undo it. You pair your
+headphones with the computer once more, and the iPhone keeps them.
+
+**Heart rate:** it measures only after you press Measure, and takes about six seconds to
+start. Readings stay in the app's memory: they're never saved, and other programs can't ask
+for them. It isn't a medical device.
 
 **Microphone in stereo:** over Bluetooth, using a headset's microphone normally drops
 your music to call quality. AirPods Pro 2 and 3 and AirPods 4 can also send it another way,

@@ -186,6 +186,59 @@ def popup(c):
     return svg("popup", W, H, body + TITLE("Open the case, see the battery", "It slides in, tells you, and leaves."), css, "A battery pop-up slides in when the case opens", c)
 
 
+def handover(c):
+    """The headphones go to whichever starts playing: the computer, the phone and back."""
+    T = 8
+    to_phone, to_pc = 46, 96
+    move = "cubic-bezier(.5,0,.1,1)"
+    swap = lambda name, first, then: (keys(name, "opacity", [(0, first), (to_phone, first), (to_phone + 3, then), (to_pc, then), (to_pc + 3, first), (100, first)])
+                                      + f".{name}{{animation:{name} {T}s linear infinite}}")
+    css = (keys("go", "transform", [(0, "translateX(-30px) rotate(-6deg)"), (to_phone, "translateX(-30px) rotate(-6deg)"), (to_phone + 9, "translateX(30px) rotate(6deg)"),
+                                    (to_pc - 8, "translateX(30px) rotate(6deg)"), (100, "translateX(-30px) rotate(-6deg)")])
+           + f".go{{transform-origin:272px 120px;animation:go {T}s {move} infinite}}" + swap("pc", 1, 0) + swap("ph", 0, 1)
+           + "@keyframes w{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}.w{animation:w .9s ease-in-out infinite}")
+    rnd = random.Random(5)
+
+    def bars(x, cls):
+        return (f'<g class="{cls}" transform="translate({x} 104)" fill="{c["accent"]}">' + "".join(
+            f'<rect class="w" x="{i * 8 - 18}" y="{-(h := 12 + 18 * rnd.random()) / 2:.1f}" width="4" height="{h:.1f}" rx="2" style="animation-delay:{-rnd.random():.2f}s"/>' for i in range(5)) + "</g>")
+
+    line = f'fill="{c["app"]}" stroke="{c["fg3"]}" stroke-width="1.6"'
+    body = (f'<rect x="34" y="66" width="122" height="78" rx="7" {line}/><path d="M22 150h146l-7 9H29Z" {line} stroke-linejoin="round"/>'
+            f'<rect x="376" y="46" width="62" height="118" rx="13" {line}/><rect x="397" y="53" width="20" height="5" rx="2.5" fill="{c["fg3"]}"/>'
+            + bars(95, "pc") + bars(407, "ph")
+            + f'<text class="m s" x="95" y="192" font-size="11.5">Your computer</text><text class="m s" x="407" y="192" font-size="11.5">Your iPhone</text>'
+            + f'<g class="go">{device("airpods_pro-bud", 239, 154, 80)}{device("airpods_pro-bud", 305, 154, 80, flip=True)}</g>')
+    return svg("handover", W, H, body + TITLE("Press play, they follow", "On your computer or your iPhone. Nothing to reconnect."), css,
+               "The headphones move between the computer and the iPhone, to whichever starts playing", c)
+
+
+def heart(c):
+    """The pulse card, measuring."""
+    T, red = 10, "#ff5c7c" if c is THEMES["dark"] else "#d42a55"
+    beat = [68, 69, 71, 70, 72, 76, 81, 88, 93, 96, 95, 92, 90, 85, 80, 77, 74, 73, 71, 72, 70, 69, 71, 70, 72]
+    x = lambda i: 84 + i * 322 / (len(beat) - 1)
+    y = lambda v: 176 - (v - 66) * 1.75
+    path = "M" + "L".join(f"{x(i):.1f} {y(v):.1f}" for i, v in enumerate(beat))
+    shown = [(0, 68), (6, 76), (8, 88), (10, 95), (13, 85), (16, 74), (20, 70)]
+    css = (keys("draw", "transform", [(0, "translateX(-340px)"), (88, "none"), (100, "none")]) + f".draw{{animation:draw {T}s linear infinite}}"
+           + "@keyframes hb{0%,45%,100%{transform:scale(1)}15%{transform:scale(1.18)}}.hb{animation:hb .8s ease-in-out infinite}")
+    numbers = []
+    for k, (i, v) in enumerate(shown):
+        a = i * 88 / (len(beat) - 1)
+        b = shown[k + 1][0] * 88 / (len(beat) - 1) if k + 1 < len(shown) else 100
+        stops = ([(0, 1)] if k == 0 else [(0, 0), (a, 0), (a + .1, 1)]) + [(b, 1)] + ([(b + .1, 0), (100, 0)] if b < 100 else [])
+        css += keys(f"v{k}", "opacity", stops) + f".v{k}{{animation:v{k} {T}s linear infinite}}"
+        numbers.append(f'<text class="b v{k}" x="120" y="81" font-size="30" letter-spacing="-.6" opacity="{int(k == len(shown) - 1)}">{v}</text>')
+    body = (f'<rect x="60" y="34" width="370" height="176" rx="12" fill="{c["app"]}" stroke="{c["edge"]}"/>'
+            f'<path class="hb f" d="M96 82.500c-6-4.600-11-8.700-11-14.100a6 6 0 0 1 11-3.300a6 6 0 0 1 11 3.300c0 5.400-5 9.500-11 14.100Z" fill="{red}"/>'
+            + "".join(numbers) + f'<text class="s" x="163" y="81" font-size="13">bpm</text>'
+            f'<path d="M84 {y(77):.1f}H406" stroke="{c["fill"]}" stroke-width="1.5"/>'
+            f'<clipPath id="d"><rect class="draw" x="76" y="96" width="340" height="100"/></clipPath>'
+            f'<path clip-path="url(#d)" d="{path}" fill="none" stroke="{red}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>')
+    return svg("heart", W, H, body + TITLE("Your heart rate, live", "Measured by your AirPods Pro 3. It never leaves the app."), css, "The heart rate card measuring", c)
+
+
 def ear(c):
     T = 6
     move = "cubic-bezier(.45,0,.15,1)"
@@ -331,7 +384,7 @@ def family(c):
 
 OUT.mkdir(parents=True, exist_ok=True)
 for theme, c in THEMES.items():
-    for f in (modes, mic, popup, ear, equalizer, terminal, family):
+    for f in (modes, mic, handover, heart, popup, ear, equalizer, terminal, family):
         path = OUT / f"{f.__name__}-{theme}.svg"
         path.write_text(f(c))
         print(path.name, path.stat().st_size // 1024, "KB")
