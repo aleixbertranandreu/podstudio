@@ -1034,6 +1034,24 @@ impl LinuxPodStudioService {
         self.reply(ok.then_some(()).ok_or(failure))
     }
 
+    /// Makes other headphones the active ones.
+    fn switch_to(&self, mac: &str) {
+        if self.shared.lock().unwrap().active_mac.eq_ignore_ascii_case(mac) {
+            return;
+        }
+        // Before anything else: what the old ones still report is theirs.
+        self.aap.lock().unwrap().stop();
+        let mut s = self.shared.lock().unwrap();
+        s.active_mac = mac.to_string();
+        s.cfg.preferred_mac = mac.to_string();
+        s.prev_in_ear_count = None;
+        s.prev_connected = false;
+        s.paused_players.clear();
+        s.mic_paused.clear();
+        s.aap_state = AAPState::default();
+        config::save_config(&s.cfg);
+    }
+
     pub async fn execute(&self, cmd: DaemonCommand) -> Value {
         let (dev_opt, audio_now) = {
             let s = self.shared.lock().unwrap();
@@ -1062,19 +1080,7 @@ impl LinuxPodStudioService {
                 self.reply(Ok(()))
             }
             DaemonCommand::SelectDevice { mac } => {
-                let mac = mac.to_ascii_uppercase();
-                {
-                    let mut s = self.shared.lock().unwrap();
-                    s.active_mac = mac.clone();
-                    s.cfg.preferred_mac = mac;
-                    s.prev_in_ear_count = None;
-                    s.prev_connected = false;
-                    s.paused_players.clear();
-                    s.mic_paused.clear();
-                    s.aap_state = AAPState::default();
-                    config::save_config(&s.cfg);
-                }
-                aap().stop();
+                self.switch_to(&mac.to_ascii_uppercase());
                 self.refresh().await;
                 self.reply(Ok(()))
             }
@@ -1089,15 +1095,8 @@ impl LinuxPodStudioService {
                 if let Err(failure) = connected {
                     return self.reply(Err(failure));
                 }
-                {
-                    // The pop-up may connect headphones other than the selected ones.
-                    let mut s = self.shared.lock().unwrap();
-                    if s.active_mac != target {
-                        s.active_mac = target.clone();
-                        s.cfg.preferred_mac = target.clone();
-                        config::save_config(&s.cfg);
-                    }
-                }
+                // The pop-up may connect headphones other than the selected ones.
+                self.switch_to(&target);
                 let _ = tokio::task::spawn_blocking(move || {
                     audio::set_default_sink(&audio::get_audio_status(&target).sink_name)
                 })
@@ -1544,7 +1543,7 @@ mod tests {
     use super::*;
     use podstudio_core::state::{EAR_IN_EAR, EAR_OUT_OF_EAR};
     use podstudio_core::{FormFactor, MODE_ANC, MODE_TRANSPARENCY};
-    use std::os::fd::OwnedFd;
+    use std::os::fd::{AsRawFd, OwnedFd};
 
     const MAC: &str = "AA:BB:CC:DD:EE:03";
 
@@ -1643,6 +1642,41 @@ mod tests {
             within_5s(move || s.aap.lock().unwrap().stop());
         }
         assert!(!svc.snapshot().aap.aap_connected);
+    }
+
+    #[test]
+    fn switching_headphones_keeps_each_ones_battery() {
+        const OTHER: &str = "AA:BB:CC:00:00:02";
+        let (_rt, svc) = service(true);
+        svc.shared.lock().unwrap().devices.push(device(OTHER, false));
+        svc.shared.lock().unwrap().active_mac = MAC.into();
+        let peer = link(&svc);
+        // Left 94, right 95, case 66.
+        let pkt = [
+            4u8, 0, 4, 0, 4, 0, 3, 4, 1, 94, 2, 1, 2, 1, 95, 2, 1, 8, 1, 66, 2, 1,
+        ];
+        let sent = unsafe { libc::send(peer.as_raw_fd(), pkt.as_ptr().cast(), pkt.len(), 0) };
+        assert_eq!(sent, pkt.len() as isize);
+        let s = svc.clone();
+        within_5s(move || {
+            while s.snapshot().aap.case.level != Some(66) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+
+        let s = svc.clone();
+        within_5s(move || s.switch_to(OTHER));
+        let aap = svc.snapshot().aap;
+        assert_eq!([aap.left, aap.right, aap.case].map(|b| b.level), [None; 3]);
+        assert!(!svc.shared.lock().unwrap().cfg.case_battery_cache.contains_key(OTHER));
+
+        let s = svc.clone();
+        within_5s(move || s.switch_to(MAC));
+        let aap = svc.snapshot().aap;
+        assert_eq!(
+            [aap.left, aap.right, aap.case].map(|b| (b.level, b.cached)),
+            [(Some(94), true), (Some(95), true), (Some(66), true)]
+        );
     }
 
     #[test]

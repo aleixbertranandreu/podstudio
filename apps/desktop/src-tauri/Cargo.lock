@@ -2560,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-core"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "aes",
  "serde",
@@ -2570,7 +2570,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-desktop"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "podstudio-core",
  "podstudio-linux",
@@ -2587,7 +2587,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-linux"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "futures-util",
  "libc",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "podstudio-windows"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "podstudio-core",
  "serde",
