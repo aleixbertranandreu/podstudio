@@ -23,6 +23,7 @@ const en = {
   moreSettings: "More settings",
   advanced: "Advanced",
   advancedDetail: "Codec, head tracking and diagnostics",
+  connectToChange: "Connect them to change the dimmed ones.",
   speaking: "You're talking · media volume lowered",
 
   left: "Left",
@@ -229,6 +230,7 @@ const es: Strings = {
   moreSettings: "Más ajustes",
   advanced: "Avanzado",
   advancedDetail: "Códec, seguimiento de la cabeza y diagnóstico",
+  connectToChange: "Conéctalos para cambiar los que salen apagados.",
   speaking: "Estás hablando · volumen reducido",
 
   left: "Izquierdo",
@@ -430,9 +432,10 @@ const ca: Strings = {
   close: "Tanca",
   back: "Enrere",
   settings: "Configuració",
-  moreSettings: "Més ajustos",
+  moreSettings: "Més configuració",
   advanced: "Avançat",
   advancedDetail: "Còdec, seguiment del cap i diagnòstic",
+  connectToChange: "Connecta'ls per canviar els que surten apagats.",
   speaking: "Estàs parlant · volum reduït",
 
   left: "Esquerre",
