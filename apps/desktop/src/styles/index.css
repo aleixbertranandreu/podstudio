@@ -263,6 +263,13 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb {
   0%, 45%, 100% { transform: scale(1); }
   15% { transform: scale(1.18); }
 }
+/* Waiting for the first sure reading takes some six seconds. */
+.heart-seek {
+  animation: heart-seek 1.6s ease-in-out infinite;
+}
+@keyframes heart-seek {
+  50% { opacity: 0.35; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .heart-beat { animation: none; }
+  .heart-beat, .heart-seek { animation: none; }
 }

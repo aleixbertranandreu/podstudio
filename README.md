@@ -123,8 +123,6 @@ If the pop-up only shows after connecting, see [docs/bluetooth.md](docs/bluetoot
 | Equalizer | ✓ (WirePlumber 0.5+) | – |
 | Microphone in stereo (AirPods with the H2 chip) | ✓ (needs libfdk-aac) | – |
 | Codec, microphone choice and test | ✓ | – |
-| Heart rate (AirPods Pro 3; Powerbeats Pro 2 not tried yet) | ✓ | – |
-| Moving between your computer and your iPhone by itself | ✓ | – |
 | Head tracking, with OpenTrack output | ✓ | – |
 | Connect and disconnect from the app | ✓ | – |
 
