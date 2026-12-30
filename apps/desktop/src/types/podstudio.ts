@@ -40,6 +40,7 @@ export interface DeviceCapabilities {
   has_case_battery: boolean;
   single_battery: boolean;
   has_head_tracking: boolean;
+  has_heart_rate: boolean;
   has_head_gestures: boolean;
   has_digital_crown: boolean;
   has_stem_controls: boolean;
@@ -57,6 +58,16 @@ export interface BatteryInfo {
   cached?: boolean;
   /** When a cached level was read, in seconds. */
   seen_ts?: number;
+}
+
+export interface HeartRate {
+  status: "off" | "measuring" | "live" | "not_worn" | "no_reading";
+  bpm: number | null;
+  low: number | null;
+  high: number | null;
+  average: number | null;
+  /** One value every ten seconds, oldest first; null where nothing was measured. */
+  history: (number | null)[];
 }
 
 export interface HeadTrackingImu {
@@ -147,6 +158,7 @@ export interface AAPState {
   crown_direction: CrownDirection;
   custom_transparency: CustomTransparencyConfig;
   imu: HeadTrackingImu;
+  heart: HeartRate;
   speaking_detected: boolean;
   firmware: string;
   model_number: string;

@@ -638,7 +638,7 @@ impl LinuxPodStudioService {
         });
         let dir = config::runtime_dir();
         if fs::create_dir_all(&dir).is_ok() {
-            if let Ok(json_str) = serde_json::to_string(&snap) {
+            if let Ok(json_str) = state_for_disk(&snap) {
                 let target = config::state_file();
                 let tmp = target.with_extension("json.tmp");
                 if fs::write(&tmp, json_str).is_ok() {
@@ -1203,6 +1203,10 @@ impl LinuxPodStudioService {
                 let ok = aap().set_head_tracking(enabled);
                 self.sent(ok)
             }
+            DaemonCommand::SetHeartRate { enabled } => {
+                let ok = aap().set_heart_rate(enabled);
+                self.sent(ok)
+            }
             DaemonCommand::SetOpenTrack { enabled, target } => {
                 if !aap().set_opentrack(enabled, target.as_deref()) {
                     return self.reply(Err(Failure::InvalidValue));
@@ -1560,6 +1564,13 @@ impl LinuxPodStudioService {
     }
 }
 
+/// What other programs may read. The heart rate stays in the app.
+fn state_for_disk(snap: &StateSnapshot) -> serde_json::Result<String> {
+    let mut snap = snap.clone();
+    snap.aap.heart = Default::default();
+    serde_json::to_string(&snap)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1636,6 +1647,16 @@ mod tests {
             timestamp: 100.0,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_heart_rate_never_reaches_the_disk() {
+        let (_rt, svc) = service(true);
+        let mut snap = svc.snapshot();
+        snap.aap.heart.bpm = Some(72);
+        snap.aap.heart.history = vec![Some(72)];
+        let disk: StateSnapshot = serde_json::from_str(&state_for_disk(&snap).unwrap()).unwrap();
+        assert_eq!(disk.aap.heart, Default::default());
     }
 
     #[test]

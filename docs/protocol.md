@@ -13,7 +13,7 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x0004` | Real-time Left / Right / Case / Single battery levels & charging state (with closed-case `status=0x04` caching) |
 | **L2CAP `0x1001`** | `0x0006` | Optical in-ear detection (auto-pause and resume) |
 | **L2CAP `0x1001`** | `0x0009` (`0x0D`, `0x1A`, `0x1B`, `0x1C`, `0x1F`, `0x26`, `0x28`, `0x2E`, `0x34`, `0x36`, `0x38`) | Listening Mode, Cycle Mask, One-Bud ANC, Digital Crown, Chime Volume, Adaptive Volume, Conversation Awareness, Auto-ANC Strength, **Pro 3 Off-Mode Unlock (`0x34`)**, Head Gestures (`0x36`), Loud Sound Reduction (`0x38`), Stem Remapping (`0x16`/`0x17`) |
-| **L2CAP `0x1001`** | `0x0017` | **Live Head-Tracking IMU stream** (Yaw / Pitch / Roll + 6-DOF OpenTrack UDP bridge `127.0.0.1:4242`) |
+| **L2CAP `0x1001`** | `0x0017` | **Live Head-Tracking IMU stream** (Yaw / Pitch / Roll + 6-DOF OpenTrack UDP bridge `127.0.0.1:4242`), and the [heart rate](#heart-rate) |
 | **L2CAP `0x1001`** | `0x001A` | **On-chip device rename** (UTF-8 up to 64 bytes) |
 | **L2CAP `0x1001`** | `0x001D` | Hardware model number (`A3064`), real firmware version, serial & device metadata |
 | **L2CAP `0x1001`** | `0x004B` | Live Conversation Awareness voice activity alerts |
@@ -21,6 +21,29 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x0058` | **Microphone while in stereo** (H2 chip): start, stop, and audio in 30 ms packets |
 | **L2CAP `0x1001`** | `0x0030` / `0x0031` | Ask for the keys to their broadcasts, and the answer |
 | **BLE `0x004C`** | Type `0x07` | Proximity Pairing broadcast (battery, in-ear flags, lid), see [Broadcasts](#broadcasts) |
+
+## Heart rate
+
+AirPods Pro 3 and Powerbeats Pro 2 have a sensor for it. All sensors share opcode `0x17`:
+`04 00 04 00 17 00 00 00 10 00`, the length (`u16`) and a Protocol Buffers message.
+
+| Message | |
+|---|---|
+| Ask for the sensors | `22 00` |
+| The list | One field 5 for each: its number in field 1, and its name. The one to look for is `HeartRateService` |
+| Start or stop | `08 SEQ 10 02 42 0b 08 SENSOR 10 02 1a 05 01`, then microseconds between readings (`u32`): 1000000, or 0 to stop |
+| A reading | Field 7: the sensor in field 1, and 18 bytes in field 3: `01`, beats per minute, how sure (from `80` up is good), a counter and a time |
+
+The first readings after a start are unsure and often far off, so PodStudio drops them.
+Setting `0x30` says whether the headphones may measure at all (1 yes, 2 no).
+
+PodStudio measures only after you press Measure, and stops when you press Stop or they
+disconnect. The last half hour stays in the app's memory: it's never saved, and it's left out
+of the state file and of diagnostics.
+
+These facts come from [autopods](https://github.com/voltcrash/autopods) and
+[Linux Client for AirPods Pro](https://github.com/ozankenangungor/linux-client-for-airpods-pro).
+No code from them is used here.
 
 ## Microphone
 

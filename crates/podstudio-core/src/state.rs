@@ -1,11 +1,15 @@
 //! Shared domain state, configuration, telemetry snapshots, and IPC commands for PodStudio v2.
 
+use crate::heart::HeartRate;
 use crate::models::{ChipFamily, 
     lookup_by_name, lookup_by_product_id_str, AppleModelSpec, DeviceCapabilities, FormFactor,
 };
 use crate::proximity::ProximityKeys;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+/// AirPods Pro 3 and Powerbeats Pro 2.
+const HEART_RATE_MODELS: [u16; 2] = [0x2027, 0x201D];
 
 pub const BAT_STATUS_UNKNOWN: u8 = 0;
 pub const BAT_STATUS_CHARGING: u8 = 1;
@@ -296,6 +300,7 @@ impl BTDevice {
         self.asset_key = spec.asset_key.to_string();
         self.form_factor = spec.form_factor;
         self.capabilities = spec.capabilities;
+        self.capabilities.has_heart_rate = HEART_RATE_MODELS.contains(&spec.product_id);
     }
 
     /// True for AirPods and Beats, including renamed ones. Apple's vendor id
@@ -614,6 +619,8 @@ pub struct AAPState {
     pub crown_direction: CrownDirection,
     pub custom_transparency: CustomTransparencyConfig,
     pub imu: HeadTrackingImu,
+    #[serde(default)]
+    pub heart: HeartRate,
     pub speaking_detected: bool,
     pub firmware: String,
     pub model_number: String,
@@ -649,6 +656,7 @@ impl Default for AAPState {
             crown_direction: CrownDirection::FrontToBack,
             custom_transparency: CustomTransparencyConfig::default(),
             imu: HeadTrackingImu::default(),
+            heart: HeartRate::default(),
             speaking_detected: false,
             firmware: String::new(),
             model_number: String::new(),
@@ -752,6 +760,7 @@ pub enum DaemonCommand {
     SetCrownDirection { direction: CrownDirection },
     RenameDevice { name: String },
     SetHeadTracking { enabled: bool },
+    SetHeartRate { enabled: bool },
     SetOpenTrack { enabled: bool, target: Option<String> },
     SetCustomTransparency { config: CustomTransparencyConfig },
     SetEq { config: EqConfig },
