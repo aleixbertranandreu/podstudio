@@ -40,7 +40,6 @@ pub struct DeviceCapabilities {
     pub single_battery: bool,
     pub has_head_tracking: bool,
     pub has_heart_rate: bool,
-    pub has_head_gestures: bool,
     pub has_digital_crown: bool,
     pub has_stem_controls: bool,
     pub has_double_tap: bool,
@@ -69,7 +68,6 @@ impl DeviceCapabilities {
             single_battery: false,
             has_head_tracking: false,
             has_heart_rate: false,
-            has_head_gestures: false,
             has_digital_crown: false,
             has_stem_controls: false,
             has_double_tap: true,
@@ -92,7 +90,6 @@ impl DeviceCapabilities {
             single_battery: false,
             has_head_tracking: true,
             has_heart_rate: false,
-            has_head_gestures: false,
             has_digital_crown: false,
             has_stem_controls: true,
             has_double_tap: false,
@@ -115,7 +112,6 @@ impl DeviceCapabilities {
             single_battery: false,
             has_head_tracking: true,
             has_heart_rate: false,
-            has_head_gestures: true,
             has_digital_crown: false,
             has_stem_controls: true,
             has_double_tap: false,
@@ -138,7 +134,6 @@ impl DeviceCapabilities {
             single_battery: false,
             has_head_tracking: true,
             has_heart_rate: false,
-            has_head_gestures: false,
             has_digital_crown: false,
             has_stem_controls: true,
             has_double_tap: false,
@@ -161,7 +156,6 @@ impl DeviceCapabilities {
             single_battery: false,
             has_head_tracking: true,
             has_heart_rate: false,
-            has_head_gestures: true,
             has_digital_crown: false,
             has_stem_controls: true,
             has_double_tap: false,
@@ -184,7 +178,6 @@ impl DeviceCapabilities {
             single_battery: true,
             has_head_tracking: true,
             has_heart_rate: false,
-            has_head_gestures: false,
             has_digital_crown: true,
             has_stem_controls: false,
             has_double_tap: false,
@@ -207,7 +200,6 @@ impl DeviceCapabilities {
             single_battery: false,
             has_head_tracking: true,
             has_heart_rate: false,
-            has_head_gestures: false,
             has_digital_crown: false,
             has_stem_controls: true,
             has_double_tap: false,
@@ -230,7 +222,6 @@ impl DeviceCapabilities {
             single_battery: false,
             has_head_tracking: false,
             has_heart_rate: false,
-            has_head_gestures: false,
             has_digital_crown: false,
             has_stem_controls: false,
             has_double_tap: false,
@@ -253,7 +244,6 @@ impl DeviceCapabilities {
             single_battery: true,
             has_head_tracking: true,
             has_heart_rate: false,
-            has_head_gestures: false,
             has_digital_crown: false,
             has_stem_controls: false,
             has_double_tap: false,
@@ -276,7 +266,6 @@ impl DeviceCapabilities {
             single_battery: true,
             has_head_tracking: false,
             has_heart_rate: false,
-            has_head_gestures: false,
             has_digital_crown: false,
             has_stem_controls: false,
             has_double_tap: false,
@@ -360,10 +349,7 @@ pub const APPLE_ECOSYSTEM_CATALOG: &[AppleModelSpec] = &[
         ChipFamily::H2,
         FormFactor::OpenBuds,
         "airpods_open",
-        DeviceCapabilities {
-            has_head_gestures: true,
-            ..DeviceCapabilities::airpods_3_or_4()
-        },
+        DeviceCapabilities::airpods_3_or_4(),
     ),
     spec(
         0x201B,
@@ -708,7 +694,6 @@ mod tests {
         assert_eq!(pro3.ble_model_id, 0x2720);
         assert!(pro3.capabilities.has_adaptive);
         assert!(pro3.capabilities.requires_off_mode_unlock);
-        assert!(pro3.capabilities.has_head_gestures);
         assert_eq!(lookup_by_ble_model_id(0x2720).unwrap().product_id, 0x2027);
     }
 

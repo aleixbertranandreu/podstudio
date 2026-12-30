@@ -42,55 +42,21 @@ pub fn listening_mode_name(mode: u8) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum StemAction {
-    Off = 0,
-    #[default]
-    NoiseControl = 1,
-    Siri = 2,
-    PlayPause = 3,
-    NextTrack = 4,
-    PrevTrack = 5,
-}
-
-impl StemAction {
-    pub fn from_raw(v: u8) -> Self {
-        match v {
-            0 => Self::Off,
-            1 => Self::NoiseControl,
-            2 => Self::Siri,
-            3 => Self::PlayPause,
-            4 => Self::NextTrack,
-            5 => Self::PrevTrack,
-            _ => Self::NoiseControl,
-        }
-    }
-
-    pub fn to_raw(self) -> u8 {
-        self as u8
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CrownDirection {
-    #[default]
-    FrontToBack = 1,
-    BackToFront = 2,
+    /// Reversed.
+    BackToFront = 1,
+    FrontToBack = 2,
 }
 
 impl CrownDirection {
-    pub fn from_raw(v: u8) -> Self {
-        if v == 2 {
-            Self::BackToFront
-        } else {
-            Self::FrontToBack
+    pub fn from_raw(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::BackToFront),
+            2 => Some(Self::FrontToBack),
+            _ => None,
         }
-    }
-
-    pub fn to_raw(self) -> u8 {
-        self as u8
     }
 }
 
@@ -162,13 +128,14 @@ impl Default for EqConfig {
 #[serde(default)]
 pub struct HeadTrackingImu {
     pub enabled: bool,
+    /// Degrees from where the head pointed when it was turned on: to the left, up, leaning left.
     pub yaw_deg: f32,
     pub pitch_deg: f32,
     pub roll_deg: f32,
-    pub accel_x: f32,
-    pub accel_y: f32,
-    pub accel_z: f32,
+    /// How many times it's been measured. None so far if 0.
     pub seq: u32,
+    /// They don't have the sensor, or don't offer it to this computer.
+    pub missing: bool,
     pub opentrack_enabled: bool,
     pub opentrack_target: String,
     pub timestamp: f64,
@@ -199,6 +166,10 @@ pub struct AppConfig {
     pub low_battery_warn: u8,
     #[serde(default)]
     pub case_battery_cache: HashMap<String, CachedBattery>,
+    /// What press and hold switches between, as chosen here for each headphones: they keep it,
+    /// but never say it.
+    #[serde(default)]
+    pub press_modes: HashMap<String, u8>,
     #[serde(default)]
     pub eq: EqConfig,
     #[serde(default = "default_opentrack_target")]
@@ -218,6 +189,9 @@ fn default_opentrack_target() -> String {
     "127.0.0.1:4242".to_string()
 }
 
+/// Cancellation, transparency and adaptive: how they come.
+pub const USUAL_PRESS_MODES: u8 = 0x0E;
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -231,6 +205,7 @@ impl Default for AppConfig {
             theme: default_theme(),
             low_battery_warn: 20,
             case_battery_cache: HashMap::new(),
+            press_modes: HashMap::new(),
             eq: EqConfig::default(),
             opentrack_target: default_opentrack_target(),
         }
@@ -535,6 +510,9 @@ pub struct BleProximityEvent {
     pub hosts: u8,
     #[serde(default)]
     pub in_call: bool,
+    /// One of them is playing music on them.
+    #[serde(default)]
+    pub plays: bool,
     /// Exact levels, still encrypted. See `unlock`.
     #[serde(skip)]
     pub sealed: Option<[u8; 16]>,
@@ -586,20 +564,15 @@ pub struct AAPState {
     pub secondary_ear: u8,
     pub ear_data_received: bool,
     pub listening_mode: Option<u8>,
-    pub listening_mode_configs: u8,
     pub auto_anc_strength: u8,
     pub chime_volume: u8,
     pub conversation_detect: Option<bool>,
     pub adaptive_volume: Option<bool>,
     pub one_bud_anc: Option<bool>,
-    pub loud_sound_reduction: Option<bool>,
-    pub head_gestures: Option<bool>,
     pub mic_mode: Option<u8>,
     /// An app is using the stereo microphone.
     pub mic_in_use: bool,
-    pub stem_left: StemAction,
-    pub stem_right: StemAction,
-    pub crown_direction: CrownDirection,
+    pub crown_direction: Option<CrownDirection>,
     pub imu: HeadTrackingImu,
     #[serde(default)]
     pub heart: HeartRate,
@@ -625,19 +598,14 @@ impl Default for AAPState {
             secondary_ear: EAR_OUT_OF_EAR,
             ear_data_received: false,
             listening_mode: None,
-            listening_mode_configs: 0x0E,
             auto_anc_strength: 50,
             chime_volume: 100,
             conversation_detect: None,
             adaptive_volume: None,
             one_bud_anc: None,
-            loud_sound_reduction: None,
-            head_gestures: None,
             mic_mode: None,
             mic_in_use: false,
-            stem_left: StemAction::NoiseControl,
-            stem_right: StemAction::NoiseControl,
-            crown_direction: CrownDirection::FrontToBack,
+            crown_direction: None,
             imu: HeadTrackingImu::default(),
             heart: HeartRate::default(),
             sharing: Sharing::default(),
@@ -707,7 +675,7 @@ pub struct PlatformFeatures {
     pub beta: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StateSnapshot {
     pub timestamp: f64,
     pub platform: String,
@@ -735,16 +703,17 @@ pub enum DaemonCommand {
     Disconnect { mac: Option<String> },
     SetMode { mode: u8 },
     CycleMode,
-    SetModeConfigs { mask: u8 },
+    /// What press and hold switches between.
+    SetPressModes { mask: u8 },
     SetAdaptiveStrength { value: u8 },
     SetChimeVolume { value: u8 },
     SetConversation { enabled: bool },
     SetAdaptiveVolume { enabled: bool },
     SetOneBudAnc { enabled: bool },
-    SetLoudSoundReduction { enabled: bool },
-    SetHeadGestures { enabled: bool },
+    /// Answers with the setting, if the headphones have it.
+    GetLoudSounds,
+    SetLoudSounds { enabled: bool },
     SetMicMode { mode: u8 },
-    SetStemAction { side: String, stem_action: StemAction },
     SetCrownDirection { direction: CrownDirection },
     RenameDevice { name: String },
     SetHeadTracking { enabled: bool },
@@ -756,7 +725,6 @@ pub enum DaemonCommand {
     GetTransparency,
     SetTransparency { config: Transparency },
     SetEq { config: EqConfig },
-    PlayFindMyChime { side: String },
     SetAutoPause { enabled: bool },
     SetPauseOnMic { enabled: bool },
     SetNotifications { enabled: bool },

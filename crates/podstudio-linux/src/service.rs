@@ -7,6 +7,7 @@
 use crate::att;
 use crate::away::{self, Away};
 use crate::attention::{Attention, Listen};
+use crate::returning::{Left, Returning};
 use crate::audio;
 use crate::bluez::{self, BluezSignal, Scanner};
 use crate::config;
@@ -15,13 +16,14 @@ use crate::keys::{self, Keyring};
 use crate::l2cap::{L2capAapClient, PacketLog};
 use crate::mic;
 use crate::mpris;
+use crate::panels;
 use crate::system_battery;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::sharing::Activity;
 use podstudio_core::transparency::Transparency;
 use podstudio_core::{
     AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo, BleProximityEvent, CachedBattery,
-    DaemonCommand, DriverStatus, Failure, Lang, PlatformFeatures, ProximityKeys, Reading,
+    DaemonCommand, DriverStatus, Failure, Lang, Panel, PlatformFeatures, ProximityKeys, Reading,
     StateSnapshot,
 };
 use serde::{Deserialize, Serialize};
@@ -57,6 +59,8 @@ pub enum PodStudioEvent {
     OpenLidPopup(BleProximityEvent),
     MicTest(MicTestProgress),
     TogglePopover,
+    /// A desktop panel shows the headphones, so the tray icon would repeat it.
+    PanelInUse(bool),
 }
 
 /// Weakest signal (dBm) to connect when they're put on. The head gets in the way, so it's
@@ -88,10 +92,14 @@ struct SharedState {
     /// Whether broadcasts can be heard, and if not, whether that can be fixed from here.
     low_energy: bool,
     can_enable_low_energy: bool,
-    /// Per device, whether its last broadcast since disconnecting said it was in the ears.
-    worn: HashMap<String, bool>,
+    returning: Returning,
+    /// Why each device disconnected, until it's dealt with.
+    left: HashMap<String, Left>,
+    /// The headphones that were here when the computer went to sleep, and until when a
+    /// disconnection is due to that.
+    slept_with: Option<String>,
+    sleep_until: f64,
     attention: Attention,
-    connected_on_wear_ts: f64,
     /// This computer says it's made by Apple, so the headphones can be shared.
     apple: bool,
     can_change_settings: bool,
@@ -101,6 +109,10 @@ struct SharedState {
     last_genuine: Option<BleProximityEvent>,
     /// Something plays on this computer, wherever it sounds.
     playing: bool,
+    /// The last players that sounded on them, and when they did.
+    sounded: (Vec<String>, f64),
+    /// What went quiet because they went out of reach, and when.
+    interrupted: Option<(Vec<String>, f64)>,
     /// Last stereo profile per card, to return to after using the microphone.
     last_a2dp: HashMap<String, String>,
     /// The computer microphone in use before switching to the headphones'.
@@ -117,6 +129,13 @@ struct SharedState {
     popup_due_until: f64,
     seen_disconnected: bool,
 }
+
+/// The system takes about this long to pause what sounded on headphones that disappear.
+const SETTLES: f64 = 4.0;
+/// Coming back later than this, the music is no longer what the user was at.
+const BRIEF_ABSENCE: f64 = 300.0;
+/// A connection that lasts this long is no longer at the edge of their reach.
+const HOLDS: f64 = 30.0;
 
 impl SharedState {
     /// Keeps the case level for next time. Writes to disk only when it moves, or now and
@@ -178,22 +197,51 @@ impl SharedState {
             .map(|d| (d.clone(), false))
     }
 
-    /// Whether they were just put on, near this computer and with nothing else using them.
-    fn just_put_on(&mut self, mac: &str, ev: &BleProximityEvent) -> bool {
-        let before = self.worn.insert(mac.to_string(), ev.is_worn());
+    /// Whether to connect them now: they were put on, or are back with their owner, near this
+    /// computer and with nothing else using them.
+    fn should_connect(&mut self, mac: &str, ev: &BleProximityEvent) -> bool {
         let now = now_ts();
-        let due = before == Some(false)
-            && ev.is_worn()
-            // Joining while something plays here would take them from the other device.
-            && (!ev.in_use || (self.apple && !self.sent_away && !self.playing && has_room(ev)))
+        let due = self.returning.heard(mac, ev.is_worn(), now)
+            // Joining while something plays here would take them from the other device, and
+            // while it plays there, there's no hurry.
+            && (!ev.in_use
+                || (self.apple && !self.sent_away && !self.playing && !ev.plays && has_room(ev)))
             && ev.rssi >= WEAR_MIN_RSSI
             && self.cfg.connect_on_wear
-            && now - self.connected_on_wear_ts > 20.0
             && !self.devices.iter().any(|d| d.connected);
         if due {
-            self.connected_on_wear_ts = now;
+            self.returning.tried(mac, now);
         }
         due
+    }
+
+    /// They disconnected: whether to bring them back when they're near, or only once they've
+    /// been taken off.
+    fn on_left(&mut self, mac: &str, why: Option<Left>) {
+        let asleep = now_ts() < self.sleep_until;
+        if why == Some(Left::Dismissed) && !asleep {
+            self.sent_away = true;
+        }
+        // Shared ones sometimes let go of a device when a bud comes out, or when a third one
+        // comes along. Otherwise, another device took them.
+        let expected = !self.sent_away && (asleep || why == Some(Left::Lost) || self.apple);
+        self.returning.left(mac, expected);
+    }
+
+    /// The computer is going to sleep, or just woke up.
+    fn on_sleep(&mut self, asleep: bool) {
+        if asleep {
+            self.slept_with = self.devices.iter().find(|d| d.connected).map(|d| d.mac.clone());
+            self.sleep_until = f64::MAX;
+        } else {
+            // It may take a while to notice that they're gone.
+            self.sleep_until = now_ts() + 30.0;
+            if let Some(mac) = self.slept_with.take() {
+                if !self.devices.iter().any(|d| d.connected) {
+                    self.returning.left(&mac, true);
+                }
+            }
+        }
     }
 
     /// The headphones to bring here when something starts playing: shared ones, being worn,
@@ -203,13 +251,65 @@ impl SharedState {
         let mac = ev.address.clone();
         let due = self.apple
             && !self.devices.iter().any(|d| d.connected)
-            && self.worn.get(&mac) == Some(&true)
+            && self.returning.is_worn(&mac)
             && has_room(ev)
             && now_ts() - ev.timestamp < 600.0;
         due.then(|| {
-            self.connected_on_wear_ts = now_ts();
+            self.returning.tried(&mac, now_ts());
             mac
         })
+    }
+
+    /// Who plays here now.
+    fn on_players(&mut self, players: &[String], now: f64) {
+        if self.playing && (players.is_empty() || !self.audio.is_default_sink) {
+            self.sounded.1 = self.sounded.1.min(now);
+        }
+        self.playing = !players.is_empty();
+        if !self.playing {
+            return;
+        }
+        if self.audio.is_default_sink {
+            self.sounded = (players.to_vec(), f64::MAX);
+        } else if self.interrupted.as_ref().is_some_and(|(_, at)| now - at > SETTLES) {
+            // It went on without them, or the user started something else.
+            self.interrupted = None;
+        }
+    }
+
+    /// They went out of reach: what was sounding on them goes on when they're back.
+    fn on_lost_sound(&mut self, now: f64) {
+        let (players, last) = std::mem::take(&mut self.sounded);
+        if self.cfg.auto_pause && now - last < SETTLES {
+            self.interrupted = Some((players, now));
+        }
+    }
+
+    /// Whether they were last heard from far away. Bluetooth joins them again as soon as it
+    /// can, which is often still at the edge.
+    fn is_far(&self, now: f64) -> bool {
+        self.ble_proximity.as_ref().is_some_and(|ev| {
+            ev.address.eq_ignore_ascii_case(&self.active_mac)
+                && ev.rssi < WEAR_MIN_RSSI
+                && now - ev.timestamp < HOLDS
+        })
+    }
+
+    /// What to play again, once they're back on, near, and nobody else has them.
+    fn take_interrupted(&mut self, now: f64) -> Vec<String> {
+        let Some((_, at)) = &self.interrupted else { return Vec::new() };
+        let st = &self.aap_state;
+        // Another device having them means that the user went on with that one.
+        let taken = st.sharing.busy || st.sharing.elsewhere;
+        if now - at > BRIEF_ABSENCE || taken || (self.playing && now - at > SETTLES) {
+            self.interrupted = None;
+            return Vec::new();
+        }
+        let on = self.audio.is_default_sink && st.ear_data_received && st.in_ear_count() > 0;
+        if !on || self.playing || self.is_far(now) {
+            return Vec::new();
+        }
+        self.interrupted.take().map(|(players, _)| players).unwrap_or_default()
     }
 
     fn set_audio(&mut self, audio: AudioStatus) {
@@ -307,13 +407,15 @@ pub struct LinuxPodStudioService {
     scanner_stale: AtomicBool,
     /// The headphones did something: no need to wait for the next turn.
     look_closely: tokio::sync::Notify,
-    transparency_lock: tokio::sync::Mutex<()>,
+    att_lock: tokio::sync::Mutex<()>,
     /// Something may have started or stopped playing here.
     playing_changed: tokio::sync::Notify,
     /// Whose turn it is may have changed. The other end is for `mind_output`.
     turn_changed: mpsc::Sender<()>,
     turns: Mutex<Option<mpsc::Receiver<()>>>,
     events: broadcast::Sender<PodStudioEvent>,
+    /// What desktop panels show, as JSON.
+    panel: watch::Sender<String>,
     system_battery: watch::Sender<system_battery::Level>,
     stop: Arc<AtomicBool>,
     rt_handle: tokio::runtime::Handle,
@@ -465,14 +567,18 @@ impl LinuxPodStudioService {
             keys: keys::load(),
             low_energy: true,
             can_enable_low_energy: false,
-            worn: HashMap::new(),
+            returning: Returning::default(),
+            left: HashMap::new(),
+            slept_with: None,
+            sleep_until: 0.0,
             attention: Attention::default(),
-            connected_on_wear_ts: 0.0,
             apple: false,
             can_change_settings: false,
             sent_away: false,
             last_genuine: None,
             playing: false,
+            sounded: Default::default(),
+            interrupted: None,
             last_a2dp: HashMap::new(),
             last_mic: None,
             pending_mic: None,
@@ -497,11 +603,12 @@ impl LinuxPodStudioService {
             connecting: AtomicBool::new(false),
             scanner_stale: AtomicBool::new(false),
             look_closely: tokio::sync::Notify::new(),
-            transparency_lock: Default::default(),
+            att_lock: Default::default(),
             playing_changed: tokio::sync::Notify::new(),
             turn_changed,
             turns: Mutex::new(Some(turns)),
             events,
+            panel: watch::Sender::new(String::new()),
             system_battery: watch::Sender::new(None),
             stop: Arc::new(AtomicBool::new(false)),
             rt_handle,
@@ -532,10 +639,30 @@ impl LinuxPodStudioService {
                 BluezSignal::BleProximity(ev) => {
                     svc_inner.on_ble_proximity(ev);
                 }
+                // It comes before the change of state or after it.
+                BluezSignal::Left(mac, why) => {
+                    let mut s = svc_inner.shared.lock().unwrap();
+                    if s.devices.iter().any(|d| d.mac == mac) {
+                        s.on_left(&mac, Some(why));
+                        s.left.insert(mac, why);
+                    }
+                }
             })
             .await;
         });
 
+        let svc_sleep = svc.clone();
+        rt_handle.spawn(async move {
+            let _ = bluez::watch_sleep(|asleep| {
+                svc_sleep.shared.lock().unwrap().on_sleep(asleep);
+                if !asleep {
+                    svc_sleep.scanner_stale.store(true, Ordering::Relaxed);
+                }
+            })
+            .await;
+        });
+
+        rt_handle.spawn(panels::serve(Arc::downgrade(&svc)));
         rt_handle.spawn(system_battery::share(svc.system_battery.subscribe()));
 
         // Low-frequency audio-status heartbeat (keeps volume/sink synced if user adjusts OS mixer)
@@ -551,6 +678,10 @@ impl LinuxPodStudioService {
                     break;
                 }
                 ticks = ticks.wrapping_add(1);
+                let players = svc_hb.shared.lock().unwrap().take_interrupted(now_ts());
+                if !players.is_empty() {
+                    mpris::resume_players(&players).await;
+                }
                 waiting = if svc_hb.awaits_audio() { waiting.saturating_add(1) } else { 0 };
                 if ticks.is_multiple_of(4) || (1..15).contains(&waiting) {
                     svc_hb.refresh_audio_only().await;
@@ -611,10 +742,11 @@ impl LinuxPodStudioService {
     /// Tells the headphones what this computer does, or goes and gets them if something just
     /// started playing. Returns whether something plays.
     async fn share_activity(self: &Arc<Self>, before: bool) -> bool {
-        let playing = !mpris::get_playing_players().await.is_empty();
+        let players = mpris::get_playing_players().await;
+        let playing = !players.is_empty();
         let (activity, bring) = {
             let mut s = self.shared.lock().unwrap();
-            s.playing = playing;
+            s.on_players(&players, now_ts());
             let activity = if s.aap_state.mic_in_use {
                 Activity::CALL
             } else if playing && s.audio.is_default_sink {
@@ -792,6 +924,7 @@ impl LinuxPodStudioService {
             *now = level;
             changed
         });
+        self.publish_panel(&snap);
         let dir = config::runtime_dir();
         if fs::create_dir_all(&dir).is_ok() {
             let mut state = json!(snap);
@@ -808,6 +941,34 @@ impl LinuxPodStudioService {
         let _ = self
             .events
             .send(PodStudioEvent::StateUpdated(Box::new(snap)));
+    }
+
+    fn publish_panel(&self, snap: &StateSnapshot) {
+        let panel = json!(Panel::new(snap, Lang::system())).to_string();
+        self.panel.send_if_modified(|now| {
+            let changed = *now != panel;
+            if changed {
+                *now = panel;
+            }
+            changed
+        });
+    }
+
+    /// What desktop panels show, and every change to it.
+    pub fn watch_panel(&self) -> watch::Receiver<String> {
+        if self.panel.borrow().is_empty() {
+            self.publish_panel(&self.snapshot());
+        }
+        self.panel.subscribe()
+    }
+
+    /// Opens or hides the window.
+    pub fn toggle_window(&self) {
+        let _ = self.events.send(PodStudioEvent::TogglePopover);
+    }
+
+    pub(crate) fn set_panel_in_use(&self, in_use: bool) {
+        let _ = self.events.send(PodStudioEvent::PanelInUse(in_use));
     }
 
     /// Shows the battery pop-up on request.
@@ -864,7 +1025,7 @@ impl LinuxPodStudioService {
                 // ear flags. At most it connects the user's own headphones, when they're near
                 // and idle, so a known address and a block that opens are enough.
                 let genuine = proven && (exact[0] || exact[1]);
-                connect = genuine && s.just_put_on(&dev.mac, &ev);
+                connect = genuine && s.should_connect(&dev.mac, &ev);
                 if genuine {
                     let address = dev.mac.clone();
                     s.last_genuine = Some(BleProximityEvent { address, ..ev.clone() });
@@ -1079,6 +1240,7 @@ impl LinuxPodStudioService {
             Self::pick_device(&s.devices, &s.active_mac).cloned()
         };
 
+        let active = dev_opt.as_ref().map(|d| d.mac.clone());
         if let Some(dev) = dev_opt {
             if dev.connected {
                 let mac_clone = dev.mac.clone();
@@ -1090,6 +1252,8 @@ impl LinuxPodStudioService {
                     let newly = !s.prev_connected;
                     s.prev_connected = true;
                     s.sent_away = false;
+                    s.returning.arrived(&dev.mac);
+                    s.left.remove(&dev.mac);
                     if newly {
                         s.warned_low_bat = false;
                         let now = now_ts();
@@ -1127,7 +1291,7 @@ impl LinuxPodStudioService {
         }
 
         // Disconnected
-        let dev_mac = self.aap.lock().unwrap().mac().map(str::to_string);
+        let dev_mac = self.aap.lock().unwrap().mac().map(str::to_string).or(active);
         {
             let mut aap = self.aap.lock().unwrap();
             if aap.mac().is_some() {
@@ -1140,12 +1304,12 @@ impl LinuxPodStudioService {
         {
             let mut s = self.shared.lock().unwrap();
             if s.prev_connected {
-                // Still in the ears: disconnected on purpose, or taken by another device.
-                s.worn.clear();
-                if s.apple && !s.sent_away {
-                    // They sometimes let go of a device when a bud comes out, or when a third one
-                    // comes along: join again if they're worn.
-                    s.worn.extend(dev_mac.map(|mac| (mac, false)));
+                if let Some(mac) = dev_mac {
+                    let why = s.left.remove(&mac);
+                    if why == Some(Left::Lost) {
+                        s.on_lost_sound(now_ts());
+                    }
+                    s.on_left(&mac, why);
                 }
             }
             s.prev_connected = false;
@@ -1253,23 +1417,41 @@ impl LinuxPodStudioService {
         self.reply(ok.then_some(()).ok_or(Failure::NotReady))
     }
 
+    /// The headphones to talk to about the settings that AAP doesn't carry.
+    fn for_own_settings(&self, dev: Option<BTDevice>) -> Result<BTDevice, Failure> {
+        let dev = dev.filter(|d| d.connected).ok_or(Failure::NoDevice)?;
+        let s = self.shared.lock().unwrap();
+        let ready = s.apple && !lacks_output(&s.audio) && !lacks_stereo(&s.audio);
+        ready.then_some(dev).ok_or(Failure::NotReady)
+    }
+
     async fn transparency(&self, dev: Option<BTDevice>, new: Option<Transparency>) -> Value {
-        let Some(dev) = dev.filter(|d| d.connected) else {
-            return self.reply(Err(Failure::NoDevice));
+        let dev = match self.for_own_settings(dev) {
+            Ok(dev) => dev,
+            Err(failure) => return self.reply(Err(failure)),
         };
-        let ready = {
-            let s = self.shared.lock().unwrap();
-            s.apple && !lacks_output(&s.audio) && !lacks_stereo(&s.audio)
-        };
-        if !ready {
-            return self.reply(Err(Failure::NotReady));
-        }
         // One at a time: there's a single channel for this.
-        let _turn = self.transparency_lock.lock().await;
+        let _turn = self.att_lock.lock().await;
         match att::transparency(&dev.mac, new).await {
             Ok(now) => {
                 let mut out = self.reply(Ok(()));
                 out["transparency"] = json!(now);
+                out
+            }
+            Err(failure) => self.reply(Err(failure)),
+        }
+    }
+
+    async fn loud_sounds(&self, dev: Option<BTDevice>, new: Option<bool>) -> Value {
+        let dev = match self.for_own_settings(dev) {
+            Ok(dev) => dev,
+            Err(failure) => return self.reply(Err(failure)),
+        };
+        let _turn = self.att_lock.lock().await;
+        match att::loud_sounds(&dev.mac, new).await {
+            Ok(now) => {
+                let mut out = self.reply(Ok(()));
+                out["loud_sounds"] = json!(now);
                 out
             }
             Err(failure) => self.reply(Err(failure)),
@@ -1374,7 +1556,11 @@ impl LinuxPodStudioService {
                 self.sent(ok)
             }
             DaemonCommand::CycleMode => {
-                let next = aap().cycle_listening_mode();
+                let mask = dev_opt
+                    .as_ref()
+                    .and_then(|d| self.shared.lock().unwrap().cfg.press_modes.get(&d.mac).copied())
+                    .unwrap_or(podstudio_core::state::USUAL_PRESS_MODES);
+                let next = aap().cycle_listening_mode(mask);
                 if let (Some(mode), Some(dev)) = (next, dev_opt) {
                     if self.shared.lock().unwrap().cfg.notifications {
                         self.rt_handle.spawn(async move {
@@ -1386,9 +1572,20 @@ impl LinuxPodStudioService {
                 out["mode"] = json!(next);
                 out
             }
-            DaemonCommand::SetModeConfigs { mask } => {
-                let ok = aap().set_listening_mode_configs(mask);
-                self.sent(ok)
+            DaemonCommand::SetPressModes { mask } => {
+                let mask = mask & 0x0F;
+                if mask.count_ones() < 2 {
+                    return self.reply(Err(Failure::InvalidValue));
+                }
+                let Some(dev) = dev_opt else {
+                    return self.reply(Err(Failure::NoDevice));
+                };
+                if !aap().set_press_modes(mask) {
+                    return self.sent(false);
+                }
+                self.update_config(|cfg| {
+                    cfg.press_modes.insert(dev.mac, mask);
+                })
             }
             DaemonCommand::SetAdaptiveStrength { value } => {
                 let ok = aap().set_auto_anc_strength(value);
@@ -1410,20 +1607,12 @@ impl LinuxPodStudioService {
                 let ok = aap().set_one_bud_anc(enabled);
                 self.sent(ok)
             }
-            DaemonCommand::SetLoudSoundReduction { enabled } => {
-                let ok = aap().set_loud_sound_reduction(enabled);
-                self.sent(ok)
-            }
-            DaemonCommand::SetHeadGestures { enabled } => {
-                let ok = aap().set_head_gestures(enabled);
-                self.sent(ok)
+            DaemonCommand::GetLoudSounds => self.loud_sounds(dev_opt, None).await,
+            DaemonCommand::SetLoudSounds { enabled } => {
+                self.loud_sounds(dev_opt, Some(enabled)).await
             }
             DaemonCommand::SetMicMode { mode } => {
                 let ok = aap().set_mic_mode(mode);
-                self.sent(ok)
-            }
-            DaemonCommand::SetStemAction { side, stem_action } => {
-                let ok = aap().set_stem_action(&side, stem_action);
                 self.sent(ok)
             }
             DaemonCommand::SetCrownDirection { direction } => {
@@ -1487,10 +1676,6 @@ impl LinuxPodStudioService {
             DaemonCommand::GetTransparency => self.transparency(dev_opt, None).await,
             DaemonCommand::SetTransparency { config } => {
                 self.transparency(dev_opt, Some(config)).await
-            }
-            DaemonCommand::PlayFindMyChime { side } => {
-                let ok = aap().play_find_my_chime(&side);
-                self.sent(ok)
             }
             DaemonCommand::SetEq { config: eq } => {
                 if eq.enabled && !eq::is_available() {
@@ -1831,6 +2016,20 @@ impl LinuxPodStudioService {
                         if reader.read_line(&mut line).await.is_err() || line.trim().is_empty() {
                             return;
                         }
+                        if line.contains("\"watch\"") {
+                            let mut panel = me.watch_panel();
+                            loop {
+                                let now = panel.borrow_and_update().clone();
+                                if w.write_all(format!("{now}\n").as_bytes()).await.is_err() {
+                                    return;
+                                }
+                                tokio::select! {
+                                    changed = panel.changed() => if changed.is_err() { return },
+                                    // Nothing else is expected: it closed.
+                                    _ = reader.read_line(&mut line) => return,
+                                }
+                            }
+                        }
                         let resp = me.answer(line.trim()).await;
                         let _ = w.write_all(format!("{resp}\n").as_bytes()).await;
                     });
@@ -1940,10 +2139,9 @@ mod tests {
         let mut s = svc.shared.lock().unwrap();
         s.cfg.connect_on_wear = true;
         let joins = |s: &mut SharedState, hosts: u8, in_call: bool| {
-            s.connected_on_wear_ts = 0.0;
-            s.worn.insert(MAC.into(), false);
+            s.returning = Returning::default();
             let ev = BleProximityEvent { left_in_ear: true, in_use: hosts > 0, hosts, in_call, rssi: -60, ..Default::default() };
-            s.just_put_on(MAC, &ev)
+            s.should_connect(MAC, &ev)
         };
         assert!(joins(&mut s, 0, false));
         assert!(!joins(&mut s, 1, false), "it would take them from the phone");
@@ -1977,7 +2175,7 @@ mod tests {
         let near = |hosts, ts| BleProximityEvent { address: MAC.into(), hosts, timestamp: ts, ..Default::default() };
         // Anyone can send one that only looks like theirs.
         s.ble_proximity = Some(near(1, now_ts()));
-        s.worn.insert(MAC.into(), true);
+        s.returning.heard(MAC, true, now_ts());
         s.apple = true;
         assert_eq!(s.wanted_here(), None);
         s.apple = false;
@@ -1990,7 +2188,7 @@ mod tests {
         s.last_genuine = Some(near(1, now_ts() - 3600.0));
         assert_eq!(s.wanted_here(), None, "heard long ago");
         s.last_genuine = Some(near(1, now_ts()));
-        s.worn.insert(MAC.into(), false);
+        s.returning.heard(MAC, false, now_ts());
         assert_eq!(s.wanted_here(), None, "not worn");
     }
 
@@ -2313,24 +2511,178 @@ mod tests {
         assert_eq!(svc.snapshot().aap.case.level, Some(90));
     }
 
-    #[test]
-    fn connects_only_when_put_on_with_nothing_else_using_them() {
-        let (_rt, svc) = service(false);
-        let put_on = |before: Option<bool>, worn: bool, in_use: bool| {
-            let mut s = svc.shared.lock().unwrap();
-            s.worn.clear();
-            s.worn.extend(before.map(|worn| (MAC.to_string(), worn)));
-            s.connected_on_wear_ts = 0.0;
-            let ev = BleProximityEvent { left_in_ear: worn, in_use, rssi: -70, ..Default::default() };
-            s.just_put_on(MAC, &ev)
+    /// What a broadcast from the ears leads to.
+    fn worn(s: &mut SharedState, rssi: i16, hosts: u8, plays: bool) -> bool {
+        let ev = BleProximityEvent {
+            left_in_ear: true, in_use: hosts > 0, hosts, plays, rssi, ..Default::default()
         };
-        assert!(put_on(Some(false), true, false));
-        assert!(!put_on(Some(false), true, true), "a phone has them");
-        assert!(!put_on(None, true, false), "already on when they disconnected");
-        assert!(!put_on(Some(true), true, false));
-        assert!(!put_on(Some(false), false, false));
-        svc.shared.lock().unwrap().cfg.connect_on_wear = false;
-        assert!(!put_on(Some(false), true, false));
+        s.should_connect(MAC, &ev)
+    }
+
+    #[test]
+    fn connects_when_put_on_with_nothing_else_using_them() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        s.on_left(MAC, Some(Left::Gone));
+        assert!(!worn(&mut s, -60, 0, false), "another device took them");
+        assert!(!s.should_connect(MAC, &BleProximityEvent { rssi: -60, ..Default::default() }));
+        assert!(!worn(&mut s, -60, 1, false), "a phone has them");
+        s.cfg.connect_on_wear = false;
+        assert!(!worn(&mut s, -60, 0, false));
+        s.cfg.connect_on_wear = true;
+        assert!(worn(&mut s, -60, 0, false));
+        assert!(!worn(&mut s, -60, 0, false), "already trying");
+    }
+
+    #[test]
+    fn walking_back_in_with_them_on_connects_once_near() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        s.on_left(MAC, Some(Left::Lost));
+        assert!(!worn(&mut s, -92, 0, false), "at the door");
+        assert!(worn(&mut s, -70, 0, false), "at the desk");
+    }
+
+    #[test]
+    fn walking_back_in_leaves_the_phone_its_music() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        s.apple = true;
+        s.on_left(MAC, Some(Left::Lost));
+        assert!(!worn(&mut s, -60, 1, true));
+        assert!(worn(&mut s, -60, 1, false), "the music stopped");
+    }
+
+    /// Music on them, until they go out of reach and the system pauses it.
+    fn walked_away(s: &mut SharedState, at: f64) {
+        s.audio.is_default_sink = true;
+        s.on_players(&["spotify".into()], at - 60.0);
+        s.on_lost_sound(at);
+        s.audio = AudioStatus::default();
+        s.on_players(&[], at + 0.5);
+    }
+
+    fn back_on(s: &mut SharedState) {
+        s.audio.is_default_sink = true;
+        s.aap_state.ear_data_received = true;
+        s.aap_state.primary_ear = podstudio_core::state::EAR_IN_EAR;
+    }
+
+    #[test]
+    fn music_cut_by_walking_away_goes_on_when_back() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        walked_away(&mut s, 1000.0);
+        assert!(s.take_interrupted(1001.0).is_empty(), "not on the speakers");
+        back_on(&mut s);
+        assert_eq!(s.take_interrupted(1120.0), ["spotify"]);
+        assert!(s.take_interrupted(1121.0).is_empty(), "once");
+
+        walked_away(&mut s, 2000.0);
+        back_on(&mut s);
+        assert!(s.take_interrupted(2400.0).is_empty(), "too long ago");
+
+        walked_away(&mut s, 3000.0);
+        back_on(&mut s);
+        s.aap_state.sharing.busy = true;
+        assert!(s.take_interrupted(3060.0).is_empty(), "the phone plays on them");
+        s.aap_state.sharing.busy = false;
+        assert!(s.take_interrupted(3070.0).is_empty(), "and it isn't kept for later");
+    }
+
+    #[test]
+    fn coming_back_does_not_take_them_from_the_phone() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        walked_away(&mut s, 1000.0);
+        back_on(&mut s);
+        s.aap_state.sharing.elsewhere = true;
+        assert!(s.take_interrupted(1030.0).is_empty(), "used with the phone meanwhile");
+        s.aap_state.sharing.elsewhere = false;
+        assert!(s.take_interrupted(1031.0).is_empty(), "and it isn't kept for later");
+    }
+
+    #[test]
+    fn nothing_goes_on_at_the_edge_of_their_reach() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        s.active_mac = MAC.into();
+        let heard = |rssi, timestamp| {
+            Some(BleProximityEvent { address: MAC.into(), rssi, timestamp, ..Default::default() })
+        };
+        walked_away(&mut s, 1000.0);
+        back_on(&mut s);
+        s.ble_proximity = heard(-84, 1003.0);
+        assert!(s.take_interrupted(1004.0).is_empty());
+        s.ble_proximity = heard(-60, 1015.0);
+        assert_eq!(s.take_interrupted(1016.0), ["spotify"], "closer");
+
+        walked_away(&mut s, 2000.0);
+        back_on(&mut s);
+        s.ble_proximity = heard(-84, 2003.0);
+        assert!(s.take_interrupted(2032.0).is_empty());
+        assert_eq!(s.take_interrupted(2034.0), ["spotify"], "it holds");
+    }
+
+    #[test]
+    fn nothing_starts_that_was_not_cut() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        // Paused by the user a while before.
+        s.audio.is_default_sink = true;
+        s.on_players(&["spotify".into()], 900.0);
+        s.on_players(&[], 950.0);
+        s.on_lost_sound(1000.0);
+        back_on(&mut s);
+        assert!(s.take_interrupted(1010.0).is_empty());
+        // Moved to the speakers before leaving.
+        s.on_players(&["spotify".into()], 1100.0);
+        s.audio.is_default_sink = false;
+        s.on_players(&["spotify".into()], 1200.0);
+        s.on_lost_sound(1300.0);
+        s.on_players(&[], 1301.0);
+        back_on(&mut s);
+        assert!(s.take_interrupted(1310.0).is_empty());
+        // It went on through the speakers, and the user paused it there.
+        walked_away(&mut s, 2000.0);
+        s.on_players(&["spotify".into()], 2010.0);
+        s.on_players(&[], 2020.0);
+        back_on(&mut s);
+        assert!(s.take_interrupted(2030.0).is_empty());
+    }
+
+    #[test]
+    fn disconnected_by_hand_they_stay_away() {
+        for (why, apple) in [(Left::Dismissed, true), (Left::Dismissed, false)] {
+            let (_rt, svc) = service(false);
+            let mut s = svc.shared.lock().unwrap();
+            s.apple = apple;
+            s.on_left(MAC, Some(why));
+            // The change of state comes later, and says nothing about why.
+            s.on_left(MAC, None);
+            assert!(!worn(&mut s, -50, 0, false));
+            assert!(!worn(&mut s, -50, 1, false));
+        }
+    }
+
+    #[test]
+    fn waking_up_brings_them_back() {
+        for order in [[true, false], [false, true]] {
+            let (_rt, svc) = service(true);
+            let mut s = svc.shared.lock().unwrap();
+            s.returning.arrived(MAC);
+            s.on_sleep(true);
+            for wakes in order {
+                if wakes {
+                    s.on_sleep(false);
+                } else {
+                    s.devices[0].connected = false;
+                    s.on_left(MAC, Some(Left::Dismissed));
+                }
+            }
+            assert!(!s.sent_away);
+            assert!(worn(&mut s, -60, 0, false), "{order:?}");
+        }
     }
 
     #[test]

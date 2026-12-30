@@ -39,7 +39,7 @@ curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/ear-dark.svg"><img src="docs/readme/ear-light.svg" width="49%" alt="Music pauses when you take an earbud out and resumes when you put it back"></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/equalizer-dark.svg"><img src="docs/readme/equalizer-light.svg" width="49%" alt="A five-band equalizer moving between presets"></picture>
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/terminal-dark.svg"><img src="docs/readme/terminal-light.svg" width="49%" alt="podstudio anc, podstudio chime left, podstudio toggle"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/terminal-dark.svg"><img src="docs/readme/terminal-light.svg" width="49%" alt="podstudio anc, podstudio transparency, podstudio toggle"></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/light-dark.svg"><img src="docs/readme/light-light.svg" width="100%" alt="The window opens 0.35 seconds after clicking the tray icon. An 8 MB download, 87 MB of memory in the tray."></picture>
 
@@ -62,12 +62,12 @@ What a Mac does with your AirPods, and what PodStudio does on Linux:
 | Noise Cancellation, Transparency and Adaptive | ✓ |
 | Conversation Awareness and Personalized Volume | ✓ |
 | Pauses when you take one out | ✓ |
-| Press and hold, name, head gestures, loud sounds | ✓ |
+| Choose what press and hold switches between, and their name | ✓ |
 | Transparency tuned for each ear | ✓ |
 | An equalizer | ✓ Five bands |
 | Records without losing the stereo | ✓ |
-| Plays a sound to find a bud | ✓ While connected |
 | Spatial Audio that follows your head | Not yet. It reads the movement, for games |
+| Answers calls with a nod | Not yet |
 | Pauses when you fall asleep | Not yet |
 | Siri, Find My and firmware updates | No |
 
@@ -129,6 +129,7 @@ with the headphones connected. The window only exists while you use it.
 | Pause when you take them off | ✓ | ✓ |
 | Pop-up when the case opens | ✓ | ✓ |
 | Connect when you put them on | ✓ | – |
+| Panels for your desktop | ✓ | – |
 | Volume | ✓ | ✓ |
 | Noise control | ✓ | – |
 | Settings stored in the headphones | ✓ | – |
@@ -206,13 +207,19 @@ To install it, add the flake to your inputs and `podstudio.packages.${system}.de
 [Releases](https://github.com/aleixbertranandreu/podstudio/releases/latest). They aren't signed, so
 SmartScreen warns you.
 
-### GNOME, KDE and other desktops
+### In your desktop's panel
 
-PodStudio also gives your headphones' battery to the system (BlueZ and UPower), so desktops
-that show the battery of Bluetooth devices show yours, with no extension to install. With two
-earbuds, it's the lower one.
+<img src="docs/readme/panels.png" width="100%" alt="PodStudio's panel in GNOME, KDE Plasma, Cinnamon and Omarchy, each with the look of its desktop">
 
-### Waybar, Hyprland and scripts
+Battery, noise control and switches where your desktop has everything else, with its own look:
+**GNOME, KDE Plasma, Cinnamon, Omarchy** and **DankMaterialShell**, and the battery in **Waybar**
+and **Xfce**. They come with PodStudio; [docs/panels.md](docs/panels.md) says how to turn yours on,
+and how to make your own.
+
+PodStudio also gives the battery to the system (BlueZ and UPower), so desktops that show the
+one of Bluetooth devices show yours. With two earbuds, it's the lower one.
+
+### Hyprland and scripts
 
 The `podstudio` command controls the running app. The installer and the Arch
 package include it; with the other packages, add it with:
@@ -222,15 +229,14 @@ curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v3.0.0
 ```
 
 ```sh
-podstudio status          # JSON for Waybar
+podstudio watch           # what your headphones do, as JSON, live
 podstudio toggle          # open or close the window
 podstudio popup           # show the battery pop-up
 podstudio cycle           # next noise control mode
 podstudio transparency    # or anc, adaptive, off
-podstudio chime left      # play a sound to find a bud
 ```
 
-[docs/hyprland.md](docs/hyprland.md) has the Waybar module, window rules and autostart.
+[docs/hyprland.md](docs/hyprland.md) has the window rules and autostart.
 If the pop-up only shows after connecting, see [docs/bluetooth.md](docs/bluetooth.md).
 
 ## Does it work with mine?
@@ -278,6 +284,7 @@ npm run tauri dev
 | `crates/podstudio-windows` | WinRT Bluetooth, Core Audio and media controls |
 | `crates/podstudio-cli` | The `podstudio` command |
 | `apps/desktop` | The app (Tauri and React) |
+| `panels` | The panels for each desktop |
 | `art` | 3D models and scripts behind the pictures |
 | `site` | The website |
 | `drivers/windows-kmdf` | Experimental Windows driver |

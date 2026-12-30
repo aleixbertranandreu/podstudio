@@ -10,6 +10,7 @@ use podstudio_core::transparency::{Transparency, ATT_PSM, HANDLE};
 use podstudio_core::Failure;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::time::Duration;
 
 const READ: u8 = 0x0A;
 const READ_REPLY: u8 = 0x0B;
@@ -39,44 +40,107 @@ fn ask(fd: &OwnedFd, request: &[u8], reply: u8) -> io::Result<Vec<u8>> {
     Err(io::ErrorKind::TimedOut.into())
 }
 
-fn read(fd: &OwnedFd) -> io::Result<Transparency> {
-    let [low, high] = HANDLE.to_le_bytes();
+/// Something the headphones keep, as bytes.
+trait Setting: Sized {
+    const HANDLE: u16;
+    fn parse(data: &[u8]) -> Option<Self>;
+    /// What to send to end up with `new`, keeping whatever the app doesn't show.
+    fn bytes(self, new: &Self) -> Vec<u8>;
+}
+
+impl Setting for Transparency {
+    const HANDLE: u16 = HANDLE;
+    fn parse(data: &[u8]) -> Option<Self> {
+        Transparency::parse(data)
+    }
+    fn bytes(self, new: &Self) -> Vec<u8> {
+        self.with(new).to_bytes()
+    }
+}
+
+/// Whether sudden loud sounds around are softened, and whatever some models send after it.
+#[derive(Clone)]
+struct LoudSounds(bool, Vec<u8>);
+
+impl Setting for LoudSounds {
+    const HANDLE: u16 = 0x001B;
+    fn parse(data: &[u8]) -> Option<Self> {
+        match data {
+            [on @ (0 | 1), rest @ ..] if matches!(rest.len(), 0 | 3) => {
+                Some(Self(*on == 1, rest.to_vec()))
+            }
+            _ => None,
+        }
+    }
+    fn bytes(self, new: &Self) -> Vec<u8> {
+        [&[new.0.into()], self.1.as_slice()].concat()
+    }
+}
+
+fn read<T: Setting>(fd: &OwnedFd) -> io::Result<T> {
+    let [low, high] = T::HANDLE.to_le_bytes();
     let data = ask(fd, &[READ, low, high], READ_REPLY)?;
-    Transparency::parse(&data).ok_or_else(|| io::ErrorKind::InvalidData.into())
+    T::parse(&data).ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
-fn write(fd: &OwnedFd, value: &Transparency) -> io::Result<()> {
-    let [low, high] = HANDLE.to_le_bytes();
-    let mut request = vec![WRITE, low, high];
-    request.extend(value.to_bytes());
-    ask(fd, &request, WRITE_REPLY).map(drop)
-}
-
-/// Reads the settings, changes them if asked to, and returns how they ended up.
-fn exchange(fd: &OwnedFd, new: Option<&Transparency>) -> io::Result<Transparency> {
-    let now = read(fd)?;
+/// Reads the setting, changes it if asked to, and returns how it ended up.
+fn exchange<T: Setting>(fd: &OwnedFd, new: Option<&T>) -> io::Result<T> {
+    let now: T = read(fd)?;
     let Some(new) = new else { return Ok(now) };
-    write(fd, &now.with(new))?;
+    let [low, high] = T::HANDLE.to_le_bytes();
+    let mut request = vec![WRITE, low, high];
+    request.extend(now.bytes(new));
+    ask(fd, &request, WRITE_REPLY)?;
     read(fd)
 }
 
-pub async fn transparency(mac: &str, new: Option<Transparency>) -> Result<Transparency, Failure> {
-    // Once BlueZ has found the headphones' services it has the channel, and there's only one.
-    if let Some(service) = bluez::Characteristic::transparency(mac).await {
-        let read = || async { Transparency::parse(&service.read().await?) };
-        let now = read().await.ok_or(Failure::TransparencyFailed)?;
-        let Some(new) = new else { return Ok(now) };
-        service.write(&now.with(&new).to_bytes()).await.ok_or(Failure::TransparencyFailed)?;
-        return read().await.ok_or(Failure::TransparencyFailed);
+async fn through_bluez<T: Setting>(at: &bluez::Characteristic, new: Option<&T>) -> Option<T> {
+    let now = T::parse(&at.read().await?)?;
+    let Some(new) = new else { return Some(now) };
+    at.write(&now.bytes(new)).await?;
+    T::parse(&at.read().await?)
+}
+
+async fn once<T: Setting + Send + 'static>(mac: &str, new: Option<T>) -> Option<T> {
+    // BlueZ may have the channel, and there's only one. It also remembers the services of an
+    // earlier connection without having it: then it can't read them.
+    if let Some(at) = bluez::Characteristic::find(mac, T::HANDLE).await {
+        if let Some(now) = through_bluez(&at, new.as_ref()).await {
+            return Some(now);
+        }
     }
     let mac = mac.to_string();
     tokio::task::spawn_blocking(move || {
         connect_psm(&mac, ATT_PSM, None).and_then(|fd| exchange(&fd, new.as_ref()))
     })
     .await
+    .ok()?
     .ok()
-    .and_then(Result::ok)
-    .ok_or(Failure::TransparencyFailed)
+}
+
+/// Now and then they don't take a change, or the channel, the first time.
+const AGAIN_IN: Duration = Duration::from_millis(400);
+
+async fn setting<T>(mac: &str, new: Option<T>, took: fn(&T, &T) -> bool) -> Result<T, Failure>
+where
+    T: Setting + Clone + Send + 'static,
+{
+    let done = |now: &T| new.as_ref().is_none_or(|new| took(now, new));
+    if let Some(now) = once(mac, new.clone()).await.filter(done) {
+        return Ok(now);
+    }
+    tokio::time::sleep(AGAIN_IN).await;
+    once(mac, new.clone()).await.filter(done).ok_or(Failure::TransparencyFailed)
+}
+
+pub async fn transparency(mac: &str, new: Option<Transparency>) -> Result<Transparency, Failure> {
+    // They round what they're given.
+    setting(mac, new, |now, new| now.enabled == new.enabled).await
+}
+
+pub async fn loud_sounds(mac: &str, new: Option<bool>) -> Result<bool, Failure> {
+    let new = new.map(|on| LoudSounds(on, Vec::new()));
+    setting(mac, new, |now, new| now.0 == new.0).await.map(|LoudSounds(on, _)| on)
 }
 
 #[cfg(test)]
@@ -95,7 +159,7 @@ mod tests {
             if n <= 0 {
                 return;
             }
-            assert_eq!(buf[1..3], [0x18, 0]);
+            assert!(matches!(buf[1..3], [0x18 | 0x1B, 0]));
             // A notification can come at any time.
             let send = |pkt: &[u8]| unsafe { libc::send(theirs.as_raw_fd(), pkt.as_ptr().cast(), pkt.len(), 0) };
             send(&[0x1B, 0x2A, 0, 1]);
@@ -116,7 +180,7 @@ mod tests {
         let mut stored = Transparency::default();
         stored.left.eq = [2.0; 8];
         let fd = headphones(stored.to_bytes(), false);
-        assert_eq!(exchange(&fd, None).unwrap(), stored);
+        assert_eq!(exchange::<Transparency>(&fd, None).unwrap(), stored);
         let mut new = Transparency { enabled: true, ..Default::default() };
         new.right.amplification = 0.5;
         let after = exchange(&fd, Some(&new)).unwrap();
@@ -125,7 +189,19 @@ mod tests {
     }
 
     #[test]
+    fn softens_loud_sounds() {
+        for rest in [vec![], vec![0, 7, 0]] {
+            let fd = headphones([&[0], &rest[..]].concat(), false);
+            assert!(!exchange::<LoudSounds>(&fd, None).unwrap().0);
+            let after = exchange(&fd, Some(&LoudSounds(true, Vec::new()))).unwrap();
+            assert_eq!((after.0, after.1), (true, rest));
+        }
+    }
+
+    #[test]
     fn says_so_when_they_refuse() {
-        assert!(exchange(&headphones(Vec::new(), true), None).is_err());
+        assert!(exchange::<Transparency>(&headphones(Vec::new(), true), None).is_err());
+        // Headphones without it keep something else there.
+        assert!(exchange::<LoudSounds>(&headphones(vec![1, 2, 3], false), None).is_err());
     }
 }

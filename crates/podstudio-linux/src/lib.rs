@@ -27,6 +27,10 @@ pub mod mic;
 #[cfg(target_os = "linux")]
 pub mod mpris;
 #[cfg(target_os = "linux")]
+pub mod panels;
+#[cfg(target_os = "linux")]
+pub mod returning;
+#[cfg(target_os = "linux")]
 pub mod service;
 #[cfg(target_os = "linux")]
 pub mod system_battery;

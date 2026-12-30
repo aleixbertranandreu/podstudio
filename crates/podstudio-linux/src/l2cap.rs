@@ -1,20 +1,20 @@
 //! Native Linux `AF_BLUETOOTH` / `BTPROTO_L2CAP` (`PSM 0x1001`) AAP transport.
 
 use podstudio_core::aap::{
-    self, build_chime_trigger_packet, build_control_packet, 
+    self, build_control_packet,
     build_rename_packet, hex_string, init_sequence, next_cycle_mode, AAP_PSM,
     CMD_ADAPTIVE_VOLUME, CMD_ALLOW_OFF_MODE, CMD_AUTO_ANC_STRENGTH, CMD_CHIME_VOLUME,
-    CMD_CONVERSATION_DETECT, CMD_CROWN_DIRECTION, CMD_HEAD_GESTURES, CMD_LISTENING_MODE,
-    CMD_LISTENING_MODE_CONFIGS, CMD_LOUD_SOUND_REDUCTION, CMD_MIC_MODE, CMD_ONE_BUD_ANC,
-    CMD_STEM_HOLD_LEFT, CMD_STEM_HOLD_RIGHT, PKT_HEAD_TRACKING_START, PKT_HEAD_TRACKING_STOP,
+    CMD_CONVERSATION_DETECT, CMD_CROWN_DIRECTION, CMD_LISTENING_MODE,
+    CMD_LISTENING_MODE_CONFIGS, CMD_MIC_MODE, CMD_ONE_BUD_ANC,
     PKT_REQUEST_NOTIFICATIONS,
 };
 use crate::mic::StereoMic;
 use podstudio_core::heart::{self, Ready};
+use podstudio_core::motion::Tracker;
 use podstudio_core::sharing::{Activity, Address, Turns};
 use podstudio_core::proximity::{self, ProximityKeys};
 use podstudio_core::{
-    AAPState, CrownDirection, OpenTrackBridge, StemAction, MODE_ADAPTIVE,
+    AAPState, CrownDirection, OpenTrackBridge, MODE_ADAPTIVE,
     MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 use std::collections::VecDeque;
@@ -199,7 +199,7 @@ fn report(order: &Mutex<()>, state: &Mutex<AAPState>, on_change: &OnChange, stop
 pub struct PacketLog(Arc<Mutex<VecDeque<String>>>);
 
 impl PacketLog {
-    const CAPACITY: usize = 60;
+    const CAPACITY: usize = 120;
 
     fn push(&self, dir: &str, bytes: &[u8]) {
         // This log is shown and shared: keys never get here.
@@ -247,6 +247,7 @@ pub struct L2capAapClient {
     /// Held while reporting a change; see `report`.
     order: Arc<Mutex<()>>,
     heart: Arc<Mutex<heart::Monitor>>,
+    motion: Arc<Mutex<Tracker>>,
     /// What this computer plays. It outlives the connection.
     activity: Arc<Mutex<Activity>>,
     turns: Arc<Mutex<Turns>>,
@@ -265,6 +266,7 @@ impl L2capAapClient {
             on_keys,
             order: Arc::default(),
             heart: Arc::default(),
+            motion: Arc::default(),
             activity: Arc::new(Mutex::new(Activity::IDLE)),
             turns: Arc::default(),
         }
@@ -291,6 +293,7 @@ impl L2capAapClient {
         self.state = Arc::default();
         self.link = Arc::default();
         self.heart = Arc::default();
+        self.motion = Arc::default();
         self.turns = Arc::default();
         self.log.clear();
         // The OpenTrack choice outlives the connection.
@@ -310,6 +313,7 @@ impl L2capAapClient {
             on_keys: self.on_keys.clone(),
             order: self.order.clone(),
             heart: self.heart.clone(),
+            motion: self.motion.clone(),
             activity: self.activity.clone(),
             turns: self.turns.clone(),
         };
@@ -373,8 +377,8 @@ impl L2capAapClient {
         ok
     }
 
-    pub fn cycle_listening_mode(&self) -> Option<u8> {
-        let next = next_cycle_mode(&self.state())?;
+    pub fn cycle_listening_mode(&self, mask: u8) -> Option<u8> {
+        let next = next_cycle_mode(&self.state(), mask)?;
         if self.set_listening_mode(next) {
             Some(next)
         } else {
@@ -382,20 +386,9 @@ impl L2capAapClient {
         }
     }
 
-    pub fn set_listening_mode_configs(&self, mask: u8) -> bool {
-        let clean = mask & 0x0F;
-        if clean == 0 {
-            return false;
-        }
-        let ok = self.send_control(CMD_LISTENING_MODE_CONFIGS, clean);
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.listening_mode_configs = clean;
-            }
-            self.report();
-        }
-        ok
+    /// What press and hold switches between. They want two at least.
+    pub fn set_press_modes(&self, mask: u8) -> bool {
+        self.send_control(CMD_LISTENING_MODE_CONFIGS, mask)
     }
 
     pub fn set_auto_anc_strength(&self, level: u8) -> bool {
@@ -463,30 +456,6 @@ impl L2capAapClient {
         ok
     }
 
-    pub fn set_loud_sound_reduction(&self, enabled: bool) -> bool {
-        let ok = self.send_control(CMD_LOUD_SOUND_REDUCTION, if enabled { 1 } else { 2 });
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.loud_sound_reduction = Some(enabled);
-            }
-            self.report();
-        }
-        ok
-    }
-
-    pub fn set_head_gestures(&self, enabled: bool) -> bool {
-        let ok = self.send_control(CMD_HEAD_GESTURES, if enabled { 1 } else { 2 });
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.head_gestures = Some(enabled);
-            }
-            self.report();
-        }
-        ok
-    }
-
     pub fn set_mic_mode(&self, mode: u8) -> bool {
         if mode > 2 {
             return false;
@@ -502,33 +471,12 @@ impl L2capAapClient {
         ok
     }
 
-    pub fn set_stem_action(&self, side: &str, action: StemAction) -> bool {
-        let ident = if side.eq_ignore_ascii_case("right") || side.eq_ignore_ascii_case("r") {
-            CMD_STEM_HOLD_RIGHT
-        } else {
-            CMD_STEM_HOLD_LEFT
-        };
-        let ok = self.send_control(ident, action.to_raw());
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                if ident == CMD_STEM_HOLD_RIGHT {
-                    st.stem_right = action;
-                } else {
-                    st.stem_left = action;
-                }
-            }
-            self.report();
-        }
-        ok
-    }
-
     pub fn set_crown_direction(&self, dir: CrownDirection) -> bool {
-        let ok = self.send_control(CMD_CROWN_DIRECTION, dir.to_raw());
+        let ok = self.send_control(CMD_CROWN_DIRECTION, dir as u8);
         if ok {
             {
                 let mut st = self.state.lock().unwrap();
-                st.crown_direction = dir;
+                st.crown_direction = Some(dir);
             }
             self.report();
         }
@@ -582,20 +530,24 @@ impl L2capAapClient {
         ok
     }
 
+    /// Follows the head, from where it points now.
     pub fn set_head_tracking(&self, enabled: bool) -> bool {
-        let pkt: &[u8] = if enabled {
-            &PKT_HEAD_TRACKING_START
-        } else {
-            &PKT_HEAD_TRACKING_STOP
-        };
-        let ok = self.send_raw(pkt);
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.imu.enabled = enabled;
-            }
-            self.report();
+        // Like the heart rate, they only send it to whoever is using them.
+        let claim = enabled.then(|| self.turns.lock().unwrap().claim()).flatten();
+        let send = self.motion.lock().unwrap().set(enabled);
+        let mut ok = true;
+        for pkt in claim.into_iter().chain(send) {
+            ok &= self.send_raw(&pkt);
         }
+        if !ok && enabled {
+            self.motion.lock().unwrap().set(false);
+        }
+        {
+            let mut st = self.state.lock().unwrap();
+            st.imu.enabled = enabled && ok;
+            (st.imu.seq, st.imu.missing) = (0, false);
+        }
+        self.report();
         ok
     }
 
@@ -622,11 +574,6 @@ impl L2capAapClient {
         self.report();
         true
     }
-
-    pub fn play_find_my_chime(&self, side: &str) -> bool {
-        let pkt = build_chime_trigger_packet(side);
-        self.send_raw(&pkt)
-    }
 }
 
 impl Drop for L2capAapClient {
@@ -648,6 +595,7 @@ struct Session {
     on_keys: OnKeys,
     order: Arc<Mutex<()>>,
     heart: Arc<Mutex<heart::Monitor>>,
+    motion: Arc<Mutex<Tracker>>,
     /// What this computer plays. It outlives the connection.
     activity: Arc<Mutex<Activity>>,
     turns: Arc<Mutex<Turns>>,
@@ -772,8 +720,13 @@ impl Session {
                 }
                 subscribed |= aap::is_battery(pkt);
                 // What the microphone hears never reaches the log or the state.
-                if !mic.as_ref().is_some_and(|m| m.feed(pkt)) && !self.beat(&fd, Some(pkt)) {
-                    self.on_packet(pkt, &mut last_imu);
+                if mic.as_ref().is_some_and(|m| m.feed(pkt)) {
+                    continue;
+                }
+                // Both look at the list of sensors.
+                let followed = self.follow(&fd, pkt, &mut last_imu);
+                if !self.beat(&fd, Some(pkt)) && !followed {
+                    self.on_packet(pkt);
                     self.take_turns(&fd, pkt);
                 }
                 continue;
@@ -848,29 +801,46 @@ impl Session {
         }
     }
 
-    fn on_packet(&self, pkt: &[u8], last_imu: &mut Option<Instant>) {
-        let is_imu =
-            pkt.len() >= 6 && pkt[4] == (aap::OP_HEAD_TRACKING & 0xFF) as u8 && pkt[5] == 0x00;
-        if !is_imu {
-            self.log.push("RX", pkt);
-        }
-        let (changed, imu) = {
-            let mut st = self.state.lock().unwrap();
-            let changed = aap::apply_packet(&mut st, pkt, now_ts());
-            (changed, is_imu.then(|| st.imu.clone()))
-        };
-        if let Some(imu) = imu {
-            if let Some(bridge) = self.opentrack.lock().unwrap().as_ref() {
-                let _ = bridge.send_imu(&imu);
-            }
-            if last_imu.is_some_and(|t| t.elapsed() < IMU_UI_INTERVAL) {
-                return;
-            }
-            *last_imu = Some(Instant::now());
-        }
+    fn on_packet(&self, pkt: &[u8]) {
+        self.log.push("RX", pkt);
+        let changed = aap::apply_packet(&mut self.state.lock().unwrap(), pkt, now_ts());
         if changed {
             self.update(|_| {});
         }
+    }
+
+    /// Follows the head. True if the packet was only that. What it measures isn't logged.
+    fn follow(&self, fd: &OwnedFd, pkt: &[u8], shown: &mut Option<Instant>) -> bool {
+        let (moved, missing) = {
+            let mut motion = self.motion.lock().unwrap();
+            (motion.packet(pkt), motion.is_missing())
+        };
+        let Some(moved) = moved else { return false };
+        for pkt in moved.send {
+            if send_fd(fd.as_raw_fd(), &pkt).is_ok() {
+                self.log.push("TX", &pkt);
+            }
+        }
+        let imu = {
+            let mut st = self.state.lock().unwrap();
+            let news = std::mem::replace(&mut st.imu.missing, missing) != missing;
+            if let Some(to) = moved.angles.filter(|_| st.imu.enabled) {
+                (st.imu.yaw_deg, st.imu.pitch_deg, st.imu.roll_deg) = (to.yaw, to.pitch, to.roll);
+                st.imu.seq = st.imu.seq.wrapping_add(1);
+                st.imu.timestamp = now_ts();
+            } else if !news {
+                return true;
+            }
+            st.imu.clone()
+        };
+        if let Some(bridge) = self.opentrack.lock().unwrap().as_ref().filter(|_| !missing) {
+            let _ = bridge.send_imu(&imu);
+        }
+        if shown.is_none_or(|t| t.elapsed() >= IMU_UI_INTERVAL) {
+            *shown = Some(Instant::now());
+            self.update(|_| {});
+        }
+        true
     }
 }
 
@@ -892,6 +862,7 @@ impl L2capAapClient {
         self.state = Arc::default();
         self.link = Arc::default();
         self.heart = Arc::default();
+        self.motion = Arc::default();
         self.turns = Arc::default();
         let session = Session {
             mac: mac.into(),
@@ -906,6 +877,7 @@ impl L2capAapClient {
             on_keys: self.on_keys.clone(),
             order: self.order.clone(),
             heart: self.heart.clone(),
+            motion: self.motion.clone(),
             activity: self.activity.clone(),
             turns: self.turns.clone(),
         };

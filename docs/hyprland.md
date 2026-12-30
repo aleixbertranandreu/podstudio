@@ -47,18 +47,10 @@ Change `52` to the height of your bar plus a small gap.
 The window hides itself when it loses focus, like a menu. It also sizes itself to each page
 through Hyprland's IPC, keeping the edge nearest the bar in place, so don't add a `size` rule.
 
-## Waybar
+## Your bar
 
-Show battery in the bar and open PodStudio on click:
-
-```jsonc
-"custom/podstudio": {
-  "exec": "podstudio status",
-  "return-type": "json",
-  "interval": 5,
-  "on-click": "podstudio toggle"
-}
-```
+[docs/panels.md](panels.md) has the module for Waybar and the widgets for Omarchy and
+DankMaterialShell.
 
 ## Start in the tray
 

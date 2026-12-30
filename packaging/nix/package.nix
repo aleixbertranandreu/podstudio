@@ -26,6 +26,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../../Cargo.lock
       ../../crates
       ../../apps/desktop
+      ../../panels
     ];
   };
 

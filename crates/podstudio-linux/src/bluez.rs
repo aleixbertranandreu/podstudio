@@ -7,9 +7,9 @@ use futures_util::StreamExt;
 use podstudio_core::ble::{
     parse_apple_continuity, APPLE_COMPANY_ID, CONTINUITY_PROXIMITY_PAIRING,
 };
-use podstudio_core::transparency;
 use podstudio_core::{BTDevice, BleProximityEvent, Failure};
 use crate::attention::Listen;
+use crate::returning::Left;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -195,6 +195,8 @@ pub enum BluezSignal {
     /// An adapter was switched on or off, came or went.
     AdapterChanged,
     BleProximity(BleProximityEvent),
+    /// A device disconnected, and why.
+    Left(String, Left),
 }
 
 fn extract_apple_ble_from_mfr(
@@ -274,18 +276,20 @@ pub async fn looks_apple() -> bool {
 pub struct Characteristic(Proxy<'static>);
 
 impl Characteristic {
-    /// The headphones' custom Transparency, if BlueZ has found it.
-    pub async fn transparency(mac: &str) -> Option<Self> {
+    /// The one whose value is at `handle`, if BlueZ has found it.
+    pub async fn find(mac: &str, handle: u16) -> Option<Self> {
         let conn = Connection::system().await.ok()?;
         let device = find_device_path(&conn, mac).await?;
         let proxy =
             Proxy::new(&conn, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager").await.ok()?;
         let objects: ManagedObjects = proxy.call("GetManagedObjects", &()).await.ok()?;
         let inside = format!("{}/", device.as_str());
+        // BlueZ names them after the entry that announces them, which goes right before.
+        let name = format!("/char{:04x}", handle.checked_sub(1)?);
         let (path, _) = objects.into_iter().find(|(path, ifaces)| {
-            let uuid = ifaces.get("org.bluez.GattCharacteristic1").and_then(|c| c.get("UUID"));
-            path.as_str().starts_with(&inside)
-                && uuid.and_then(|u| <&str>::try_from(u).ok()) == Some(transparency::UUID)
+            path.starts_with(&inside)
+                && path.ends_with(&name)
+                && ifaces.contains_key("org.bluez.GattCharacteristic1")
         })?;
         Proxy::new(&conn, "org.bluez", path, "org.bluez.GattCharacteristic1").await.ok().map(Self)
     }
@@ -296,7 +300,8 @@ impl Characteristic {
     }
 
     pub async fn write(&self, value: &[u8]) -> Option<()> {
-        let options = HashMap::from([("type", Value::from("request"))]);
+        // Without a type, BlueZ writes in the way each one allows: these don't answer.
+        let options: HashMap<&str, Value<'_>> = HashMap::new();
         self.0.call("WriteValue", &(value, options)).await.ok()
     }
 }
@@ -656,6 +661,24 @@ async fn adapters(
     }))
 }
 
+/// Tells when the computer is about to sleep (`true`) and when it wakes up.
+pub async fn watch_sleep(mut on_change: impl FnMut(bool)) -> zbus::Result<()> {
+    let conn = Connection::system().await?;
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.login1")?
+        .interface("org.freedesktop.login1.Manager")?
+        .member("PrepareForSleep")?
+        .build();
+    let mut stream = MessageStream::for_match_rule(rule, &conn, None).await?;
+    while let Some(msg) = stream.next().await {
+        if let Ok(asleep) = msg?.body().deserialize::<bool>() {
+            on_change(asleep);
+        }
+    }
+    Ok(())
+}
+
 /// Follows BlueZ's signals: devices that connect, pair or change name, and Apple
 /// broadcasts (`0x004C`), both from devices already known and from new ones.
 pub async fn watch_bluez_signals<F>(mut on_signal: F)
@@ -721,6 +744,13 @@ where
                     continue;
                 };
                 (path.to_string(), props)
+            }
+            "Disconnected" => {
+                if let Ok((reason, _)) = body.deserialize::<(String, String)>() {
+                    let path = header.path().map(|p| p.to_string()).unwrap_or_default();
+                    on_signal(BluezSignal::Left(address_of(&path), Left::from_reason(&reason)));
+                }
+                continue;
             }
             "InterfacesRemoved" => {
                 if let Ok((path, ifaces)) = body.deserialize::<(OwnedObjectPath, Vec<String>)>() {

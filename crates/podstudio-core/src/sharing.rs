@@ -15,6 +15,8 @@ const OP_TO_DEVICE: u16 = 0x10;
 const OP_FROM_DEVICE: u16 = 0x11;
 const OP_DEVICES: u16 = 0x2E;
 const CMD_OWNS: u8 = 0x06;
+/// In the list of devices, on the one that has them.
+const HAS_THEM: u8 = 0x02;
 
 /// A Bluetooth address, as it's written.
 pub type Address = [u8; 6];
@@ -43,6 +45,9 @@ pub struct Sharing {
     /// Another device is playing on them, or in a call.
     pub busy: bool,
     pub call: bool,
+    /// Another device has them, even if it's quiet: it was the last one used with them.
+    #[serde(default)]
+    pub elsewhere: bool,
     /// Counts the times another device took them.
     pub lost: u32,
 }
@@ -51,7 +56,8 @@ pub struct Sharing {
 enum Message {
     Owner(bool),
     Source(Address, u8),
-    Devices(Vec<Address>),
+    /// Each one, and whether it's the one that has them.
+    Devices(Vec<(Address, bool)>),
     Doing(Address, Activity),
     /// Another device asks for them.
     Wanted,
@@ -68,7 +74,8 @@ fn parse(pkt: &[u8]) -> Option<Message> {
         OP_SOURCE => Some(Message::Source(reversed(body.get(..6)?)?, *body.get(6)?)),
         OP_DEVICES => {
             let list = body.get(3..3 + usize::from(*body.get(2)?) * 8)?;
-            Some(Message::Devices(list.chunks(8).filter_map(|d| d[..6].try_into().ok()).collect()))
+            let device = |d: &[u8]| Some((d[..6].try_into().ok()?, d[7] & HAS_THEM != 0));
+            Some(Message::Devices(list.chunks(8).filter_map(device).collect()))
         }
         OP_FROM_DEVICE => {
             let from = reversed(body.get(..6)?)?;
@@ -233,17 +240,22 @@ impl Turns {
         let mut out = Vec::new();
         match parse(pkt) {
             Some(Message::Owner(yes)) => {
-                if self.owner && !yes {
-                    self.lose();
-                }
-                self.owner = yes;
+                self.now_owned(yes);
+                self.view.elsewhere = !yes && !self.others.is_empty();
             }
             Some(Message::Source(from, kind)) => {
                 self.source = Some((from, kind));
                 out.extend(self.take());
             }
             Some(Message::Devices(list)) => {
-                let others: Vec<_> = list.into_iter().filter(|d| *d != self.own).collect();
+                // They only say it with a message of its own when it changes, which leaves out
+                // whoever has them from the moment it connects.
+                if list.iter().any(|(_, has_them)| *has_them) {
+                    self.now_owned(list.contains(&(self.own, true)));
+                }
+                self.view.elsewhere = list.iter().any(|(d, has_them)| *has_them && *d != self.own);
+                let others: Vec<_> =
+                    list.into_iter().map(|(d, _)| d).filter(|d| *d != self.own).collect();
                 for new in others.iter().filter(|d| !self.others.contains(d)) {
                     out.push(doing(self.own, *new, self.here));
                     out.push(hello(self.own, *new));
@@ -256,10 +268,7 @@ impl Turns {
             }
             Some(Message::Wanted) if self.here < Activity::CALL => {
                 out.push(build_control_packet(CMD_OWNS, 0).to_vec());
-                if self.owner {
-                    self.lose();
-                }
-                self.owner = false;
+                self.now_owned(false);
             }
             Some(Message::Wanted) | None => return out,
         }
@@ -270,11 +279,14 @@ impl Turns {
         out
     }
 
-    fn lose(&mut self) {
-        self.wants = false;
-        if self.here >= Activity::MEDIA {
-            self.view.lost = self.view.lost.wrapping_add(1);
+    fn now_owned(&mut self, yes: bool) {
+        if self.owner && !yes {
+            self.wants = false;
+            if self.here >= Activity::MEDIA {
+                self.view.lost = self.view.lost.wrapping_add(1);
+            }
         }
+        self.owner = yes;
     }
 }
 
@@ -391,6 +403,32 @@ mod tests {
         t.set_here(Activity::IDLE);
         t.packet(&source(PHONE, 2));
         assert!(t.set_here(Activity::MEDIA).contains(&owner(true)));
+    }
+
+    /// The list as it was after waking up a computer with an iPhone around.
+    fn devices_with(owner: Address) -> Vec<u8> {
+        let mut body = vec![1, 0, 2];
+        for (d, base) in [(PC, 0x00), (PHONE, 0x14)] {
+            body.extend(d);
+            body.extend([2, if d == owner { base | 2 } else { base }]);
+        }
+        packet(OP_DEVICES, &body)
+    }
+
+    #[test]
+    fn has_them_from_the_start_if_it_came_first() {
+        let mut t = Turns::new(PC, Activity::IDLE);
+        t.packet(&devices_with(PC));
+        t.packet(&source(PC, 2));
+        assert_eq!(t.set_here(Activity::MEDIA), [doing(PC, PHONE, Activity::MEDIA)], "no need to ask");
+        t.packet(&devices_with(PHONE));
+        assert_eq!(t.view().lost, 1, "the phone took them");
+        assert!(t.view().elsewhere && !t.view().busy, "it has them, but plays nothing");
+        t.packet(&devices_with(PC));
+        assert!(!t.view().elsewhere);
+        t.packet(&devices_with(PHONE));
+        t.packet(&owner(false));
+        assert_eq!(t.view().lost, 2, "counted once each time");
     }
 
     #[test]

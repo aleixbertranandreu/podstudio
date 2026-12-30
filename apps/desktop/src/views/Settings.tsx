@@ -7,14 +7,24 @@ import { openProjectPage } from "../lib/system";
 import {
   CommandResult,
   EqPreset,
+  MODE_ADAPTIVE,
+  MODE_ANC,
+  MODE_OFF,
   MODE_TRANSPARENCY,
   StateSnapshot,
-  StemAction,
   Transparency,
   TransparencyEar,
 } from "../types/podstudio";
 
-export type SettingsPage = "settings" | "press" | "eq" | "sharing" | "transparency" | "diagnostics";
+export type SettingsPage =
+  | "settings"
+  | "press"
+  | "eq"
+  | "sharing"
+  | "more"
+  | "transparency"
+  | "advanced"
+  | "diagnostics";
 
 type Dispatch = (cmd: Record<string, unknown>, opts?: { quiet?: boolean }) => Promise<CommandResult>;
 
@@ -51,7 +61,7 @@ function Page({
         <h2 className="m-0 flex-1 truncate text-title font-semibold text-fg">{title}</h2>
         {action}
       </header>
-      <div className="scroll flex max-h-[540px] flex-col gap-5 overflow-y-auto px-4 pb-4 pt-1">
+      <div className="scroll flex max-h-[600px] flex-col gap-5 overflow-y-auto px-4 pb-4 pt-1">
         {children}
       </div>
       {notice && (
@@ -62,8 +72,6 @@ function Page({
     </div>
   );
 }
-
-const STEM_ACTIONS = Object.keys(t.stem) as StemAction[];
 
 const EQ_FREQS = ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"];
 type Bands = [number, number, number, number, number];
@@ -128,24 +136,53 @@ function NameRow({ name, enabled, onRename }: { name: string; enabled: boolean; 
   );
 }
 
-/* ── Settings root ───────────────────────────────────── */
+/* ── Settings ────────────────────────────────────────── */
 
-export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPopup }: PageProps) {
-  const { device, aap, audio, config, features } = snapshot;
-  const caps = device?.capabilities;
-  const ready = Boolean(device?.connected && aap.aap_connected);
-
-  /** A switch for a setting stored in the headphones. */
-  const toggle = (action: string, value: boolean | null | undefined, label: string, detail?: string) => (
-    <Row label={label} detail={detail} disabled={!ready}>
-      <Switch
-        label={label}
-        checked={Boolean(value)}
-        disabled={!ready}
-        onChange={(enabled) => dispatch({ action, enabled })}
-      />
+/** A row with a switch. */
+function Toggle({
+  label,
+  detail,
+  checked,
+  disabled = false,
+  onChange,
+  children,
+}: {
+  label: string;
+  detail?: ReactNode;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <Row label={label} detail={detail} disabled={disabled}>
+      {children}
+      <Switch label={label} checked={checked} disabled={disabled} onChange={onChange} />
     </Row>
   );
+}
+
+const isReady = ({ device, aap, features }: StateSnapshot) =>
+  Boolean(features.controls && device?.connected && aap.aap_connected);
+
+/**
+ * Whether to show something the headphones keep: once they're answering, only what they say
+ * they have. Before that, what their model should have.
+ */
+const offers = (snapshot: StateSnapshot, expected: boolean | undefined, value: unknown) =>
+  snapshot.features.controls && Boolean(expected) && (!isReady(snapshot) || value !== null);
+
+/** Why some settings are dimmed. */
+function ConnectHint({ snapshot }: { snapshot: StateSnapshot }) {
+  const dimmed = snapshot.features.controls && snapshot.device && !snapshot.device.connected;
+  return dimmed ? <p className="-mt-3 mb-0 px-1 text-small text-fg-2">{t.connectToChange}</p> : null;
+}
+
+/** What everybody uses. The rest is in `MorePage` and `AdvancedPage`. */
+export function SettingsRoot({ snapshot, notice, dispatch, go, back }: PageProps) {
+  const { device, aap, config, features } = snapshot;
+  const caps = device?.capabilities;
+  const ready = isReady(snapshot);
 
   return (
     <Page title={t.settings} back={back} notice={notice}>
@@ -153,140 +190,65 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPo
         <Group title={device.model_name}>
           <NameRow
             name={device.name}
-            enabled={ready && features.controls}
+            enabled={ready}
             onRename={(name) => dispatch({ action: "rename_device", name })}
           />
           {caps.has_ear_detection && (
-            <Row label={t.autoPause}>
-              <Switch
-                label={t.autoPause}
-                checked={config.auto_pause}
-                onChange={(enabled) => dispatch({ action: "set_auto_pause", enabled })}
-              />
-            </Row>
+            <Toggle
+              label={t.autoPause}
+              detail={t.autoPauseDetail}
+              checked={config.auto_pause}
+              onChange={(enabled) => dispatch({ action: "set_auto_pause", enabled })}
+            />
           )}
-          {audio.stereo_mic && (
-            <Row label={t.pauseOnMic} detail={t.pauseOnMicDetail}>
-              <Switch
-                label={t.pauseOnMic}
-                checked={config.pause_on_mic}
-                onChange={(enabled) => dispatch({ action: "set_pause_on_mic", enabled })}
-              />
-            </Row>
+          {features.connect && features.nearby && (
+            <Toggle
+              label={t.connectOnWear}
+              detail={t.connectOnWearDetail}
+              checked={config.connect_on_wear}
+              onChange={(enabled) => dispatch({ action: "set_connect_on_wear", enabled })}
+            />
           )}
-          {features.controls && (
-            <>
-              {caps.has_stem_controls && (
-                <Row label={t.pressAndHold} onClick={() => go("press")} disabled={!ready} chevron>
-                  <Value>{aap.stem_left === aap.stem_right ? t.stem[aap.stem_left] : t.custom}</Value>
-                </Row>
-              )}
-              {caps.has_conversation_awareness &&
-                toggle("set_conversation", aap.conversation_detect, t.conversation, t.conversationDetail)}
-              {caps.has_adaptive_volume &&
-                toggle("set_adaptive_volume", aap.adaptive_volume, t.personalizedVolume)}
-              {caps.has_loud_sound_reduction &&
-                toggle("set_loud_sound_reduction", aap.loud_sound_reduction, t.loudSounds)}
-              {caps.has_one_bud_anc && toggle("set_one_bud_anc", aap.one_bud_anc, t.oneBud)}
-              {caps.has_custom_transparency && features.sharing !== null && (
-                <Row
-                  label={t.customTransparency}
-                  disabled={!ready}
-                  onClick={ready ? () => go("transparency") : undefined}
-                  chevron
-                />
-              )}
-              {caps.has_head_gestures &&
-                toggle("set_head_gestures", aap.head_gestures, t.headGestures, t.headGesturesDetail)}
-              {caps.has_head_tracking &&
-                toggle("set_head_tracking", aap.imu.enabled, t.headTracking, t.headTrackingDetail)}
-              {caps.has_head_tracking && aap.imu.enabled && (
-                <Row
-                  label={t.openTrack}
-                  detail={
-                    <span className="tabular-nums">
-                      {[aap.imu.yaw_deg, aap.imu.pitch_deg, aap.imu.roll_deg]
-                        .map((deg) => `${deg.toFixed(0)}°`)
-                        .join("  ·  ")}
-                      {`  →  ${config.opentrack_target}`}
-                    </span>
-                  }
-                >
-                  <Switch
-                    label={t.openTrack}
-                    checked={aap.imu.opentrack_enabled}
-                    onChange={(enabled) =>
-                      dispatch({ action: "set_open_track", enabled, target: config.opentrack_target })
-                    }
-                  />
-                </Row>
-              )}
-              {caps.has_digital_crown && (
-                <Row label={t.reverseCrown} disabled={!ready}>
-                  <Switch
-                    label={t.reverseCrown}
-                    checked={aap.crown_direction === "back_to_front"}
-                    disabled={!ready}
-                    onChange={(on) =>
-                      dispatch({
-                        action: "set_crown_direction",
-                        direction: on ? "back_to_front" : "front_to_back",
-                      })
-                    }
-                  />
-                </Row>
-              )}
-              <Row label={t.playSound} disabled={!ready}>
-                {(caps.single_battery
-                  ? ([["both", t.play]] as const)
-                  : ([["left", t.left], ["right", t.right]] as const)
-                ).map(([side, label]) => (
-                  <Button
-                    key={side}
-                    size="sm"
-                    disabled={!ready}
-                    onClick={() => dispatch({ action: "play_find_my_chime", side })}
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </Row>
-            </>
+          {offers(snapshot, caps.has_conversation_awareness, aap.conversation_detect) && (
+            <Toggle
+              label={t.conversation}
+              detail={t.conversationDetail}
+              checked={Boolean(aap.conversation_detect)}
+              disabled={!ready}
+              onChange={(enabled) => dispatch({ action: "set_conversation", enabled })}
+            />
           )}
-        </Group>
-      )}
-
-      {(features.codec || features.equalizer) && (
-        <Group title={t.sound}>
+          {features.controls && caps.has_stem_controls && caps.has_transparency && (
+            <Row
+              label={t.pressAndHold}
+              detail={t.pressAndHoldDetail}
+              onClick={() => go("press")}
+              disabled={!ready}
+              chevron
+            />
+          )}
           {features.equalizer && (
             <Row label={t.equalizer} onClick={() => go("eq")} chevron>
               <Value>{config.eq.enabled ? presetLabel(config.eq.preset) : t.off}</Value>
             </Row>
           )}
-          {features.codec && audio.codecs.length > 1 && (
-            <Row label={t.codec}>
-              <Segmented
-                label={t.codec}
-                className="min-w-[132px]"
-                options={audio.codecs.map((c) => ({ value: c.profile, label: c.label }))}
-                value={audio.active_profile}
-                onChange={(profile) => dispatch({ action: "set_codec", profile })}
-              />
-            </Row>
-          )}
-          {features.codec && (
-            <Row label={t.keepStereo} detail={t.keepStereoDetail}>
-              <Switch
-                label={t.keepStereo}
-                checked={!audio.autoswitch_headset}
-                onChange={(enabled) => dispatch({ action: "set_anti_hfp", enabled })}
-              />
-            </Row>
-          )}
         </Group>
       )}
+      <ConnectHint snapshot={snapshot} />
 
       <Group title={t.app}>
+        {features.sharing !== null && (
+          <Row label={t.sharing} onClick={() => go("sharing")} chevron>
+            <Value>{features.sharing ? t.on : t.off}</Value>
+          </Row>
+        )}
+        {features.notifications && (
+          <Toggle
+            label={t.lowBattery}
+            checked={config.notifications}
+            onChange={(enabled) => dispatch({ action: "set_notifications", enabled })}
+          />
+        )}
         <Row label={t.appearance}>
           <Segmented
             label={t.appearance}
@@ -300,43 +262,193 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPo
             onChange={(theme) => dispatch({ action: "set_theme", theme })}
           />
         </Row>
-        <Row label={t.popup} detail={!features.nearby && t.popupNoLe}>
+      </Group>
+      <Group>
+        <Row label={t.moreSettings} onClick={() => go("more")} chevron />
+      </Group>
+    </Page>
+  );
+}
+
+/** Set once, or for some people only. */
+export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup }: PageProps) {
+  const { device, aap, audio, config, features } = snapshot;
+  const caps = device?.capabilities;
+  const ready = isReady(snapshot);
+
+  // They keep this one apart, and only show it to who they take for an Apple device.
+  const [loudSounds, setLoudSounds] = useState<boolean | null>(null);
+  const asksLoudSounds = ready && Boolean(features.sharing && caps?.has_loud_sound_reduction);
+  useEffect(() => {
+    let here = true;
+    setLoudSounds(null);
+    if (asksLoudSounds) {
+      dispatch({ action: "get_loud_sounds" }, { quiet: true }).then(
+        ({ loud_sounds }) => here && setLoudSounds(loud_sounds ?? null)
+      );
+    }
+    return () => {
+      here = false;
+    };
+  }, [asksLoudSounds, device?.mac, dispatch]);
+
+  const listening = [
+    offers(snapshot, caps?.has_adaptive_volume, aap.adaptive_volume) && (
+      <Toggle
+        key="volume"
+        label={t.personalizedVolume}
+        detail={t.personalizedVolumeDetail}
+        checked={Boolean(aap.adaptive_volume)}
+        disabled={!ready}
+        onChange={(enabled) => dispatch({ action: "set_adaptive_volume", enabled })}
+      />
+    ),
+    offers(snapshot, caps?.has_one_bud_anc, aap.one_bud_anc) && (
+      <Toggle
+        key="one"
+        label={t.oneBud}
+        detail={t.oneBudDetail}
+        checked={Boolean(aap.one_bud_anc)}
+        disabled={!ready}
+        onChange={(enabled) => dispatch({ action: "set_one_bud_anc", enabled })}
+      />
+    ),
+    loudSounds !== null && (
+      <Toggle
+        key="loud"
+        label={t.loudSounds}
+        detail={t.loudSoundsDetail}
+        checked={loudSounds}
+        onChange={async (enabled) => {
+          setLoudSounds(enabled);
+          const { loud_sounds } = await dispatch({ action: "set_loud_sounds", enabled });
+          setLoudSounds(loud_sounds ?? !enabled);
+        }}
+      />
+    ),
+    features.controls && caps?.has_custom_transparency && features.sharing !== null && (
+      <Row
+        key="transparency"
+        label={t.customTransparency}
+        detail={t.customTransparencyDetail}
+        onClick={() => go("transparency")}
+        disabled={!ready}
+        chevron
+      />
+    ),
+    offers(snapshot, caps?.has_digital_crown, aap.crown_direction) && (
+      <Toggle
+        key="crown"
+        label={t.reverseCrown}
+        detail={t.reverseCrownDetail}
+        checked={aap.crown_direction === "back_to_front"}
+        disabled={!ready}
+        onChange={(on) =>
+          dispatch({ action: "set_crown_direction", direction: on ? "back_to_front" : "front_to_back" })
+        }
+      />
+    ),
+  ].filter(Boolean);
+
+  return (
+    <Page title={t.moreSettings} back={back} notice={notice}>
+      {listening.length > 0 && <Group title={device?.model_name}>{listening}</Group>}
+      {listening.length > 0 && <ConnectHint snapshot={snapshot} />}
+      <Group title={t.app}>
+        {audio.stereo_mic && (
+          <Toggle
+            label={t.pauseOnMic}
+            detail={t.pauseOnMicDetail}
+            checked={config.pause_on_mic}
+            onChange={(enabled) => dispatch({ action: "set_pause_on_mic", enabled })}
+          />
+        )}
+        <Toggle
+          label={t.popup}
+          detail={features.nearby ? t.popupDetail : t.popupNoLe}
+          checked={config.ble_open_lid_popup}
+          onChange={(enabled) => dispatch({ action: "set_ble_open_lid_popup", enabled })}
+        >
           {device && (
             <Button variant="plain" size="sm" onClick={onPreviewPopup}>
               {t.preview}
             </Button>
           )}
-          <Switch
-            label={t.popup}
-            checked={config.ble_open_lid_popup}
-            onChange={(enabled) => dispatch({ action: "set_ble_open_lid_popup", enabled })}
-          />
-        </Row>
-        {features.connect && features.nearby && (
-          <Row label={t.connectOnWear} detail={t.connectOnWearDetail}>
-            <Switch
-              label={t.connectOnWear}
-              checked={config.connect_on_wear}
-              onChange={(enabled) => dispatch({ action: "set_connect_on_wear", enabled })}
-            />
-          </Row>
-        )}
-        {features.sharing !== null && (
-          <Row label={t.sharing} onClick={() => go("sharing")} chevron>
-            <Value>{features.sharing ? t.on : t.off}</Value>
-          </Row>
-        )}
-        {features.notifications && (
-          <Row label={t.lowBattery}>
-            <Switch
-              label={t.lowBattery}
-              checked={config.notifications}
-              onChange={(enabled) => dispatch({ action: "set_notifications", enabled })}
-            />
-          </Row>
-        )}
+        </Toggle>
       </Group>
+      <Group>
+        <Row label={t.advanced} detail={features.controls && t.advancedDetail} onClick={() => go("advanced")} chevron />
+      </Group>
+    </Page>
+  );
+}
 
+/** For testing, for games and for bug reports. */
+export function AdvancedPage({ snapshot, notice, dispatch, go, back }: PageProps) {
+  const { device, aap, audio, config, features } = snapshot;
+  const ready = isReady(snapshot);
+  const { imu } = aap;
+  const angles = [imu.yaw_deg, imu.pitch_deg, imu.roll_deg].map((deg) => `${deg.toFixed(0)}°`);
+  // Their microphone already works in stereo: then it's only for who had it off.
+  const asksStereo = features.codec && (!audio.stereo_mic || audio.autoswitch_headset);
+  const codecs = features.codec && audio.codecs.length > 1;
+
+  return (
+    <Page title={t.advanced} back={back} notice={notice}>
+      {(codecs || asksStereo) && (
+        <Group title={t.sound}>
+          {codecs && (
+            <Row label={t.codec}>
+              <Segmented
+                label={t.codec}
+                className="min-w-[132px]"
+                options={audio.codecs.map((c) => ({ value: c.profile, label: c.label }))}
+                value={audio.active_profile}
+                onChange={(profile) => dispatch({ action: "set_codec", profile })}
+              />
+            </Row>
+          )}
+          {asksStereo && (
+            <Toggle
+              label={t.keepStereo}
+              detail={t.keepStereoDetail}
+              checked={!audio.autoswitch_headset}
+              onChange={(enabled) => dispatch({ action: "set_anti_hfp", enabled })}
+            />
+          )}
+        </Group>
+      )}
+      {features.controls && device?.capabilities.has_head_tracking && (
+        <Group>
+          <Toggle
+            label={t.headTracking}
+            detail={
+              !imu.enabled ? (
+                t.headTrackingDetail
+              ) : imu.missing ? (
+                t.headTrackingMissing
+              ) : imu.seq > 0 ? (
+                <span className="tabular-nums">{angles.join("  ·  ")}</span>
+              ) : (
+                t.headTrackingWaiting
+              )
+            }
+            checked={imu.enabled}
+            disabled={!ready}
+            onChange={(enabled) => dispatch({ action: "set_head_tracking", enabled })}
+          />
+          {imu.enabled && (
+            <Toggle
+              label={t.openTrack}
+              detail={config.opentrack_target}
+              checked={imu.opentrack_enabled}
+              onChange={(enabled) =>
+                dispatch({ action: "set_open_track", enabled, target: config.opentrack_target })
+              }
+            />
+          )}
+        </Group>
+      )}
       <Group title={t.about}>
         <Row label={t.version} badge={features.beta && <Tag>Beta</Tag>}>
           <Value>{pkg.version}</Value>
@@ -352,26 +464,47 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back, onPreviewPo
 
 /* ── Press and hold ──────────────────────────────────── */
 
+/** Each mode's bit, and how they come. */
+const PRESS_MODES = [
+  [MODE_OFF, 0x01],
+  [MODE_ANC, 0x02],
+  [MODE_TRANSPARENCY, 0x04],
+  [MODE_ADAPTIVE, 0x08],
+] as const;
+const USUAL_PRESS_MODES = 0x0e;
+
 export function PressHoldPage({ snapshot, notice, dispatch, back }: PageProps) {
-  const { aap } = snapshot;
+  const { config, device } = snapshot;
+  const names = {
+    [MODE_OFF]: t.off,
+    [MODE_ANC]: t.cancellation,
+    [MODE_TRANSPARENCY]: t.transparency,
+    [MODE_ADAPTIVE]: t.adaptive,
+  };
+  const modes = PRESS_MODES.filter(([mode]) => mode !== MODE_ADAPTIVE || device?.capabilities.has_adaptive);
+  const mask =
+    ((device && config.press_modes?.[device.mac]) || USUAL_PRESS_MODES) &
+    modes.reduce((all, [, bit]) => all | bit, 0);
+  const chosen = modes.filter(([, bit]) => mask & bit).length;
   return (
     <Page title={t.pressAndHold} back={back} notice={notice}>
-      {(["left", "right"] as const).map((side) => {
-        const current = side === "left" ? aap.stem_left : aap.stem_right;
-        return (
-          <Group key={side} title={side === "left" ? t.left : t.right}>
-            {STEM_ACTIONS.map((id) => (
-              <Row
-                key={id}
-                label={t.stem[id]}
-                onClick={() => dispatch({ action: "set_stem_action", side, stem_action: id })}
-              >
-                {current === id && <Check size={15} className="text-accent" aria-hidden />}
-              </Row>
-            ))}
-          </Group>
-        );
-      })}
+      <section className="flex flex-col gap-1.5">
+        <Group title={t.pressSwitches}>
+          {modes.map(([mode, bit]) => {
+            const on = Boolean(mask & bit);
+            return (
+              <Toggle
+                key={mode}
+                label={names[mode]}
+                checked={on}
+                disabled={!isReady(snapshot) || (on && chosen <= 2)}
+                onChange={() => dispatch({ action: "set_press_modes", mask: mask ^ bit })}
+              />
+            );
+          })}
+        </Group>
+        <p className="m-0 px-1 text-small text-fg-2">{t.pressSwitchesHint}</p>
+      </section>
     </Page>
   );
 }

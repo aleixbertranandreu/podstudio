@@ -1,0 +1,9 @@
+{
+  "build": { "beforeBundleCommand": "sh ../../panels/build.sh" },
+  "bundle": {
+    "linux": {
+      "deb": { "files": { "/usr/share": "../../../panels/dist/share" } },
+      "rpm": { "files": { "/usr/share": "../../../panels/dist/share" } }
+    }
+  }
+}

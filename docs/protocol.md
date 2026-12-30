@@ -12,8 +12,8 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x0001` / `0x004D` / `0x000F` | Session handshake, H1/H2 extended feature flags, notification subscription |
 | **L2CAP `0x1001`** | `0x0004` | Real-time Left / Right / Case / Single battery levels & charging state (with closed-case `status=0x04` caching) |
 | **L2CAP `0x1001`** | `0x0006` | Optical in-ear detection (auto-pause and resume) |
-| **L2CAP `0x1001`** | `0x0009` (`0x0D`, `0x1A`, `0x1B`, `0x1C`, `0x1F`, `0x26`, `0x28`, `0x2E`, `0x34`, `0x36`, `0x38`) | Listening Mode, Cycle Mask, One-Bud ANC, Digital Crown, Chime Volume, Adaptive Volume, Conversation Awareness, Auto-ANC Strength, **Pro 3 Off-Mode Unlock (`0x34`)**, Head Gestures (`0x36`), Loud Sound Reduction (`0x38`), Stem Remapping (`0x16`/`0x17`) |
-| **L2CAP `0x1001`** | `0x0017` | **Live Head-Tracking IMU stream** (Yaw / Pitch / Roll + 6-DOF OpenTrack UDP bridge `127.0.0.1:4242`), and the [heart rate](#heart-rate) |
+| **L2CAP `0x1001`** | `0x0009` | Settings: see [Settings](#settings) |
+| **L2CAP `0x1001`** | `0x0017` | [Head tracking](#head-tracking), sent to OpenTrack over UDP (`127.0.0.1:4242`), and the [heart rate](#heart-rate) |
 | **L2CAP `0x1001`** | `0x001A` | **On-chip device rename** (UTF-8 up to 64 bytes) |
 | **L2CAP `0x1001`** | `0x001D` | Hardware model number (`A3064`), real firmware version, serial & device metadata |
 | **L2CAP `0x1001`** | `0x004B` | Live Conversation Awareness voice activity alerts |
@@ -22,6 +22,33 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x0030` / `0x0031` | Ask for the keys to their broadcasts, and the answer |
 | **L2CAP `0x1001`** | `0x000E`, `0x0010`, `0x0011`, `0x002E`, `0x0009` (`0x06`) | [Sharing](#sharing-with-an-iphone) the headphones with another device |
 | **BLE `0x004C`** | Type `0x07` | Proximity Pairing broadcast (battery, in-ear flags, lid), see [Broadcasts](#broadcasts) |
+
+## Settings
+
+`04 00 04 00 09 00`, then which one, two values and two zeros. They report their own the same way
+when they connect, though they don't answer a change, and PodStudio only shows the ones they
+report. On and off are 1 and 2.
+
+| | |
+|---|---|
+| `0D` | Noise control: 1 off, 2 cancellation, 3 transparency, 4 adaptive |
+| `1A` | What a press switches between, one bit each: 1 off, 2 cancellation, 4 transparency, 8 adaptive. Two at least; they keep it, but never report it |
+| `1B` | Noise control with one earbud |
+| `1C` | Digital Crown: 1 reversed, 2 normal |
+| `1F` | Volume of their own sounds, 0 to 100 |
+| `26` | Personalized volume |
+| `28` | Conversation awareness |
+| `2E` | Adaptive level, 0 to 100 |
+| `34` | Lets noise control be off |
+
+Up to 3.0, PodStudio took four others for what they aren't: `17` is how fast a double press is,
+`36` lets them connect by themselves, `38` is the level of a hearing protection limit, and nobody
+has documented `2A`. The names come from
+[LibrePods](https://github.com/librepods-org/librepods/blob/main/docs/control_commands.md), and
+what they keep to themselves from [calvados](https://github.com/kronerm/calvados).
+
+Loud sound reduction isn't here: it's a byte of its own, 0 or 1, at handle `0x001B` of the
+[same channel](#custom-transparency) as custom Transparency.
 
 ## Sharing with an iPhone
 
@@ -122,6 +149,35 @@ These facts come from [autopods](https://github.com/voltcrash/autopods) and
 [LibrePods](https://github.com/librepods-org/librepods/pull/702).
 No code from them is used here.
 
+## Head tracking
+
+It's another sensor of the [heart rate](#heart-rate)'s list, asked for and stopped the same way,
+here every 40 ms. Look for the one whose entry says `devmotion`: on AirPods Pro 3 it's number 16,
+next to 14, `activity`. Each reading is 58 bytes. Find them through the Protocol Buffers fields and
+not at a fixed place in the packet, since the message number before them takes one or two bytes:
+
+| Bytes | What |
+|---|---|
+| 0 | 1 |
+| 1–8 | Time, in nanoseconds |
+| 20–25 | The earbud's turn: x, y and z of a unit quaternion, 32768 being 1. The real part is left out and never negative |
+| 26–31 | How fast it turns around x, y and z, 512 being one radian per second |
+| 44–49 | Gravity on x, y and z, 1024 being 1 g |
+
+Integers are signed, 16 bits, little endian. The quaternion goes from the earbud to a world whose
+third axis points up: turning gravity with it leaves only that axis, and it matches the speed of
+turn (R² 0.99 over ten seconds).
+
+[LibrePods](https://github.com/librepods-org/librepods/pull/887) and
+[MousePods](https://github.com/starman-tech/Mousepods/blob/main/docs/DISCOVERIES.md) described these
+readings before; the second one has more of the fields, and the sensors of AirPods 3, which speak
+another protocol.
+
+The list's entry also has `H2HTransformation`, eight bytes: x, y, z and w of how the earbud sits.
+Turned by it, gravity falls on the head's second axis, so the angles are the head's and not the
+earbud's, with nothing to calibrate. PodStudio measures them from where the head points when it's
+turned on. This part comes from one pair of AirPods Pro 3.
+
 ## Microphone
 
 Checked on AirPods Pro 3. After the start message, the headphones answer and send packets
@@ -150,8 +206,8 @@ idea from [pods](https://github.com/superultrainc/pods).
 
 | Family | Supported Models (`PID`) | Capabilities |
 |---|---|---|
-| **AirPods Pro** | Pro 1 (`0x200E`), Pro 2 Lightning (`0x2014`), Pro 2 USB-C (`0x2024`), **Pro 3 (`0x2027`)** | ANC, Transparency, Adaptive, Off Unlock (`0x34`), Conversation Awareness, Head Gestures, IMU Head Tracking, Custom Transparency, Case Battery |
-| **AirPods** | Gen 1 (`0x2002`), Gen 2 (`0x200F`), Gen 3 (`0x2013`), AirPods 4 (`0x2019`), **AirPods 4 ANC (`0x201B`)**, **AirPods 5 (`0x2036`, wireless charging `0x2030`)** | Ear Detection, Auto-Pause, Stem Controls, Head Tracking (Gen 3/4), Full ANC/Adaptive/Head Gestures on 4 ANC and 5 |
+| **AirPods Pro** | Pro 1 (`0x200E`), Pro 2 Lightning (`0x2014`), Pro 2 USB-C (`0x2024`), **Pro 3 (`0x2027`)** | ANC, Transparency, Adaptive, Off Unlock (`0x34`), Conversation Awareness, IMU Head Tracking, Custom Transparency, Case Battery |
+| **AirPods** | Gen 1 (`0x2002`), Gen 2 (`0x200F`), Gen 3 (`0x2013`), AirPods 4 (`0x2019`), **AirPods 4 ANC (`0x201B`)**, **AirPods 5 (`0x2036`, wireless charging `0x2030`)** | Ear Detection, Auto-Pause, Stem Controls, Head Tracking (Gen 3/4), Full ANC/Adaptive on 4 ANC and 5 |
 | **AirPods Max** | Lightning (`0x200A`), **USB-C (`0x201F`)**, **Max 2 (`0x202D`)** | Single Battery, ANC / Transparency / Off, Digital Crown Direction (`0x1C`), Head Tracking IMU |
 | **Beats In-Ear** | Powerbeats³ (`0x2003`), BeatsX (`0x2005`), Powerbeats Pro (`0x200B`), Powerbeats (`0x200D`), Beats Flex (`0x2010`), Studio Buds (`0x2011`), **Beats Fit Pro (`0x2012`)**, Studio Buds+ (`0x2016`), Solo Buds (`0x2026`), **Powerbeats Pro 2 (`0x201D`, `0x2028`)**, Powerbeats Fit (`0x202F`) | Model-specific ANC/Transparency, Adaptive (Powerbeats Pro 2), Ear Detection, Case Battery |
 | **Beats Over-Ear** | Solo³ (`0x2006`), Studio³ (`0x2009`), Solo Pro (`0x200C`), **Studio Pro (`0x2017`)**, **Solo 4 (`0x2025`)** | Single Battery, ANC/Transparency (ANC models), Head Tracking IMU (Studio Pro / Solo 4) |
