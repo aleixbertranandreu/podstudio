@@ -4,7 +4,7 @@
 //! Windows KMDF `\\.\PodStudioAAP` bridge).
 
 use crate::state::{
-    AAPState, BatteryInfo, CrownDirection, StemAction, MODE_ADAPTIVE,
+    AAPState, BatteryInfo, CrownDirection, MODE_ADAPTIVE,
     MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 
@@ -63,8 +63,6 @@ pub const OP_MICROPHONE: u16 = 0x0058;
 pub const CMD_MIC_MODE: u8 = 0x01;
 pub const CMD_EAR_DETECTION_ENABLE: u8 = 0x0A;
 pub const CMD_LISTENING_MODE: u8 = 0x0D;
-/// Press and hold: what the right one does, then the left one.
-pub const CMD_STEM_HOLD: u8 = 0x16;
 pub const CMD_LISTENING_MODE_CONFIGS: u8 = 0x1A;
 pub const CMD_ONE_BUD_ANC: u8 = 0x1B;
 pub const CMD_CROWN_DIRECTION: u8 = 0x1C;
@@ -108,11 +106,6 @@ pub fn mic_frames(pkt: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
 
 /// Build a standard 11-byte AAP control packet (`04 00 04 00 09 00 <ident> <val> 00 00 00`).
 pub fn build_control_packet(ident: u8, data1: u8) -> [u8; 11] {
-    build_control_pair(ident, data1, 0)
-}
-
-/// The same, for settings with a second value.
-pub fn build_control_pair(ident: u8, data1: u8, data2: u8) -> [u8; 11] {
     [
         AAP_HEADER[0],
         AAP_HEADER[1],
@@ -122,7 +115,7 @@ pub fn build_control_pair(ident: u8, data1: u8, data2: u8) -> [u8; 11] {
         0x00,
         ident,
         data1,
-        data2,
+        0x00,
         0x00,
         0x00,
     ]
@@ -256,10 +249,6 @@ pub fn apply_packet(state: &mut AAPState, data: &[u8], now_ts: f64) -> bool {
                     state.listening_mode = Some(val);
                     updated = true;
                 }
-                CMD_LISTENING_MODE_CONFIGS => {
-                    state.listening_mode_configs = val & 0x0F;
-                    updated = true;
-                }
                 CMD_AUTO_ANC_STRENGTH if val <= 100 => {
                     state.auto_anc_strength = val;
                     updated = true;
@@ -286,11 +275,6 @@ pub fn apply_packet(state: &mut AAPState, data: &[u8], now_ts: f64) -> bool {
                 }
                 CMD_MIC_MODE if val <= 2 => {
                     state.mic_mode = Some(val);
-                    updated = true;
-                }
-                CMD_STEM_HOLD if data.len() >= 9 => {
-                    state.stem_right = StemAction::from_raw(val);
-                    state.stem_left = StemAction::from_raw(data[8]);
                     updated = true;
                 }
                 CMD_CROWN_DIRECTION if val == 1 || val == 2 => {
@@ -370,8 +354,8 @@ pub fn apply_packet(state: &mut AAPState, data: &[u8], now_ts: f64) -> bool {
     updated
 }
 
-/// Compute the next listening mode according to the active cycle mask (`listening_mode_configs`).
-pub fn next_cycle_mode(state: &AAPState) -> Option<u8> {
+/// The mode after this one, among those in `mask` (see `CMD_LISTENING_MODE_CONFIGS`).
+pub fn next_cycle_mode(state: &AAPState, mask: u8) -> Option<u8> {
     if !state.aap_connected {
         return None;
     }
@@ -383,7 +367,7 @@ pub fn next_cycle_mode(state: &AAPState) -> Option<u8> {
     ];
     let mut enabled: Vec<u8> = order
         .iter()
-        .filter(|(_, bit)| state.listening_mode_configs & bit != 0)
+        .filter(|(_, bit)| mask & bit != 0)
         .map(|(m, _)| *m)
         .collect();
     if enabled.is_empty() {
@@ -487,17 +471,25 @@ mod tests {
     }
 
     #[test]
-    fn press_and_hold_and_crown() {
+    fn settings_only_change_with_their_own_command() {
         let mut st = AAPState::default();
-        assert_eq!((st.stem_left, st.stem_right, st.crown_direction), (None, None, None));
-        let pkt = build_control_pair(CMD_STEM_HOLD, StemAction::Siri as u8, StemAction::NoiseControl as u8);
-        assert_eq!(pkt[6..], [0x16, 5, 1, 0, 0]);
-        assert!(apply_packet(&mut st, &pkt, 1.0));
-        assert_eq!((st.stem_right, st.stem_left), (Some(StemAction::Siri), Some(StemAction::NoiseControl)));
-        // 17 is how fast a double press is, not the other side.
-        assert!(!apply_packet(&mut st, &build_control_packet(0x17, 0), 2.0));
-        assert_eq!(st.stem_right, Some(StemAction::Siri));
-        assert!(apply_packet(&mut st, &build_control_packet(CMD_CROWN_DIRECTION, 0x01), 3.0));
+        // How fast a double press is, connecting by themselves, and a hearing protection limit.
+        for (ident, value) in [(0x17, 0), (0x36, 1), (0x38, 0x52)] {
+            assert!(!apply_packet(&mut st, &build_control_packet(ident, value), 1.0));
+        }
+        assert_eq!(st.crown_direction, None);
+        assert!(apply_packet(&mut st, &build_control_packet(CMD_CROWN_DIRECTION, 0x01), 2.0));
         assert_eq!(st.crown_direction, Some(CrownDirection::BackToFront));
+    }
+
+    #[test]
+    fn cycles_through_the_chosen_modes() {
+        let mut st = AAPState { listening_mode: Some(MODE_ANC), ..Default::default() };
+        assert_eq!(next_cycle_mode(&st, 0x06), None, "not connected");
+        st.aap_connected = true;
+        assert_eq!(next_cycle_mode(&st, 0x06), Some(MODE_TRANSPARENCY));
+        st.listening_mode = Some(MODE_TRANSPARENCY);
+        assert_eq!(next_cycle_mode(&st, 0x06), Some(MODE_ANC));
+        assert_eq!(next_cycle_mode(&st, 0x0E), Some(MODE_ADAPTIVE));
     }
 }

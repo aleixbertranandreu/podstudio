@@ -1,12 +1,12 @@
 //! Native Linux `AF_BLUETOOTH` / `BTPROTO_L2CAP` (`PSM 0x1001`) AAP transport.
 
 use podstudio_core::aap::{
-    self, build_control_packet, build_control_pair,
+    self, build_control_packet,
     build_rename_packet, hex_string, init_sequence, next_cycle_mode, AAP_PSM,
     CMD_ADAPTIVE_VOLUME, CMD_ALLOW_OFF_MODE, CMD_AUTO_ANC_STRENGTH, CMD_CHIME_VOLUME,
     CMD_CONVERSATION_DETECT, CMD_CROWN_DIRECTION, CMD_LISTENING_MODE,
     CMD_LISTENING_MODE_CONFIGS, CMD_MIC_MODE, CMD_ONE_BUD_ANC,
-    CMD_STEM_HOLD, PKT_HEAD_TRACKING_START, PKT_HEAD_TRACKING_STOP,
+    PKT_HEAD_TRACKING_START, PKT_HEAD_TRACKING_STOP,
     PKT_REQUEST_NOTIFICATIONS,
 };
 use crate::mic::StereoMic;
@@ -14,7 +14,7 @@ use podstudio_core::heart::{self, Ready};
 use podstudio_core::sharing::{Activity, Address, Turns};
 use podstudio_core::proximity::{self, ProximityKeys};
 use podstudio_core::{
-    AAPState, CrownDirection, OpenTrackBridge, StemAction, MODE_ADAPTIVE,
+    AAPState, CrownDirection, OpenTrackBridge, MODE_ADAPTIVE,
     MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 use std::collections::VecDeque;
@@ -373,8 +373,8 @@ impl L2capAapClient {
         ok
     }
 
-    pub fn cycle_listening_mode(&self) -> Option<u8> {
-        let next = next_cycle_mode(&self.state())?;
+    pub fn cycle_listening_mode(&self, mask: u8) -> Option<u8> {
+        let next = next_cycle_mode(&self.state(), mask)?;
         if self.set_listening_mode(next) {
             Some(next)
         } else {
@@ -382,20 +382,9 @@ impl L2capAapClient {
         }
     }
 
-    pub fn set_listening_mode_configs(&self, mask: u8) -> bool {
-        let clean = mask & 0x0F;
-        if clean == 0 {
-            return false;
-        }
-        let ok = self.send_control(CMD_LISTENING_MODE_CONFIGS, clean);
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.listening_mode_configs = clean;
-            }
-            self.report();
-        }
-        ok
+    /// What press and hold switches between. They want two at least.
+    pub fn set_press_modes(&self, mask: u8) -> bool {
+        self.send_control(CMD_LISTENING_MODE_CONFIGS, mask)
     }
 
     pub fn set_auto_anc_strength(&self, level: u8) -> bool {
@@ -478,28 +467,6 @@ impl L2capAapClient {
         ok
     }
 
-    pub fn set_stem_action(&self, side: &str, action: StemAction) -> bool {
-        let is_right = side.eq_ignore_ascii_case("right") || side.eq_ignore_ascii_case("r");
-        // Both sides travel together: without the other one's, this would change it too.
-        let (left, right) = {
-            let st = self.state.lock().unwrap();
-            let (Some(left), Some(right)) = (st.stem_left, st.stem_right) else {
-                return false;
-            };
-            if is_right { (left, action) } else { (action, right) }
-        };
-        let ok = self.send_raw(&build_control_pair(CMD_STEM_HOLD, right as u8, left as u8));
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.stem_left = Some(left);
-                st.stem_right = Some(right);
-            }
-            self.report();
-        }
-        ok
-    }
-
     pub fn set_crown_direction(&self, dir: CrownDirection) -> bool {
         let ok = self.send_control(CMD_CROWN_DIRECTION, dir as u8);
         if ok {
@@ -565,11 +532,19 @@ impl L2capAapClient {
         } else {
             &PKT_HEAD_TRACKING_STOP
         };
+        // Like the heart rate, they only send it to whoever is using them.
+        if enabled {
+            let claim = self.turns.lock().unwrap().claim();
+            if let Some(claim) = claim {
+                self.send_raw(&claim);
+            }
+        }
         let ok = self.send_raw(pkt);
         if ok {
             {
                 let mut st = self.state.lock().unwrap();
                 st.imu.enabled = enabled;
+                st.imu.seq = 0;
             }
             self.report();
         }

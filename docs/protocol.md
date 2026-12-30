@@ -26,13 +26,13 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 ## Settings
 
 `04 00 04 00 09 00`, then which one, two values and two zeros. They report their own the same way
-when they connect, and PodStudio only shows the ones they report. On and off are 1 and 2.
+when they connect, though they don't answer a change, and PodStudio only shows the ones they
+report. On and off are 1 and 2.
 
 | | |
 |---|---|
 | `0D` | Noise control: 1 off, 2 cancellation, 3 transparency, 4 adaptive |
-| `16` | Press and hold, the right one and then the left: 1 noise control, 5 Siri |
-| `1A` | What a press switches between, one bit each: 1 off, 2 cancellation, 4 transparency, 8 adaptive |
+| `1A` | What a press switches between, one bit each: 1 off, 2 cancellation, 4 transparency, 8 adaptive. Two at least; they keep it, but never report it |
 | `1B` | Noise control with one earbud |
 | `1C` | Digital Crown: 1 reversed, 2 normal |
 | `1F` | Volume of their own sounds, 0 to 100 |
@@ -44,9 +44,10 @@ when they connect, and PodStudio only shows the ones they report. On and off are
 Up to 3.0, PodStudio took four others for what they aren't: `17` is how fast a double press is,
 `36` lets them connect by themselves, `38` is the level of a hearing protection limit, and nobody
 has documented `2A`. The names come from
-[LibrePods](https://github.com/librepods-org/librepods/blob/main/docs/control_commands.md).
+[LibrePods](https://github.com/librepods-org/librepods/blob/main/docs/control_commands.md), and
+what they keep to themselves from [calvados](https://github.com/kronerm/calvados).
 
-Loud sound reduction isn't here: it's a byte of its own, 0 or 1, at handle `0x001B` of the
+Loud sound reduction isn't here: it's the first of four bytes, 0 or 1, at handle `0x001B` of the
 [same channel](#custom-transparency) as custom Transparency.
 
 ## Sharing with an iPhone

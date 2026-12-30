@@ -10,7 +10,6 @@ export type DriverStatus =
   | "windows_ble_only"
   | "unavailable";
 
-export type StemAction = "noise_control" | "siri";
 
 export type CrownDirection = "front_to_back" | "back_to_front";
 
@@ -153,7 +152,6 @@ export interface AAPState {
   secondary_ear: number;
   ear_data_received: boolean;
   listening_mode: number | null;
-  listening_mode_configs: number;
   auto_anc_strength: number;
   chime_volume: number;
   conversation_detect: boolean | null;
@@ -161,8 +159,6 @@ export interface AAPState {
   one_bud_anc: boolean | null;
   mic_mode: number | null;
   /** Null until the headphones say they have it. */
-  stem_left: StemAction | null;
-  stem_right: StemAction | null;
   crown_direction: CrownDirection | null;
   imu: HeadTrackingImu;
   heart: HeartRate;
@@ -231,6 +227,8 @@ export interface AppConfig {
   notifications: boolean;
   theme: "dark" | "light" | "auto";
   low_battery_warn: number;
+  /** What press and hold switches between, by address, if it was chosen here. */
+  press_modes?: Record<string, number>;
   eq: EqConfig;
   opentrack_target: string;
 }

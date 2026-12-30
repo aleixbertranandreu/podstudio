@@ -1,0 +1,29 @@
+/* Only what GNOME has nothing for. Colours come from the theme. */
+
+.podstudio-menu { min-width: 23em; }
+.podstudio-row { padding-top: 6px; padding-bottom: 6px; }
+.podstudio-row .popup-menu-ornament { width: 0; }
+.podstudio-box { spacing: 12px; }
+.podstudio-header { spacing: 0; }
+.podstudio-modes { spacing: 2px; }
+.podstudio-title { font-weight: bold; }
+.podstudio-detail { font-size: 0.9em; }
+.podstudio-small { font-size: 0.8em; }
+.podstudio-bar-level { padding-right: 4px; font-feature-settings: "tnum"; }
+
+.podstudio-battery { spacing: 4px; }
+.podstudio-value { font-weight: bold; font-feature-settings: "tnum"; }
+.podstudio-charging { icon-size: 12px; padding-left: 4px; }
+.podstudio-level { height: 4px; }
+.podstudio-low { color: #e66100; }
+
+.podstudio-mode { spacing: 4px; }
+.podstudio-mode-button { padding: 10px; }
+.podstudio-mode-button:checked,
+.podstudio-mode-button:checked:hover,
+.podstudio-mode-button:checked:focus {
+  background-color: #3584e4;
+  background-color: -st-accent-color;
+  color: #ffffff;
+}
+.podstudio-mode-icon { icon-size: 20px; }

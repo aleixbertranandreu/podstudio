@@ -1,0 +1,10 @@
+{
+    "uuid": "podstudio@aleixbertranandreu",
+    "name": "PodStudio",
+    "description": "Battery and noise control for AirPods and Beats. Needs PodStudio 3.1 or later.",
+    "icon": "audio-headphones",
+    "max-instances": 1,
+    "website": "https://github.com/aleixbertranandreu/podstudio",
+    "author": "aleixbertranandreu",
+    "version": "3.1.0"
+}

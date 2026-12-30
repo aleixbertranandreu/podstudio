@@ -62,7 +62,7 @@ What a Mac does with your AirPods, and what PodStudio does on Linux:
 | Noise Cancellation, Transparency and Adaptive | ✓ |
 | Conversation Awareness and Personalized Volume | ✓ |
 | Pauses when you take one out | ✓ |
-| Choose what press and hold does, and their name | ✓ |
+| Choose what press and hold switches between, and their name | ✓ |
 | Transparency tuned for each ear | ✓ |
 | An equalizer | ✓ Five bands |
 | Records without losing the stereo | ✓ |
