@@ -5,8 +5,10 @@ import { proximityFromSnapshot, useAppearance, useFitWindow } from "./hooks/useW
 import { OpenLidPopup } from "./OpenLidPopup";
 import { MainView } from "./views/Main";
 import {
+  AdvancedPage,
   DiagnosticsPage,
   EqPage,
+  MorePage,
   PressHoldPage,
   SettingsPage,
   SettingsRoot,
@@ -15,10 +17,19 @@ import {
 } from "./views/Settings";
 
 type Page = "main" | SettingsPage;
-const PAGES: Page[] = ["main", "settings", "press", "eq", "sharing", "transparency", "diagnostics"];
-
-const depth = (p: Page) => (p === "main" ? 0 : p === "settings" ? 1 : 2);
-const parent = (p: Page): Page => (p === "main" || p === "settings" ? "main" : "settings");
+/** Where "back" goes from each page. */
+const PARENT: Record<Page, Page> = {
+  main: "main",
+  settings: "main",
+  press: "settings",
+  eq: "settings",
+  sharing: "settings",
+  more: "settings",
+  transparency: "more",
+  advanced: "more",
+  diagnostics: "advanced",
+};
+const depth = (p: Page): number => (p === "main" ? 0 : 1 + depth(PARENT[p]));
 
 const slide = {
   enter: (dir: number) => ({ x: dir * 24, opacity: 0 }),
@@ -38,7 +49,7 @@ export function App() {
 
   const [page, setPage] = useState<Page>(() => {
     const view = new URLSearchParams(window.location.search).get("view");
-    return PAGES.includes(view as Page) ? (view as Page) : "main";
+    return view && view in PARENT ? (view as Page) : "main";
   });
   const [dir, setDir] = useState(1);
   const [preview, setPreview] = useState(false);
@@ -52,7 +63,7 @@ export function App() {
     },
     [page]
   );
-  const back = useCallback(() => go(parent(page)), [go, page]);
+  const back = useCallback(() => go(PARENT[page]), [go, page]);
 
   const previewPopup = useCallback(async () => {
     const payload = proximityFromSnapshot(snapshot);
@@ -100,6 +111,8 @@ export function App() {
                 />
               )}
               {page === "settings" && <SettingsRoot {...pageProps} />}
+              {page === "more" && <MorePage {...pageProps} />}
+              {page === "advanced" && <AdvancedPage {...pageProps} />}
               {page === "press" && <PressHoldPage {...pageProps} />}
               {page === "eq" && <EqPage {...pageProps} />}
               {page === "transparency" && <TransparencyPage {...pageProps} />}

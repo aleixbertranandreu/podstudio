@@ -42,55 +42,38 @@ pub fn listening_mode_name(mode: u8) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StemAction {
-    Off = 0,
-    #[default]
     NoiseControl = 1,
-    Siri = 2,
-    PlayPause = 3,
-    NextTrack = 4,
-    PrevTrack = 5,
+    Siri = 5,
 }
 
 impl StemAction {
-    pub fn from_raw(v: u8) -> Self {
+    pub fn from_raw(v: u8) -> Option<Self> {
         match v {
-            0 => Self::Off,
-            1 => Self::NoiseControl,
-            2 => Self::Siri,
-            3 => Self::PlayPause,
-            4 => Self::NextTrack,
-            5 => Self::PrevTrack,
-            _ => Self::NoiseControl,
+            1 => Some(Self::NoiseControl),
+            5 => Some(Self::Siri),
+            _ => None,
         }
-    }
-
-    pub fn to_raw(self) -> u8 {
-        self as u8
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CrownDirection {
-    #[default]
-    FrontToBack = 1,
-    BackToFront = 2,
+    /// Reversed.
+    BackToFront = 1,
+    FrontToBack = 2,
 }
 
 impl CrownDirection {
-    pub fn from_raw(v: u8) -> Self {
-        if v == 2 {
-            Self::BackToFront
-        } else {
-            Self::FrontToBack
+    pub fn from_raw(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::BackToFront),
+            2 => Some(Self::FrontToBack),
+            _ => None,
         }
-    }
-
-    pub fn to_raw(self) -> u8 {
-        self as u8
     }
 }
 
@@ -595,14 +578,12 @@ pub struct AAPState {
     pub conversation_detect: Option<bool>,
     pub adaptive_volume: Option<bool>,
     pub one_bud_anc: Option<bool>,
-    pub loud_sound_reduction: Option<bool>,
-    pub head_gestures: Option<bool>,
     pub mic_mode: Option<u8>,
     /// An app is using the stereo microphone.
     pub mic_in_use: bool,
-    pub stem_left: StemAction,
-    pub stem_right: StemAction,
-    pub crown_direction: CrownDirection,
+    pub stem_left: Option<StemAction>,
+    pub stem_right: Option<StemAction>,
+    pub crown_direction: Option<CrownDirection>,
     pub imu: HeadTrackingImu,
     #[serde(default)]
     pub heart: HeartRate,
@@ -634,13 +615,11 @@ impl Default for AAPState {
             conversation_detect: None,
             adaptive_volume: None,
             one_bud_anc: None,
-            loud_sound_reduction: None,
-            head_gestures: None,
             mic_mode: None,
             mic_in_use: false,
-            stem_left: StemAction::NoiseControl,
-            stem_right: StemAction::NoiseControl,
-            crown_direction: CrownDirection::FrontToBack,
+            stem_left: None,
+            stem_right: None,
+            crown_direction: None,
             imu: HeadTrackingImu::default(),
             heart: HeartRate::default(),
             sharing: Sharing::default(),
@@ -744,8 +723,9 @@ pub enum DaemonCommand {
     SetConversation { enabled: bool },
     SetAdaptiveVolume { enabled: bool },
     SetOneBudAnc { enabled: bool },
-    SetLoudSoundReduction { enabled: bool },
-    SetHeadGestures { enabled: bool },
+    /// Answers with the setting, if the headphones have it.
+    GetLoudSounds,
+    SetLoudSounds { enabled: bool },
     SetMicMode { mode: u8 },
     SetStemAction { side: String, stem_action: StemAction },
     SetCrownDirection { direction: CrownDirection },
@@ -759,7 +739,6 @@ pub enum DaemonCommand {
     GetTransparency,
     SetTransparency { config: Transparency },
     SetEq { config: EqConfig },
-    PlayFindMyChime { side: String },
     SetAutoPause { enabled: bool },
     SetPauseOnMic { enabled: bool },
     SetNotifications { enabled: bool },

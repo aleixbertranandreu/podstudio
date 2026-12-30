@@ -10,13 +10,7 @@ export type DriverStatus =
   | "windows_ble_only"
   | "unavailable";
 
-export type StemAction =
-  | "off"
-  | "noise_control"
-  | "siri"
-  | "play_pause"
-  | "next_track"
-  | "prev_track";
+export type StemAction = "noise_control" | "siri";
 
 export type CrownDirection = "front_to_back" | "back_to_front";
 
@@ -41,7 +35,6 @@ export interface DeviceCapabilities {
   single_battery: boolean;
   has_head_tracking: boolean;
   has_heart_rate: boolean;
-  has_head_gestures: boolean;
   has_digital_crown: boolean;
   has_stem_controls: boolean;
   has_double_tap: boolean;
@@ -166,12 +159,11 @@ export interface AAPState {
   conversation_detect: boolean | null;
   adaptive_volume: boolean | null;
   one_bud_anc: boolean | null;
-  loud_sound_reduction: boolean | null;
-  head_gestures: boolean | null;
   mic_mode: number | null;
-  stem_left: StemAction;
-  stem_right: StemAction;
-  crown_direction: CrownDirection;
+  /** Null until the headphones say they have it. */
+  stem_left: StemAction | null;
+  stem_right: StemAction | null;
+  crown_direction: CrownDirection | null;
   imu: HeadTrackingImu;
   heart: HeartRate;
   sharing: Sharing;
@@ -222,6 +214,8 @@ export interface PlatformFeatures {
 export interface CommandResult {
   /** The answer to `get_transparency` and `set_transparency`. */
   transparency?: Transparency;
+  /** The answer to `get_loud_sounds` and `set_loud_sounds`. */
+  loud_sounds?: boolean;
   ok: boolean;
   /** Why it failed; see `errorText` in lib/i18n. */
   code?: string;

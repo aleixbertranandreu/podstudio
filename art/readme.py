@@ -408,8 +408,8 @@ def mic(c):
 
 def terminal(c):
     T = 9
-    lines = [("podstudio anc", 6), ("podstudio chime left", 30), ("podstudio toggle", 56)]
-    done = [("# noise cancellation on", 17), ("# play a sound in the left one", 45), ("# open the window", 69)]
+    lines = [("podstudio anc", 6), ("podstudio transparency", 30), ("podstudio toggle", 56)]
+    done = [("# noise cancellation on", 17), ("# hear what's around you", 46), ("# open the window", 69)]
     ch = 9.03
     css, body = "text.t{font-family:'JetBrains Mono',ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;font-size:15px}", []
     body.append(f'<rect x="28" y="28" width="{W - 56}" height="196" rx="10" fill="{c["app"]}" stroke="{c["edge"]}"/>')
@@ -424,7 +424,7 @@ def terminal(c):
                     f'<text class="t" x="48" y="{yy}" style="fill:{c["accent"]}">$</text>'
                     f'<text class="t" x="66" y="{yy}" clip-path="url(#t{i})" textLength="{w:.0f}">{cmd}</text>'
                     f'<g class="r{i}"><text class="t" x="48" y="{yy + 22}" style="fill:{c["fg2"]};font-size:13px">{res}</text></g>')
-    return svg("terminal", W, H, "".join(body) + TITLE("Made for your keyboard", "A CLI for Waybar, Hyprland and scripts."), css, "Commands: podstudio anc, chime left, toggle", c)
+    return svg("terminal", W, H, "".join(body) + TITLE("Made for your keyboard", "A CLI for Waybar, Hyprland and scripts."), css, "Commands: podstudio anc, transparency, toggle", c)
 
 
 def family(c):

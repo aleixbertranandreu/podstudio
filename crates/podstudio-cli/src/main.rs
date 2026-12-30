@@ -157,7 +157,6 @@ fn print_help() {
            connect | disconnect       Connect/disconnect active AirPods/Beats\n  \
            rename <name>              Write new name on-chip via AAP 0x1A\n  \
            popup                      Show the battery pop-up\n  \
-           chime [left|right|both]    Play locate chime\n  \
            daemon                     Run headless Linux D-Bus/L2CAP service"
     );
 }
@@ -218,10 +217,6 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             run(&json!({ "action": "rename_device", "name": name }))
-        }
-        "chime" => {
-            let side = args.get(1).map(String::as_str).unwrap_or("both");
-            run(&json!({ "action": "play_find_my_chime", "side": side }))
         }
         #[cfg(target_os = "linux")]
         "daemon" => {

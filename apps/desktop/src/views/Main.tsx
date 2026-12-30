@@ -32,18 +32,12 @@ export function shortName(model = ""): string {
 function DeviceMenu({
   devices,
   current,
-  connected,
-  canConnect,
   onSelect,
-  onToggleConnection,
   onClose,
 }: {
   devices: BTDevice[];
   current: BTDevice | null;
-  connected: boolean;
-  canConnect: boolean;
   onSelect: (mac: string) => void;
-  onToggleConnection: () => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -99,22 +93,6 @@ function DeviceMenu({
           </button>
         );
       })}
-      {current && canConnect && (
-        <>
-          <div className="mx-2 my-1 h-px bg-line" />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onClose();
-              onToggleConnection();
-            }}
-            className="rounded-control border-0 bg-transparent px-2.5 py-1.5 text-left text-body text-fg hover:bg-fill"
-          >
-            {connected ? t.disconnect : t.connect}
-          </button>
-        </>
-      )}
     </motion.div>
   );
 }
@@ -385,7 +363,7 @@ export function MainView({
     <div className="flex flex-col gap-4 p-4">
       <header className="flex items-start gap-2">
         <div className="relative min-w-0 flex-1">
-          {device ? (
+          {device && devices.length > 1 ? (
             <button
               type="button"
               aria-haspopup="menu"
@@ -397,21 +375,31 @@ export function MainView({
               <ChevronDown size={14} className="shrink-0 text-fg-3" aria-hidden />
             </button>
           ) : (
-            <h1 className="m-0 py-0.5 text-title font-semibold text-fg">PodStudio</h1>
+            <h1 className="m-0 truncate py-0.5 text-title font-semibold text-fg">
+              {device?.name ?? "PodStudio"}
+            </h1>
           )}
-          {subtitle && <p className="m-0 truncate text-small text-fg-2">{subtitle}</p>}
+          {subtitle && (
+            <div className="flex items-center gap-1.5 text-small">
+              <span className="truncate text-fg-2">{subtitle}</span>
+              {connected && features.connect && (
+                <button
+                  type="button"
+                  onClick={() => dispatch({ action: "disconnect", mac: device?.mac ?? null })}
+                  className="-my-1 shrink-0 rounded-control border-0 bg-transparent px-1.5 py-1 text-small font-medium text-accent hover:bg-fill"
+                >
+                  {t.disconnect}
+                </button>
+              )}
+            </div>
+          )}
           <AnimatePresence>
             {menuOpen && (
               <DeviceMenu
                 devices={devices}
                 current={device}
-                connected={connected}
-                canConnect={features.connect}
                 onClose={() => setMenuOpen(false)}
                 onSelect={(mac) => dispatch({ action: "select_device", mac })}
-                onToggleConnection={() =>
-                  dispatch({ action: connected ? "disconnect" : "connect", mac: device?.mac ?? null })
-                }
               />
             )}
           </AnimatePresence>

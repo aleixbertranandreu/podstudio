@@ -31,6 +31,8 @@ const HEART_OFF: HeartRate = {
 const DEMO_EAR = { amplification: 0.35, tone: 0.1, conversation_boost: true, noise_reduction: 0.3 };
 let demoTransparency: Transparency = { enabled: true, left: DEMO_EAR, right: DEMO_EAR };
 
+let demoLoudSounds = true;
+
 /** A made-up half hour for the browser demo: rest, a walk, and rest again. */
 function demoHeart(seconds: number): HeartRate {
   const at = (s: number) =>
@@ -70,7 +72,6 @@ const DEMO_DEVICES: BTDevice[] = [
       single_battery: false,
       has_head_tracking: true,
       has_heart_rate: true,
-      has_head_gestures: true,
       has_digital_crown: false,
       has_stem_controls: true,
       has_double_tap: false,
@@ -102,7 +103,6 @@ const DEMO_DEVICES: BTDevice[] = [
       single_battery: false,
       has_head_tracking: true,
       has_heart_rate: false,
-      has_head_gestures: true,
       has_digital_crown: false,
       has_stem_controls: true,
       has_double_tap: false,
@@ -134,7 +134,6 @@ const DEMO_DEVICES: BTDevice[] = [
       single_battery: true,
       has_head_tracking: true,
       has_heart_rate: false,
-      has_head_gestures: false,
       has_digital_crown: true,
       has_stem_controls: false,
       has_double_tap: false,
@@ -166,7 +165,6 @@ const DEMO_DEVICES: BTDevice[] = [
       single_battery: false,
       has_head_tracking: true,
       has_heart_rate: false,
-      has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: true,
       has_double_tap: false,
@@ -198,7 +196,6 @@ const DEMO_DEVICES: BTDevice[] = [
       single_battery: true,
       has_head_tracking: true,
       has_heart_rate: false,
-      has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
       has_double_tap: false,
@@ -233,7 +230,6 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       single_battery: false,
       has_head_tracking: false,
       has_heart_rate: false,
-      has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
       has_double_tap: true,
@@ -265,7 +261,6 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       single_battery: false,
       has_head_tracking: false,
       has_heart_rate: false,
-      has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
       has_double_tap: false,
@@ -297,7 +292,6 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       single_battery: false,
       has_head_tracking: true,
       has_heart_rate: false,
-      has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: true,
       has_double_tap: false,
@@ -329,7 +323,6 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       single_battery: true,
       has_head_tracking: false,
       has_heart_rate: false,
-      has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
       has_double_tap: false,
@@ -361,7 +354,6 @@ const DEMO_BY_FAMILY: Record<string, BTDevice> = {
       single_battery: true,
       has_head_tracking: true,
       has_heart_rate: false,
-      has_head_gestures: false,
       has_digital_crown: false,
       has_stem_controls: false,
       has_double_tap: false,
@@ -463,12 +455,10 @@ export function makeDemoSnapshot(
       conversation_detect: false,
       adaptive_volume: true,
       one_bud_anc: false,
-      loud_sound_reduction: true,
-      head_gestures: true,
       mic_mode: 0,
-      stem_left: "noise_control",
-      stem_right: "noise_control",
-      crown_direction: "front_to_back",
+      stem_left: active.capabilities.has_stem_controls ? "noise_control" : null,
+      stem_right: active.capabilities.has_stem_controls ? "noise_control" : null,
+      crown_direction: active.capabilities.has_digital_crown ? "front_to_back" : null,
       imu: {
         enabled: false,
         yaw_deg: 0,
@@ -521,7 +511,7 @@ function emptySnapshot(): StateSnapshot {
 /**
  * Browser demo knobs, for design review and screenshots:
  * ?connected=0 · ?devices=0 · ?link=opening|failed · ?platform=windows ·
- * ?le=off · ?other_output=1 · ?mic=headphones · ?mode=1..4 · ?lang=en|es|ca
+ * ?le=off · ?sharing=1 · ?other_output=1 · ?mic=headphones · ?mode=1..4 · ?lang=en|es|ca
  */
 function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): StateSnapshot {
   if (!params) return snap;
@@ -583,6 +573,10 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
       beta: true,
     };
     snap.aap = { ...snap.aap, aap_connected: false };
+  }
+  if (params.get("sharing") === "1") {
+    snap.features = { ...snap.features, sharing: true };
+    snap.aap.sharing = { ...snap.aap.sharing, others: 1 };
   }
   if (params.get("mic") === "headphones") snap.audio.mic_on_headphones = true;
   if (params.get("mode")) snap.aap.listening_mode = Number(params.get("mode"));
@@ -696,13 +690,19 @@ export function usePodStudio() {
       }
       if (res.state) setSnapshot(res.state);
       if (!res.ok && !opts?.quiet) setNotice(errorText(res.code));
-      return { ok: res.ok, code: res.code, transparency: res.transparency };
+      return { ok: res.ok, code: res.code, transparency: res.transparency, loud_sounds: res.loud_sounds };
     }
 
     if (cmd.action === "get_transparency") return { ok: true, transparency: demoTransparency };
     if (cmd.action === "set_transparency") {
       demoTransparency = cmd.config as Transparency;
       return { ok: true, transparency: demoTransparency };
+    }
+
+    if (cmd.action === "get_loud_sounds") return { ok: true, loud_sounds: demoLoudSounds };
+    if (cmd.action === "set_loud_sounds") {
+      demoLoudSounds = Boolean(cmd.enabled);
+      return { ok: true, loud_sounds: demoLoudSounds };
     }
 
     // Browser Demo Mode instant state reducer
@@ -784,12 +784,6 @@ export function usePodStudio() {
           break;
         case "set_one_bud_anc":
           next.aap.one_bud_anc = Boolean(cmd.enabled);
-          break;
-        case "set_loud_sound_reduction":
-          next.aap.loud_sound_reduction = Boolean(cmd.enabled);
-          break;
-        case "set_head_gestures":
-          next.aap.head_gestures = Boolean(cmd.enabled);
           break;
         case "set_mic_mode":
           next.aap.mic_mode = Number(cmd.mode);

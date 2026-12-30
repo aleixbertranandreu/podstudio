@@ -39,7 +39,7 @@ curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/ear-dark.svg"><img src="docs/readme/ear-light.svg" width="49%" alt="Music pauses when you take an earbud out and resumes when you put it back"></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/equalizer-dark.svg"><img src="docs/readme/equalizer-light.svg" width="49%" alt="A five-band equalizer moving between presets"></picture>
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/terminal-dark.svg"><img src="docs/readme/terminal-light.svg" width="49%" alt="podstudio anc, podstudio chime left, podstudio toggle"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/terminal-dark.svg"><img src="docs/readme/terminal-light.svg" width="49%" alt="podstudio anc, podstudio transparency, podstudio toggle"></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/light-dark.svg"><img src="docs/readme/light-light.svg" width="100%" alt="The window opens 0.35 seconds after clicking the tray icon. An 8 MB download, 87 MB of memory in the tray."></picture>
 
@@ -62,12 +62,12 @@ What a Mac does with your AirPods, and what PodStudio does on Linux:
 | Noise Cancellation, Transparency and Adaptive | ✓ |
 | Conversation Awareness and Personalized Volume | ✓ |
 | Pauses when you take one out | ✓ |
-| Press and hold, name, head gestures, loud sounds | ✓ |
+| Choose what press and hold does, and their name | ✓ |
 | Transparency tuned for each ear | ✓ |
 | An equalizer | ✓ Five bands |
 | Records without losing the stereo | ✓ |
-| Plays a sound to find a bud | ✓ While connected |
 | Spatial Audio that follows your head | Not yet. It reads the movement, for games |
+| Answers calls with a nod | Not yet |
 | Pauses when you fall asleep | Not yet |
 | Siri, Find My and firmware updates | No |
 
@@ -227,7 +227,6 @@ podstudio toggle          # open or close the window
 podstudio popup           # show the battery pop-up
 podstudio cycle           # next noise control mode
 podstudio transparency    # or anc, adaptive, off
-podstudio chime left      # play a sound to find a bud
 ```
 
 [docs/hyprland.md](docs/hyprland.md) has the Waybar module, window rules and autostart.

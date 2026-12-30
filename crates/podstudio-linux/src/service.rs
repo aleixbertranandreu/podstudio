@@ -389,7 +389,7 @@ pub struct LinuxPodStudioService {
     scanner_stale: AtomicBool,
     /// The headphones did something: no need to wait for the next turn.
     look_closely: tokio::sync::Notify,
-    transparency_lock: tokio::sync::Mutex<()>,
+    att_lock: tokio::sync::Mutex<()>,
     /// Something may have started or stopped playing here.
     playing_changed: tokio::sync::Notify,
     /// Whose turn it is may have changed. The other end is for `mind_output`.
@@ -583,7 +583,7 @@ impl LinuxPodStudioService {
             connecting: AtomicBool::new(false),
             scanner_stale: AtomicBool::new(false),
             look_closely: tokio::sync::Notify::new(),
-            transparency_lock: Default::default(),
+            att_lock: Default::default(),
             playing_changed: tokio::sync::Notify::new(),
             turn_changed,
             turns: Mutex::new(Some(turns)),
@@ -1366,23 +1366,41 @@ impl LinuxPodStudioService {
         self.reply(ok.then_some(()).ok_or(Failure::NotReady))
     }
 
+    /// The headphones to talk to about the settings that AAP doesn't carry.
+    fn for_own_settings(&self, dev: Option<BTDevice>) -> Result<BTDevice, Failure> {
+        let dev = dev.filter(|d| d.connected).ok_or(Failure::NoDevice)?;
+        let s = self.shared.lock().unwrap();
+        let ready = s.apple && !lacks_output(&s.audio) && !lacks_stereo(&s.audio);
+        ready.then_some(dev).ok_or(Failure::NotReady)
+    }
+
     async fn transparency(&self, dev: Option<BTDevice>, new: Option<Transparency>) -> Value {
-        let Some(dev) = dev.filter(|d| d.connected) else {
-            return self.reply(Err(Failure::NoDevice));
+        let dev = match self.for_own_settings(dev) {
+            Ok(dev) => dev,
+            Err(failure) => return self.reply(Err(failure)),
         };
-        let ready = {
-            let s = self.shared.lock().unwrap();
-            s.apple && !lacks_output(&s.audio) && !lacks_stereo(&s.audio)
-        };
-        if !ready {
-            return self.reply(Err(Failure::NotReady));
-        }
         // One at a time: there's a single channel for this.
-        let _turn = self.transparency_lock.lock().await;
+        let _turn = self.att_lock.lock().await;
         match att::transparency(&dev.mac, new).await {
             Ok(now) => {
                 let mut out = self.reply(Ok(()));
                 out["transparency"] = json!(now);
+                out
+            }
+            Err(failure) => self.reply(Err(failure)),
+        }
+    }
+
+    async fn loud_sounds(&self, dev: Option<BTDevice>, new: Option<bool>) -> Value {
+        let dev = match self.for_own_settings(dev) {
+            Ok(dev) => dev,
+            Err(failure) => return self.reply(Err(failure)),
+        };
+        let _turn = self.att_lock.lock().await;
+        match att::loud_sounds(&dev.mac, new).await {
+            Ok(now) => {
+                let mut out = self.reply(Ok(()));
+                out["loud_sounds"] = json!(now);
                 out
             }
             Err(failure) => self.reply(Err(failure)),
@@ -1523,13 +1541,9 @@ impl LinuxPodStudioService {
                 let ok = aap().set_one_bud_anc(enabled);
                 self.sent(ok)
             }
-            DaemonCommand::SetLoudSoundReduction { enabled } => {
-                let ok = aap().set_loud_sound_reduction(enabled);
-                self.sent(ok)
-            }
-            DaemonCommand::SetHeadGestures { enabled } => {
-                let ok = aap().set_head_gestures(enabled);
-                self.sent(ok)
+            DaemonCommand::GetLoudSounds => self.loud_sounds(dev_opt, None).await,
+            DaemonCommand::SetLoudSounds { enabled } => {
+                self.loud_sounds(dev_opt, Some(enabled)).await
             }
             DaemonCommand::SetMicMode { mode } => {
                 let ok = aap().set_mic_mode(mode);
@@ -1600,10 +1614,6 @@ impl LinuxPodStudioService {
             DaemonCommand::GetTransparency => self.transparency(dev_opt, None).await,
             DaemonCommand::SetTransparency { config } => {
                 self.transparency(dev_opt, Some(config)).await
-            }
-            DaemonCommand::PlayFindMyChime { side } => {
-                let ok = aap().play_find_my_chime(&side);
-                self.sent(ok)
             }
             DaemonCommand::SetEq { config: eq } => {
                 if eq.enabled && !eq::is_available() {
