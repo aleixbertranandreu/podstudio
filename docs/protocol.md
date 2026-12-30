@@ -54,6 +54,17 @@ categories were measured there and in
 [airpods-linux](https://github.com/RSLLES/airpods-linux). The broadcast byte comes from
 [autopods](https://github.com/voltcrash/autopods). No code from them is used here.
 
+### Keeping quiet while the other device plays
+
+Measured with AirPods Pro 3: they go to whoever sends them sound, whoever owns them. One second
+of silence from the computer stopped the music on an iPhone within half a second. Browsers keep
+their output open for some ten seconds after a pause, and PipeWire starts it again five seconds
+after the headphones take the stream away, so the iPhone stopped just after getting them back.
+
+While the other device plays, PodStudio makes an output that leads nowhere the default one, and
+goes back when it stops or when something plays here. A sound that lasts over two seconds counts
+as playing; notifications don't.
+
 ## Custom Transparency
 
 Not an AAP message: headphones keep it in a characteristic
@@ -77,7 +88,9 @@ else.
 
 ## Heart rate
 
-AirPods Pro 3 and Powerbeats Pro 2 have a sensor for it. All sensors share opcode `0x17`:
+AirPods Pro 3 and Powerbeats Pro 2 have a sensor for it. They only list their sensors to
+the device that owns them. The AirPods Pro 3 tried in December 2026 listed motion (`0x10`),
+activity (`0x0E`) and sound level (`0x12`), but not this one, with or without Apple's identity. All sensors share opcode `0x17`:
 `04 00 04 00 17 00 00 00 10 00`, the length (`u16`) and a Protocol Buffers message.
 
 | Message | |
