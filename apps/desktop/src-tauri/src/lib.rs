@@ -496,6 +496,11 @@ pub fn run() {
                             podstudio_linux::PodStudioEvent::MicTest(prog) => {
                                 let _ = app_ev.emit("podstudio://mic-test", &prog);
                             }
+                            podstudio_linux::PodStudioEvent::PanelInUse(in_use) => {
+                                if let Some(tray) = app_ev.tray_by_id("podstudio-tray") {
+                                    let _ = tray.set_visible(!in_use);
+                                }
+                            }
                             podstudio_linux::PodStudioEvent::TogglePopover => {
                                 toggle_main_popover(&app_ev, None);
                             }

@@ -48,6 +48,55 @@ impl Lang {
     pub fn not_connected(self) -> &'static str {
         self.pick("Not connected", "Sin conexión", "Sense connexió")
     }
+    pub fn connect(self) -> &'static str {
+        self.pick("Connect", "Conectar", "Connecta")
+    }
+    pub fn disconnect(self) -> &'static str {
+        self.pick("Disconnect", "Desconectar", "Desconnecta")
+    }
+    pub fn no_headphones(self) -> &'static str {
+        self.pick("No headphones yet", "Aún no hay auriculares", "Encara no hi ha auriculars")
+    }
+    pub fn noise_control(self) -> &'static str {
+        self.pick("Noise control", "Control de ruido", "Control de soroll")
+    }
+    pub fn adaptive_level(self) -> &'static str {
+        self.pick("Adaptive level", "Nivel adaptativo", "Nivell adaptatiu")
+    }
+    pub fn less_noise(self) -> &'static str {
+        self.pick("Less noise", "Menos ruido", "Menys soroll")
+    }
+    pub fn more_noise(self) -> &'static str {
+        self.pick("More noise", "Más ruido", "Més soroll")
+    }
+    pub fn battery(self) -> &'static str {
+        self.pick("Battery", "Batería", "Bateria")
+    }
+    pub fn left(self) -> &'static str {
+        self.pick("Left", "Izquierdo", "Esquerre")
+    }
+    pub fn right(self) -> &'static str {
+        self.pick("Right", "Derecho", "Dret")
+    }
+    pub fn case(self) -> &'static str {
+        self.pick("Case", "Estuche", "Estoig")
+    }
+    pub fn conversation(self) -> &'static str {
+        self.pick("Conversation awareness", "Detección de conversación", "Detecció de conversa")
+    }
+    pub fn personalized_volume(self) -> &'static str {
+        self.pick("Personalized volume", "Volumen personalizado", "Volum personalitzat")
+    }
+    pub fn not_running(self) -> &'static str {
+        self.pick("PodStudio isn't running", "PodStudio no está abierto", "PodStudio no està obert")
+    }
+    /// The names in the app's own buttons.
+    pub fn short_mode(self, mode: u8) -> &'static str {
+        match mode {
+            MODE_ANC => self.pick("Cancellation", "Cancelación", "Cancel·lació"),
+            _ => self.mode(mode),
+        }
+    }
     pub fn low_battery(self, pct: u8) -> String {
         match self {
             Self::En => format!("Low battery: {pct}% left"),

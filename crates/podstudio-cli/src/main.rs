@@ -1,7 +1,7 @@
 //! `podstudio` — Sub-5ms CLI companion for Waybar, Hyprland/Sway keybinds, scripts, and headless daemon.
 
 use podstudio_core::{
-    listening_mode_name, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
+    listening_mode_name, panel, Lang, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 use serde_json::{json, Value};
 use std::env;
@@ -152,8 +152,11 @@ fn print_help() {
          Usage: podstudio <command>\n\n\
          Commands:\n  \
            status                     Waybar JSON status output\n  \
+           watch [--waybar]           What panels show, as JSON, and every change to it\n  \
            toggle                     Toggle PodStudio desktop popover\n  \
            anc | transparency | adaptive | off | cycle\n  \
+           strength <0-100>           How much noise Adaptive lets in\n  \
+           switch <name> <on|off>     conversation, personalized_volume\n  \
            connect | disconnect       Connect/disconnect active AirPods/Beats\n  \
            rename <name>              Write new name on-chip via AAP 0x1A\n  \
            popup                      Show the battery pop-up\n  \
@@ -189,6 +192,22 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        "watch" | "--watch" => watch(args.iter().any(|a| a == "--waybar")),
+        "switch" => {
+            let on = match args.get(2).map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return usage("podstudio switch <conversation|personalized_volume> <on|off>"),
+            };
+            match args.get(1).and_then(|id| panel::switch(id, on)) {
+                Some(cmd) => run(&json!(cmd)),
+                None => usage("podstudio switch <conversation|personalized_volume> <on|off>"),
+            }
+        }
+        "strength" => match args.get(1).and_then(|v| v.parse::<u8>().ok()) {
+            Some(value) => run(&json!({ "action": "set_adaptive_strength", "value": value.min(100) })),
+            None => usage("podstudio strength <0-100>"),
+        },
         "popup" => run(&json!({ "action": "show_popup" })),
         "anc" => dispatch_mode(MODE_ANC),
         "transparency" | "trans" => dispatch_mode(MODE_TRANSPARENCY),
@@ -240,6 +259,104 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
     }
+}
+
+fn usage(text: &str) -> ExitCode {
+    eprintln!("Usage: {text}");
+    ExitCode::FAILURE
+}
+
+/// Prints a line whenever something changes, until whoever reads it goes away. PodStudio may
+/// start and stop meanwhile.
+#[cfg(target_os = "linux")]
+fn watch(waybar: bool) -> ExitCode {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let mut shown = String::new();
+    let mut show = |panel: Value| {
+        let line = if waybar { waybar_line(&panel) } else { panel }.to_string();
+        if line == shown {
+            return true;
+        }
+        let mut out = std::io::stdout().lock();
+        let ok = writeln!(out, "{line}").and_then(|()| out.flush()).is_ok();
+        shown = line;
+        ok
+    };
+    loop {
+        if let Ok(mut stream) = UnixStream::connect(podstudio_linux::config::sock_file()) {
+            if stream.write_all(b"{\"action\":\"watch\"}\n").is_ok() {
+                for line in BufReader::new(stream).lines() {
+                    let Ok(line) = line else { break };
+                    let Ok(panel) = serde_json::from_str::<Value>(&line) else { continue };
+                    // One from before 3.1 answers with an error, and nothing else.
+                    if panel["version"].is_u64() && !show(panel) {
+                        return ExitCode::SUCCESS;
+                    }
+                }
+            }
+        }
+        if !show(stopped()) {
+            return ExitCode::SUCCESS;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn watch(_waybar: bool) -> ExitCode {
+    eprintln!("Only on Linux");
+    ExitCode::FAILURE
+}
+
+fn stopped() -> Value {
+    json!({
+        "version": panel::VERSION,
+        "status": "stopped",
+        "name": "PodStudio",
+        "detail": Lang::system().not_running(),
+        "batteries": [], "modes": [], "switches": [],
+        "labels": { "open": Lang::system().open() },
+    })
+}
+
+/// A panel as Waybar wants it.
+fn waybar_line(panel: &Value) -> Value {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let batteries: Vec<String> = panel["batteries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|b| {
+            let about = if b["old"] == true { "~" } else { "" };
+            let charging = if b["charging"] == true { " ⚡" } else { "" };
+            format!("{} {about}{}%{charging}", text(&b["label"]), b["level"])
+        })
+        .collect();
+    let mut lines = vec![text(&panel["name"]), text(&panel["detail"])];
+    lines.push(batteries.join(" · "));
+    lines.retain(|l| !l.is_empty());
+    let mode = panel["modes"].as_array().into_iter().flatten().find(|m| m["active"] == true);
+    let mut class = vec![text(&panel["status"])];
+    class.extend(mode.map(|m| text(&m["id"])));
+    if panel["low"] == true {
+        class.push("low".into());
+    }
+    let level = &panel["level"];
+    json!({
+        "text": level.as_u64().map(|l| format!("{l}%")).unwrap_or_default(),
+        "tooltip": pango(&lines.join("\n")),
+        "class": class,
+        "alt": text(&panel["status"]),
+        "percentage": level.as_u64().unwrap_or(0),
+    })
+}
+
+/// Waybar reads tooltips as markup, and anyone can name their headphones "A & B".
+fn pango(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// Sends a command and prints why it failed, if it did.
