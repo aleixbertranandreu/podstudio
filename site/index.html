@@ -23,7 +23,7 @@
 <header class="hero">
   <nav>
     <a class="name" href="#top">PodStudio</a>
-    <a class="x" href="#follow">What it does</a>
+    <a class="x" href="#listen">What it does</a>
     <a class="x" href="#models">Models</a>
     <a href="#install">Install</a>
     <a href="https://github.com/aleixbertranandreu/podstudio">GitHub</a>
@@ -43,25 +43,6 @@
 </header>
 
 <main>
-<section class="follow" id="follow">
-  <div class="text">
-    <h2>Press play. They follow.</h2>
-    <p>Your headphones stay connected to your computer and your iPhone, and go to the one you press play on. Try both.</p>
-  </div>
-  <div class="desk" data-host="pc">
-    <div class="device pc">
-      <div class="screen"><canvas data-draw="bars" data-host="pc" aria-hidden="true"></canvas><button class="key" type="button" data-host="pc" aria-pressed="false" aria-label="Play on the computer"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button></div>
-      <p>Your Linux computer</p>
-    </div>
-    <div class="device phone">
-      <div class="screen"><canvas data-draw="bars" data-host="phone" aria-hidden="true"></canvas><button class="key" type="button" data-host="phone" aria-pressed="false" aria-label="Play on the iPhone"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button></div>
-      <p>Your iPhone</p>
-    </div>
-    <div class="pair" aria-hidden="true"><img src="bud.webp" alt="" width="628" height="900"><img src="bud.webp" alt="" width="628" height="900"></div>
-  </div>
-  <p class="note">On real ones it takes about half a second, and a call is never interrupted. AirPods only do this between Apple devices, so if you turn it on, your computer introduces itself as one over Bluetooth. You can turn it off again whenever you like.</p>
-</section>
-
 <section class="ear" id="listen">
   <div class="text">
     <h2>Take one out. The music waits.</h2>
@@ -74,16 +55,6 @@
     <button class="bud right" type="button" data-side="right" aria-pressed="false" aria-label="Take the right earbud out"><img src="bud.webp" alt="" width="628" height="900"></button>
   </div>
   <canvas data-draw="tape" aria-hidden="true"></canvas>
-</section>
-
-<section class="heart">
-  <div class="text">
-    <h2>Your heart rate, on your desktop</h2>
-    <p>AirPods Pro 3 have a sensor for it. PodStudio reads it live while you work, only after you ask, and never saves it.</p>
-    <button class="play" type="button" id="measure"><span>Measure</span></button>
-  </div>
-  <div class="pulse"><p role="status"><output id="bpm">–</output> <span id="bpm-say">beats per minute</span></p><svg viewBox="0 0 1000 220" preserveAspectRatio="none" aria-hidden="true"><path id="beat"/></svg></div>
-  <p class="note">A sample reading. The real one takes about six seconds to start, and isn't a medical measurement.</p>
 </section>
 
 <section class="mic">
@@ -112,19 +83,6 @@
     <div class="bands"><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="60 Hz"><output>0</output><span>60 Hz</span></label><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="230 Hz"><output>0</output><span>230 Hz</span></label><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="910 Hz"><output>0</output><span>910 Hz</span></label><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="3.6 kHz"><output>0</output><span>3.6 kHz</span></label><label><input type="range" min="-8" max="8" step="0.5" value="0" aria-label="14 kHz"><output>0</output><span>14 kHz</span></label></div>
   </div>
   <div class="presets"><button type="button" data-preset="Flat">Flat</button><button type="button" data-preset="Bass boost">Bass boost</button><button type="button" data-preset="Vocal boost">Vocal boost</button><button type="button" data-preset="Late night">Late night</button></div>
-</section>
-
-<section class="hear">
-  <div class="text">
-    <h2>Transparency, one ear at a time</h2>
-    <p>Let more of the street in on one side and less on the other. Put your headphones on and move them.</p>
-    <button class="play" type="button" id="street" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg><span>Play the street</span></button>
-  </div>
-  <div class="sides">
-    <label style="--v:.8"><b><img src="bud.webp" alt="" width="628" height="900"></b><span>Left</span><input type="range" min="0" max="100" value="80" data-ear="0"></label>
-    <label style="--v:.3"><b><img src="bud.webp" alt="" width="628" height="900"></b><span>Right</span><input type="range" min="0" max="100" value="30" data-ear="1"></label>
-  </div>
-  <p class="note">A simulation with noise made in your browser. The app also sets the tone and how much background noise you hear. It needs AirPods Pro, AirPods Max or AirPods 4 with noise cancellation, shared with your iPhone.</p>
 </section>
 
 <section class="whole">
