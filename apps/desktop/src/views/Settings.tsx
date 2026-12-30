@@ -175,6 +175,12 @@ const isReady = ({ device, aap, features }: StateSnapshot) =>
 const offers = (snapshot: StateSnapshot, expected: boolean | undefined, value: unknown) =>
   snapshot.features.controls && Boolean(expected) && (!isReady(snapshot) || value !== null);
 
+/** Why some settings are dimmed. */
+function ConnectHint({ snapshot }: { snapshot: StateSnapshot }) {
+  const dimmed = snapshot.features.controls && snapshot.device && !snapshot.device.connected;
+  return dimmed ? <p className="-mt-3 mb-0 px-1 text-small text-fg-2">{t.connectToChange}</p> : null;
+}
+
 /** What everybody uses. The rest is in `MorePage` and `AdvancedPage`. */
 export function SettingsRoot({ snapshot, notice, dispatch, go, back }: PageProps) {
   const { device, aap, config, features } = snapshot;
@@ -228,6 +234,7 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back }: PageProps
           )}
         </Group>
       )}
+      <ConnectHint snapshot={snapshot} />
 
       <Group title={t.app}>
         {features.sharing !== null && (
@@ -346,6 +353,7 @@ export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup 
   return (
     <Page title={t.moreSettings} back={back} notice={notice}>
       {listening.length > 0 && <Group title={device?.model_name}>{listening}</Group>}
+      {listening.length > 0 && <ConnectHint snapshot={snapshot} />}
       <Group title={t.app}>
         {audio.stereo_mic && (
           <Toggle
@@ -369,7 +377,7 @@ export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup 
         </Toggle>
       </Group>
       <Group>
-        <Row label={t.advanced} detail={t.advancedDetail} onClick={() => go("advanced")} chevron />
+        <Row label={t.advanced} detail={features.controls && t.advancedDetail} onClick={() => go("advanced")} chevron />
       </Group>
     </Page>
   );
