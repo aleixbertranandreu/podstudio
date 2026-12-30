@@ -151,7 +151,7 @@ fn print_help() {
         "PodStudio v2 CLI\n\n\
          Usage: podstudio <command>\n\n\
          Commands:\n  \
-           status                     Waybar JSON status output\n  \
+           status [--genmon]          What a bar shows: JSON for Waybar, or for Xfce's Generic Monitor\n  \
            watch [--waybar]           What panels show, as JSON, and every change to it\n  \
            toggle                     Toggle PodStudio desktop popover\n  \
            anc | transparency | adaptive | off | cycle\n  \
@@ -171,7 +171,11 @@ fn main() -> ExitCode {
 
     match cmd {
         "status" | "--status" => {
-            print_waybar_status();
+            if args.iter().any(|a| a == "--genmon") {
+                println!("{}", genmon(&panel_now().unwrap_or_else(stopped)));
+            } else {
+                print_waybar_status();
+            }
             ExitCode::SUCCESS
         }
         "toggle" | "--toggle" => {
@@ -320,6 +324,35 @@ fn stopped() -> Value {
         "batteries": [], "modes": [], "switches": [],
         "labels": { "open": Lang::system().open() },
     })
+}
+
+/// What panels show right now, if PodStudio is running.
+#[cfg(target_os = "linux")]
+fn panel_now() -> Option<Value> {
+    send_ipc(&json!({ "action": "watch" })).filter(|panel| panel["version"].is_u64())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn panel_now() -> Option<Value> {
+    None
+}
+
+/// A panel as Xfce's Generic Monitor wants it. Its text is markup too.
+fn genmon(panel: &Value) -> String {
+    let bar = waybar_line(panel);
+    let text = bar["text"].as_str().unwrap_or_default();
+    let text = if panel["low"] == true {
+        format!("<span foreground=\"#e66100\">{text}</span>")
+    } else {
+        text.into()
+    };
+    let shape = panel["shape"].as_str().unwrap_or("buds");
+    let open = "podstudio toggle";
+    format!(
+        "<icon>podstudio-{shape}-symbolic</icon><iconclick>{open}</iconclick>\n\
+         <txt>{text}</txt><txtclick>{open}</txtclick>\n<tool>{}</tool>",
+        bar["tooltip"].as_str().unwrap_or_default(),
+    )
 }
 
 /// A panel as Waybar wants it.
