@@ -1836,7 +1836,8 @@ mod tests {
     }
 
     fn with_keys(svc: &LinuxPodStudioService) {
-        svc.on_keys(MAC, podstudio_core::proximity::testing::keys());
+        // Not through `on_keys`: tests run at once and would all write the same file.
+        svc.shared.lock().unwrap().keys.insert(MAC.into(), podstudio_core::proximity::testing::keys());
     }
 
     #[test]
@@ -1924,7 +1925,7 @@ mod tests {
     #[test]
     fn keys_are_stored_for_this_user_only() {
         let (_rt, svc) = service(false);
-        with_keys(&svc);
+        svc.on_keys(MAC, podstudio_core::proximity::testing::keys());
         let file = config::config_dir().join("keys.json");
         assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(keys::load().get(MAC), Some(&podstudio_core::proximity::testing::keys()));
