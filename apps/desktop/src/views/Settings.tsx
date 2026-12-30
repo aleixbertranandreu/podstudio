@@ -12,7 +12,6 @@ import {
   MODE_OFF,
   MODE_TRANSPARENCY,
   StateSnapshot,
-  StemAction,
   Transparency,
   TransparencyEar,
 } from "../types/podstudio";
@@ -73,8 +72,6 @@ function Page({
     </div>
   );
 }
-
-const STEM_ACTIONS = Object.keys(t.stem) as StemAction[];
 
 const EQ_FREQS = ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"];
 type Bands = [number, number, number, number, number];
@@ -186,7 +183,6 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back }: PageProps
   const { device, aap, config, features } = snapshot;
   const caps = device?.capabilities;
   const ready = isReady(snapshot);
-  const press = [aap.stem_left, aap.stem_right];
 
   return (
     <Page title={t.settings} back={back} notice={notice}>
@@ -222,10 +218,14 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back }: PageProps
               onChange={(enabled) => dispatch({ action: "set_conversation", enabled })}
             />
           )}
-          {offers(snapshot, caps.has_stem_controls && caps.has_anc, aap.stem_left) && (
-            <Row label={t.pressAndHold} onClick={() => go("press")} disabled={!ready} chevron>
-              <Value>{press[0] === press[1] ? press[0] && t.stem[press[0]] : t.custom}</Value>
-            </Row>
+          {features.controls && caps.has_stem_controls && caps.has_transparency && (
+            <Row
+              label={t.pressAndHold}
+              detail={t.pressAndHoldDetail}
+              onClick={() => go("press")}
+              disabled={!ready}
+              chevron
+            />
           )}
           {features.equalizer && (
             <Row label={t.equalizer} onClick={() => go("eq")} chevron>
@@ -423,7 +423,13 @@ export function AdvancedPage({ snapshot, notice, dispatch, go, back }: PageProps
           <Toggle
             label={t.headTracking}
             detail={
-              imu.enabled ? <span className="tabular-nums">{angles.join("  ·  ")}</span> : t.headTrackingDetail
+              !imu.enabled ? (
+                t.headTrackingDetail
+              ) : imu.seq > 0 ? (
+                <span className="tabular-nums">{angles.join("  ·  ")}</span>
+              ) : (
+                t.headTrackingWaiting
+              )
             }
             checked={imu.enabled}
             disabled={!ready}
@@ -456,64 +462,47 @@ export function AdvancedPage({ snapshot, notice, dispatch, go, back }: PageProps
 
 /* ── Press and hold ──────────────────────────────────── */
 
-/** Each mode's bit in `listening_mode_configs`. */
-const CYCLE = [
+/** Each mode's bit, and how they come. */
+const PRESS_MODES = [
   [MODE_OFF, 0x01],
   [MODE_ANC, 0x02],
   [MODE_TRANSPARENCY, 0x04],
   [MODE_ADAPTIVE, 0x08],
 ] as const;
+const USUAL_PRESS_MODES = 0x0e;
 
 export function PressHoldPage({ snapshot, notice, dispatch, back }: PageProps) {
-  const { aap, device } = snapshot;
+  const { config, device } = snapshot;
   const names = {
     [MODE_OFF]: t.off,
     [MODE_ANC]: t.cancellation,
     [MODE_TRANSPARENCY]: t.transparency,
     [MODE_ADAPTIVE]: t.adaptive,
   };
-  const sides = { left: aap.stem_left, right: aap.stem_right };
-  const cycles = Object.values(sides).includes("noise_control");
-  const mask = aap.listening_mode_configs;
-  const modes = CYCLE.filter(([mode]) => mode !== MODE_ADAPTIVE || device?.capabilities.has_adaptive);
+  const modes = PRESS_MODES.filter(([mode]) => mode !== MODE_ADAPTIVE || device?.capabilities.has_adaptive);
+  const mask =
+    ((device && config.press_modes?.[device.mac]) || USUAL_PRESS_MODES) &
+    modes.reduce((all, [, bit]) => all | bit, 0);
   const chosen = modes.filter(([, bit]) => mask & bit).length;
   return (
     <Page title={t.pressAndHold} back={back} notice={notice}>
-      <Group>
-        {(["left", "right"] as const).map((side) => (
-          <Row key={side} label={t[side]}>
-            <Segmented
-              label={`${t.pressAndHold}, ${t[side]}`}
-              className="w-[230px]"
-              options={STEM_ACTIONS.map((id) => ({ value: id, label: t.stem[id] }))}
-              value={sides[side]}
-              onChange={(id) => dispatch({ action: "set_stem_action", side, stem_action: id })}
-            />
-          </Row>
-        ))}
-      </Group>
-      {Object.values(sides).includes("siri") && (
-        <p className="-mt-3 mb-0 px-1 text-small text-fg-2">{t.siriHint}</p>
-      )}
-      {cycles && (
-        <section className="flex flex-col gap-1.5">
-          <Group title={t.pressSwitches}>
-            {modes.map(([mode, bit]) => {
-              const on = Boolean(mask & bit);
-              return (
-                <Toggle
-                  key={mode}
-                  label={names[mode]}
-                  checked={on}
-                  disabled={on && chosen <= 2}
-                  onChange={() => dispatch({ action: "set_mode_configs", mask: mask ^ bit })}
-                />
-              );
-            })}
-          </Group>
-          <p className="m-0 px-1 text-small text-fg-2">{t.pressSwitchesHint}</p>
-        </section>
-      )}
+      <section className="flex flex-col gap-1.5">
+        <Group title={t.pressSwitches}>
+          {modes.map(([mode, bit]) => {
+            const on = Boolean(mask & bit);
+            return (
+              <Toggle
+                key={mode}
+                label={names[mode]}
+                checked={on}
+                disabled={!isReady(snapshot) || (on && chosen <= 2)}
+                onChange={() => dispatch({ action: "set_press_modes", mask: mask ^ bit })}
+              />
+            );
+          })}
+        </Group>
+        <p className="m-0 px-1 text-small text-fg-2">{t.pressSwitchesHint}</p>
+      </section>
     </Page>
   );
 }

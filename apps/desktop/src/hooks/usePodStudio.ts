@@ -449,15 +449,12 @@ export function makeDemoSnapshot(
       secondary_ear: 0,
       ear_data_received: true,
       listening_mode: MODE_ANC,
-      listening_mode_configs: 0x0e,
       auto_anc_strength: 62,
       chime_volume: 80,
       conversation_detect: false,
       adaptive_volume: true,
       one_bud_anc: false,
       mic_mode: 0,
-      stem_left: active.capabilities.has_stem_controls ? "noise_control" : null,
-      stem_right: active.capabilities.has_stem_controls ? "noise_control" : null,
       crown_direction: active.capabilities.has_digital_crown ? "front_to_back" : null,
       imu: {
         enabled: false,
@@ -791,12 +788,8 @@ export function usePodStudio() {
         case "set_chime_volume":
           next.aap.chime_volume = Number(cmd.value);
           break;
-        case "set_mode_configs":
-          next.aap.listening_mode_configs = Number(cmd.mask);
-          break;
-        case "set_stem_action":
-          if (cmd.side === "right") next.aap.stem_right = cmd.stem_action as any;
-          else next.aap.stem_left = cmd.stem_action as any;
+        case "set_press_modes":
+          next.config.press_modes = { ...next.config.press_modes, [next.active_mac]: Number(cmd.mask) };
           break;
         case "set_crown_direction":
           next.aap.crown_direction = cmd.direction as any;

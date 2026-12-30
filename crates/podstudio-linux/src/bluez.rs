@@ -300,7 +300,8 @@ impl Characteristic {
     }
 
     pub async fn write(&self, value: &[u8]) -> Option<()> {
-        let options = HashMap::from([("type", Value::from("request"))]);
+        // Without a type, BlueZ writes in the way each one allows: these don't answer.
+        let options: HashMap<&str, Value<'_>> = HashMap::new();
         self.0.call("WriteValue", &(value, options)).await.ok()
     }
 }

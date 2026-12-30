@@ -44,23 +44,6 @@ pub fn listening_mode_name(mode: u8) -> &'static str {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum StemAction {
-    NoiseControl = 1,
-    Siri = 5,
-}
-
-impl StemAction {
-    pub fn from_raw(v: u8) -> Option<Self> {
-        match v {
-            1 => Some(Self::NoiseControl),
-            5 => Some(Self::Siri),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum CrownDirection {
     /// Reversed.
     BackToFront = 1,
@@ -182,6 +165,10 @@ pub struct AppConfig {
     pub low_battery_warn: u8,
     #[serde(default)]
     pub case_battery_cache: HashMap<String, CachedBattery>,
+    /// What press and hold switches between, as chosen here for each headphones: they keep it,
+    /// but never say it.
+    #[serde(default)]
+    pub press_modes: HashMap<String, u8>,
     #[serde(default)]
     pub eq: EqConfig,
     #[serde(default = "default_opentrack_target")]
@@ -201,6 +188,9 @@ fn default_opentrack_target() -> String {
     "127.0.0.1:4242".to_string()
 }
 
+/// Cancellation, transparency and adaptive: how they come.
+pub const USUAL_PRESS_MODES: u8 = 0x0E;
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -214,6 +204,7 @@ impl Default for AppConfig {
             theme: default_theme(),
             low_battery_warn: 20,
             case_battery_cache: HashMap::new(),
+            press_modes: HashMap::new(),
             eq: EqConfig::default(),
             opentrack_target: default_opentrack_target(),
         }
@@ -572,7 +563,6 @@ pub struct AAPState {
     pub secondary_ear: u8,
     pub ear_data_received: bool,
     pub listening_mode: Option<u8>,
-    pub listening_mode_configs: u8,
     pub auto_anc_strength: u8,
     pub chime_volume: u8,
     pub conversation_detect: Option<bool>,
@@ -581,8 +571,6 @@ pub struct AAPState {
     pub mic_mode: Option<u8>,
     /// An app is using the stereo microphone.
     pub mic_in_use: bool,
-    pub stem_left: Option<StemAction>,
-    pub stem_right: Option<StemAction>,
     pub crown_direction: Option<CrownDirection>,
     pub imu: HeadTrackingImu,
     #[serde(default)]
@@ -609,7 +597,6 @@ impl Default for AAPState {
             secondary_ear: EAR_OUT_OF_EAR,
             ear_data_received: false,
             listening_mode: None,
-            listening_mode_configs: 0x0E,
             auto_anc_strength: 50,
             chime_volume: 100,
             conversation_detect: None,
@@ -617,8 +604,6 @@ impl Default for AAPState {
             one_bud_anc: None,
             mic_mode: None,
             mic_in_use: false,
-            stem_left: None,
-            stem_right: None,
             crown_direction: None,
             imu: HeadTrackingImu::default(),
             heart: HeartRate::default(),
@@ -717,7 +702,8 @@ pub enum DaemonCommand {
     Disconnect { mac: Option<String> },
     SetMode { mode: u8 },
     CycleMode,
-    SetModeConfigs { mask: u8 },
+    /// What press and hold switches between.
+    SetPressModes { mask: u8 },
     SetAdaptiveStrength { value: u8 },
     SetChimeVolume { value: u8 },
     SetConversation { enabled: bool },
@@ -727,7 +713,6 @@ pub enum DaemonCommand {
     GetLoudSounds,
     SetLoudSounds { enabled: bool },
     SetMicMode { mode: u8 },
-    SetStemAction { side: String, stem_action: StemAction },
     SetCrownDirection { direction: CrownDirection },
     RenameDevice { name: String },
     SetHeadTracking { enabled: bool },

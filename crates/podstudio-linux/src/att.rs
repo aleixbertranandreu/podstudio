@@ -57,20 +57,21 @@ impl Setting for Transparency {
     }
 }
 
-/// Whether sudden loud sounds around are softened.
-struct LoudSounds(bool);
+/// Whether sudden loud sounds around are softened, and three bytes nobody has explained.
+#[derive(Clone, Copy)]
+struct LoudSounds(bool, [u8; 3]);
 
 impl Setting for LoudSounds {
     const HANDLE: u16 = 0x001B;
     fn parse(data: &[u8]) -> Option<Self> {
-        match data {
-            [0] => Some(Self(false)),
-            [1] => Some(Self(true)),
+        match *data {
+            [on @ (0 | 1), a, b, c] => Some(Self(on == 1, [a, b, c])),
             _ => None,
         }
     }
     fn bytes(self, new: &Self) -> Vec<u8> {
-        vec![new.0.into()]
+        let [a, b, c] = self.1;
+        vec![new.0.into(), a, b, c]
     }
 }
 
@@ -118,8 +119,8 @@ pub async fn transparency(mac: &str, new: Option<Transparency>) -> Result<Transp
 }
 
 pub async fn loud_sounds(mac: &str, new: Option<bool>) -> Result<bool, Failure> {
-    let now = setting(mac, new.map(LoudSounds)).await;
-    now.map(|LoudSounds(on)| on).ok_or(Failure::TransparencyFailed)
+    let now = setting(mac, new.map(|on| LoudSounds(on, [0; 3]))).await;
+    now.map(|LoudSounds(on, _)| on).ok_or(Failure::TransparencyFailed)
 }
 
 #[cfg(test)]
@@ -169,9 +170,10 @@ mod tests {
 
     #[test]
     fn softens_loud_sounds() {
-        let fd = headphones(vec![0], false);
+        let fd = headphones(vec![0, 0, 7, 0], false);
         assert!(!exchange::<LoudSounds>(&fd, None).unwrap().0);
-        assert!(exchange(&fd, Some(&LoudSounds(true))).unwrap().0);
+        let after = exchange(&fd, Some(&LoudSounds(true, [0; 3]))).unwrap();
+        assert_eq!((after.0, after.1), (true, [0, 7, 0]));
     }
 
     #[test]

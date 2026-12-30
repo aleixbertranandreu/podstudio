@@ -1541,7 +1541,11 @@ impl LinuxPodStudioService {
                 self.sent(ok)
             }
             DaemonCommand::CycleMode => {
-                let next = aap().cycle_listening_mode();
+                let mask = dev_opt
+                    .as_ref()
+                    .and_then(|d| self.shared.lock().unwrap().cfg.press_modes.get(&d.mac).copied())
+                    .unwrap_or(podstudio_core::state::USUAL_PRESS_MODES);
+                let next = aap().cycle_listening_mode(mask);
                 if let (Some(mode), Some(dev)) = (next, dev_opt) {
                     if self.shared.lock().unwrap().cfg.notifications {
                         self.rt_handle.spawn(async move {
@@ -1553,9 +1557,20 @@ impl LinuxPodStudioService {
                 out["mode"] = json!(next);
                 out
             }
-            DaemonCommand::SetModeConfigs { mask } => {
-                let ok = aap().set_listening_mode_configs(mask);
-                self.sent(ok)
+            DaemonCommand::SetPressModes { mask } => {
+                let mask = mask & 0x0F;
+                if mask.count_ones() < 2 {
+                    return self.reply(Err(Failure::InvalidValue));
+                }
+                let Some(dev) = dev_opt else {
+                    return self.reply(Err(Failure::NoDevice));
+                };
+                if !aap().set_press_modes(mask) {
+                    return self.sent(false);
+                }
+                self.update_config(|cfg| {
+                    cfg.press_modes.insert(dev.mac, mask);
+                })
             }
             DaemonCommand::SetAdaptiveStrength { value } => {
                 let ok = aap().set_auto_anc_strength(value);
@@ -1583,10 +1598,6 @@ impl LinuxPodStudioService {
             }
             DaemonCommand::SetMicMode { mode } => {
                 let ok = aap().set_mic_mode(mode);
-                self.sent(ok)
-            }
-            DaemonCommand::SetStemAction { side, stem_action } => {
-                let ok = aap().set_stem_action(&side, stem_action);
                 self.sent(ok)
             }
             DaemonCommand::SetCrownDirection { direction } => {
