@@ -151,4 +151,5 @@ Your heart rate is never in any of this.
 ```sh
 panels/build.sh                              # puts them together in panels/dist/share
 dbus-run-session -- panels/dev/fake.py low   # stands in for PodStudio: ready, low, max, away, none
+                                             # `low long` shows the longest words
 ```

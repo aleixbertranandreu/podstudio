@@ -66,11 +66,6 @@ jobs:
         working-directory: apps/desktop
         run: npm ci
 
-      # The packages carry them.
-      - name: Put the desktop panels together
-        if: runner.os == 'Linux'
-        run: panels/build.sh
-
       - name: Build and upload
         uses: tauri-apps/tauri-action@v0
         env:

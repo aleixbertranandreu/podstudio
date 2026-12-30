@@ -44,6 +44,19 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  panels:
+    name: Desktop panels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put them together
+        run: panels/build.sh
+      - name: Check their JSON and JavaScript
+        run: |
+          find panels/dist -name '*.json' -print0 | xargs -0 -n1 jq empty
+          for f in panels/gnome/*.js; do node --check --input-type=module < "$f"; done
+          node --check panels/cinnamon/applet.js
+
   tauri-desktop:
     name: Tauri v2 Native Build (${{ matrix.os }})
     needs: [rust-workspace, desktop-frontend]

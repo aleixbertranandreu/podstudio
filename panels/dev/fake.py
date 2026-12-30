@@ -36,6 +36,24 @@ LABELS = {
     "noise": "Noise control",
 }
 
+# The longest words any language has, to see that they fit.
+LONG = {
+    "Off": "Desactivado", "Transparency": "Transparència", "Adaptive": "Adaptativo",
+    "Cancellation": "Cancel·lació", "Open PodStudio": "Obrir PodStudio", "Connect": "Conectar",
+    "Disconnect": "Desconectar", "Left": "Izquierdo", "Right": "Derecho", "Case": "Estuche",
+    "Conversation awareness": "Detección de conversación",
+    "Personalized volume": "Volumen personalizado", "Less noise": "Menos ruido",
+    "More noise": "Menys soroll", "My AirPods": "AirPods Pro de Maria del Carme i Joan-Antoni",
+}
+
+
+def longer(value):
+    if isinstance(value, dict):
+        return {key: longer(v) for key, v in value.items()}
+    if isinstance(value, list):
+        return [longer(v) for v in value]
+    return LONG.get(value, value) if isinstance(value, str) else value
+
 
 def battery(id, label, level, charging=False, old=False):
     return {"id": id, "label": label, "level": level, "charging": charging,
@@ -50,6 +68,9 @@ class Fake:
         self.here = scene not in ("away", "none")
 
     def panel(self):
+        return longer(self.english()) if "long" in sys.argv[2:] else self.english()
+
+    def english(self):
         if self.scene == "none":
             return {"version": 1, "status": "none", "name": "PodStudio", "model": "", "shape": "buds",
                     "detail": "No headphones yet", "level": None, "low": False, "batteries": [],

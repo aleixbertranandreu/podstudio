@@ -7,7 +7,6 @@ ColumnLayout {
 
     required property PodStudioState podstudio
     readonly property var panel: podstudio.panel
-    property bool showsName: true
 
     property color ink: "white"
     property color accent: ink
@@ -63,7 +62,6 @@ ColumnLayout {
     }
 
     RowLayout {
-        visible: card.showsName
         spacing: card.size * 0.8
         PodStudioIcon {
             name: card.panel?.shape ?? "buds"

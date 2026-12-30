@@ -278,7 +278,7 @@ class PodStudioApplet extends Applet.TextIconApplet {
                 {x_fill: false, x_align: St.Align.MIDDLE});
             face.add(small(mode.label), {x_fill: false, x_align: St.Align.MIDDLE});
             const button = new St.Button({
-                child: face, toggle_mode: false, can_focus: true, style_class: 'popup-menu-item podstudio-mode-button',
+                child: face, toggle_mode: false, can_focus: true, style_class: 'podstudio-mode-button',
                 accessible_name: mode.label,
             });
             button.connect('clicked', () => this._act(mode.id));
