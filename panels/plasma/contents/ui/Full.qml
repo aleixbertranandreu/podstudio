@@ -12,8 +12,8 @@ PlasmaExtras.Representation {
     readonly property var panel: plasmoidItem.panel
     readonly property bool here: plasmoidItem.here
 
-    Layout.minimumWidth: Kirigami.Units.gridUnit * 19
-    Layout.preferredWidth: Kirigami.Units.gridUnit * 19
+    Layout.minimumWidth: Kirigami.Units.gridUnit * 21
+    Layout.preferredWidth: Kirigami.Units.gridUnit * 21
     Layout.minimumHeight: implicitHeight
     Layout.preferredHeight: implicitHeight
     Layout.maximumHeight: implicitHeight

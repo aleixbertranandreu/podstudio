@@ -52,20 +52,18 @@ PluginComponent {
     popoutContent: Component {
         PopoutComponent {
             id: popout
-            headerText: pods.panel?.name ?? "PodStudio"
-            detailsText: pods.error || (pods.panel?.detail ?? "")
+            // The card has its own: this one doesn't cut long names.
+            headerText: ""
             showCloseButton: false
 
             Item {
                 width: parent.width
-                implicitHeight: card.implicitHeight + Theme.spacingM + Theme.spacingS
+                implicitHeight: card.implicitHeight + Theme.spacingS * 2
 
-                // In line with the title above, which has a margin of its own.
                 PodStudioCard {
                     id: card
-                    anchors { fill: parent; margins: Theme.spacingS; topMargin: Theme.spacingM }
+                    anchors { fill: parent; margins: Theme.spacingS }
                     podstudio: pods
-                    showsName: false
                     ink: Theme.surfaceText
                     accent: Theme.primary
                     warning: Theme.warning
