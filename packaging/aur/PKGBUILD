@@ -1,5 +1,5 @@
 pkgname=podstudio-bin
-pkgver=2.2.0
+pkgver=2.3.1
 pkgrel=1
 pkgdesc="Battery, noise control, ear detection and an equalizer for AirPods and Beats"
 arch=('x86_64')
@@ -14,8 +14,8 @@ options=('!strip')
 source=("$pkgname-$pkgver.deb::$url/releases/download/v$pkgver/PodStudio_${pkgver}_amd64.deb"
         "$pkgname-cli-$pkgver.tar.gz::$url/releases/download/v$pkgver/podstudio-cli-linux-x86_64.tar.gz"
         "LICENSE-$pkgver::https://raw.githubusercontent.com/aleixbertranandreu/podstudio/v$pkgver/LICENSE")
-sha256sums=('e4cdb0ba63dcfa44924d69cfc142cd85e17b4a1547f72882d3b8b8c2ce0eb1e6'
-            'f8083dbe708426e5a245831e8cf4df09806a6c658417940dc075c8602971a3a8'
+sha256sums=('1d15785dc830719be6e966b6a82aa83821650c424a099032593329953bce71d6'
+            'c5d483bdc0ebf7c26350a68ffd35544d7f88fd0b15a897b38dda648a6e48e869'
             'f3fb4b3ad2e75deac2a616ca3cdfb08739213f868fcfb013e71f60e66e5f48a5')
 
 package() {
