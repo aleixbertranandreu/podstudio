@@ -186,31 +186,95 @@ def popup(c):
     return svg("popup", W, H, body + TITLE("Open the case, see the battery", "It slides in, tells you, and leaves."), css, "A battery pop-up slides in when the case opens", c)
 
 
+NOTE = '<path d="M-5 9.500a3.600 3 0 1 1-2-2.700V-10.500l13-3V6a3.600 3 0 1 1-2-2.700V-8.200l-9 2.100Z"/>'
+PLAY = '<path d="M-5 -7.500v15a1 1 0 0 0 1.500.9L9 1a1.100 1.100 0 0 0 0-1.900L-3.500 -8.400A1 1 0 0 0-5 -7.500Z"/>'
+PAUSE = '<rect x="-6.500" y="-8" width="4.600" height="16" rx="1.400"/><rect x="2" y="-8" width="4.600" height="16" rx="1.400"/>'
+
+
 def handover(c):
     """The headphones go to whichever starts playing: the computer, the phone and back."""
-    T = 8
-    to_phone, to_pc = 46, 96
-    move = "cubic-bezier(.5,0,.1,1)"
-    swap = lambda name, first, then: (keys(name, "opacity", [(0, first), (to_phone, first), (to_phone + 3, then), (to_pc, then), (to_pc + 3, first), (100, first)])
+    T, w, h = 8, 1000, 344
+    to_phone, to_pc = 46, 95
+    swap = lambda name, first, then: (keys(name, "opacity", [(0, first), (to_phone, first), (to_phone + 1.5, then), (to_pc, then), (to_pc + 1.5, first), (100, first)])
                                       + f".{name}{{animation:{name} {T}s linear infinite}}")
-    css = (keys("go", "transform", [(0, "translateX(-30px) rotate(-6deg)"), (to_phone, "translateX(-30px) rotate(-6deg)"), (to_phone + 9, "translateX(30px) rotate(6deg)"),
-                                    (to_pc - 8, "translateX(30px) rotate(6deg)"), (100, "translateX(-30px) rotate(-6deg)")])
-           + f".go{{transform-origin:272px 120px;animation:go {T}s {move} infinite}}" + swap("pc", 1, 0) + swap("ph", 0, 1)
+    left, right = "translate(-16px,0) rotate(-7deg)", "translate(16px,0) rotate(7deg)"
+    up = "translate(0,-26px)"
+    css = (keys("go", "transform", [(0, left), (to_phone, left + ";animation-timing-function:cubic-bezier(.5,0,.8,.6)"), (to_phone + 3, up + ";animation-timing-function:cubic-bezier(.2,.5,.2,1)"), (to_phone + 8, right),
+                                    (to_pc - 3, right + ";animation-timing-function:cubic-bezier(.5,0,.8,.6)"), (to_pc, up + ";animation-timing-function:cubic-bezier(.2,.5,.2,1)"), (100, left)])
+           + f".go{{transform-origin:752px 180px;animation:go {T}s linear infinite}}" + swap("pc", 1, 0) + swap("ph", 0, 1)
+           + keys("pq", "transform", [(0, "none"), (to_phone, "none"), (to_phone + 2, "scaleY(.1)"), (to_pc, "scaleY(.1)"), (to_pc + 2, "none"), (100, "none")]) + f".pq{{animation:pq {T}s ease infinite}}"
+           + keys("hq", "transform", [(0, "scaleY(.1)"), (to_phone, "scaleY(.1)"), (to_phone + 2, "none"), (to_pc, "none"), (to_pc + 2, "scaleY(.1)"), (100, "scaleY(.1)")]) + f".hq{{animation:hq {T}s ease infinite}}"
            + "@keyframes w{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}.w{animation:w .9s ease-in-out infinite}")
     rnd = random.Random(5)
 
-    def bars(x, cls):
-        return (f'<g class="{cls}" transform="translate({x} 104)" fill="{c["accent"]}">' + "".join(
-            f'<rect class="w" x="{i * 8 - 18}" y="{-(h := 12 + 18 * rnd.random()) / 2:.1f}" width="4" height="{h:.1f}" rx="2" style="animation-delay:{-rnd.random():.2f}s"/>' for i in range(5)) + "</g>")
+    def player(x, y, n, on, off, quiet):
+        """A cover, what's playing, and its button."""
+        half = (n * 9 - 5) / 2
+        lit = "".join(f'<rect class="w" x="{i * 9 - half:.1f}" y="{-(k := 14 + 26 * rnd.random()) / 2:.1f}" width="5" height="{k:.1f}" rx="2.500" style="animation-delay:{-rnd.random():.2f}s"/>' for i in range(n))
+        return (f'<g transform="translate({x} {y})"><g class="{quiet}" fill="{c["fg3"]}">{lit}</g><g class="{on}"><g class="{quiet}" fill="{c["accent"]}">{lit}</g></g>'
+                f'<g transform="translate(0 46)"><circle r="17" fill="{c["fill"]}"/><g class="{on}"><circle r="17" fill="{c["accent"]}"/><g fill="#fff">{PAUSE}</g></g><g class="{off}" fill="{c["fg2"]}">{PLAY}</g></g></g>')
 
+    cover = lambda x, y, size: f'<rect x="{x - size / 2}" y="{y - size / 2}" width="{size}" height="{size}" rx="8" fill="{c["fill"]}"/><g transform="translate({x} {y})" fill="{c["fg2"]}">{NOTE}</g>'
     line = f'fill="{c["app"]}" stroke="{c["fg3"]}" stroke-width="1.6"'
-    body = (f'<rect x="34" y="66" width="122" height="78" rx="7" {line}/><path d="M22 150h146l-7 9H29Z" {line} stroke-linejoin="round"/>'
-            f'<rect x="376" y="46" width="62" height="118" rx="13" {line}/><rect x="397" y="53" width="20" height="5" rx="2.5" fill="{c["fg3"]}"/>'
-            + bars(95, "pc") + bars(407, "ph")
-            + f'<text class="m s" x="95" y="192" font-size="11.5">Your computer</text><text class="m s" x="407" y="192" font-size="11.5">Your iPhone</text>'
-            + f'<g class="go">{device("airpods_pro-bud", 239, 154, 80)}{device("airpods_pro-bud", 305, 154, 80, flip=True)}</g>')
-    return svg("handover", W, H, body + TITLE("Press play, they follow", "On your computer or your iPhone. Nothing to reconnect."), css,
-               "The headphones move between the computer and the iPhone, to whichever starts playing", c)
+    body = (f'<rect x="418" y="62" width="232" height="190" rx="11" {line}/><path d="M396 260h276l-11 15a5 5 0 0 1-4 2H411a5 5 0 0 1-4-2Z" {line} stroke-linejoin="round"/>'
+            f'<rect x="842" y="50" width="118" height="232" rx="22" {line}/><rect x="882" y="60" width="38" height="9" rx="4.500" fill="{c["fg3"]}"/>'
+            + cover(534, 104, 48) + player(534, 162, 19, "pc", "ph", "pq") + cover(901, 114, 56) + player(901, 178, 9, "ph", "pc", "hq")
+            + f'<text class="m s" x="534" y="308" font-size="13">Your Linux computer</text><text class="m s" x="901" y="308" font-size="13">Your iPhone</text>'
+            + f'<g class="go">{device("airpods_pro-bud", 720, 222, 88)}{device("airpods_pro-bud", 784, 222, 88, flip=True)}</g>'
+            + '<text class="h" x="36" y="150" style="font-size:32px">Press play.</text><text class="h" x="36" y="188" style="font-size:32px">They follow.</text>'
+            + ''.join(f'<text class="p" x="36" y="{222 + k * 22}" style="font-size:15px">{l}</text>' for k, l in enumerate(("Your headphones stay connected to your", "computer and your iPhone, and go to the", "one you press play on. In about half a second."))))
+    return svg("handover", w, h, body, css, "The headphones move between the computer and the iPhone, to whichever starts playing", c)
+
+
+def tuned(c):
+    """Transparency with its own settings for each ear."""
+    T = 8
+    a = [(0, 26), (18, 26), (30, 96), (52, 96), (64, 58), (88, 58), (100, 26)]
+    b = [(0, 84), (24, 84), (38, 34), (58, 34), (72, 104), (90, 104), (100, 84)]
+    ease = "cubic-bezier(.45,0,.15,1)"
+    css, body = "@keyframes w{0%,100%{transform:scaleY(.45)}50%{transform:scaleY(1)}}.w{animation:w 1.200s ease-in-out infinite}", ""
+    rnd = random.Random(9)
+    for k, (cx, name, stops, flip) in enumerate(((140, "Left", a, False), (352, "Right", b, True))):
+        css += (keys(f"k{k}", "transform", [(t, f"translateX({v}px)") for t, v in stops]) + f".k{k}{{animation:k{k} {T}s {ease} infinite}}"
+                + keys(f"s{k}", "transform", [(t, f"scaleX({v / 124:.3f})") for t, v in stops]) + f".s{k}{{transform-box:fill-box;transform-origin:left;animation:s{k} {T}s {ease} infinite}}"
+                + keys(f"l{k}", "transform", [(t, f"scaleY({.2 + v / 124 * .9:.2f})") for t, v in stops]) + f".l{k}{{animation:l{k} {T}s {ease} infinite}}")
+        side = -1 if flip else 1
+        bars = "".join(f'<rect class="w" x="{side * (44 + i * 9) - 2.200:.1f}" y="{-(q := (50 - i * 7) * (.7 + .3 * rnd.random())) / 2:.1f}" width="4.400" height="{q:.1f}" rx="2.200" fill="{c["accent"]}" opacity="{1 - i * .15:.2f}" style="animation-delay:{-rnd.random():.2f}s"/>' for i in range(5))
+        x0 = cx - 62
+        body += (device("airpods_pro-bud", cx - side * 12, 136, 100, flip=flip) + f'<g transform="translate({cx - side * 4} 74)"><g class="l{k}">{bars}</g></g>'
+                 f'<rect x="{x0}" y="172" width="124" height="5" rx="2.500" fill="{c["fill"]}"/><rect class="s{k}" x="{x0}" y="172" width="124" height="5" rx="2.500" fill="{c["fg"]}"/>'
+                 f'<g class="k{k}"><circle cx="{x0}" cy="174.500" r="9" fill="#fff" stroke="#0000001f" style="filter:drop-shadow(0 1px 2px #0005)"/></g>'
+                 f'<text class="m s" x="{cx}" y="208" font-size="12">{name}</text>')
+    return svg("tuned", W, H, body + TITLE("Transparency for each ear", "Loudness, tone and background noise, as you like them."), css, "Transparency tuned separately for the left and the right ear", c)
+
+
+def light(c):
+    """Opening the window from the tray, at the speed it really takes."""
+    T, w, h, took = 5, 1000, 330, .35
+    click = 30
+    there = click + took / T * 100
+    css = (keys("win", "opacity", [(0, 0), (there - .01, 0), (there, 1), (92, 1), (93, 0), (100, 0)]) + f".win{{animation:win {T}s linear infinite}}"
+           + keys("run", "transform", [(0, "scaleX(0)"), (click, "scaleX(0)"), (there, "scaleX(1)"), (92, "scaleX(1)"), (92.1, "scaleX(0)"), (100, "scaleX(0)")])
+           + f".run{{transform-box:fill-box;transform-origin:left;animation:run {T}s linear infinite}}"
+           + keys("cur", "transform", [(0, "translate(-90px,120px)"), (6, "translate(-90px,120px);animation-timing-function:cubic-bezier(.3,0,.1,1)"), (24, "none"), (click - 1.5, "none"), (click, "scale(.86)"), (click + 2.5, "none"), (88, "none"), (100, "translate(-90px,120px)")])
+           + f".cur{{transform-box:fill-box;animation:cur {T}s linear infinite}}"
+           + keys("hit", "opacity", [(0, 0), (click - .1, 0), (click, 1), (92, 1), (93, 0), (100, 0)]) + f".hit{{animation:hit {T}s linear infinite}}")
+    x0, x1 = 420, 964
+    pod = '<path d="M-6 -7a4.200 4.200 0 0 1 4.200 4.200V7a1.700 1.700 0 0 1-3.400 0V.8A4.200 4.200 0 0 1-6 -7ZM6 -7a4.200 4.200 0 0 0-4.200 4.200V7a1.700 1.700 0 0 0 3.400 0V.8A4.200 4.200 0 0 0 6 -7Z"/>'
+    body = (f'<rect x="{x0}" y="32" width="{x1 - x0}" height="30" rx="8" fill="{c["fill"]}"/><text class="s" x="{x0 + 14}" y="51.500" font-size="12">14:07</text>'
+            f'<rect class="hit" x="897" y="35" width="30" height="24" rx="6" fill="{c["thumb"]}"/><g transform="translate(912 47)" fill="{c["fg"]}">{pod}</g>'
+            f'<circle cx="884" cy="47" r="3.500" fill="{c["fg3"]}"/><circle cx="868" cy="47" r="3.500" fill="{c["fg3"]}"/><circle cx="944" cy="47" r="3.500" fill="{c["fg3"]}"/>'
+            f'<g class="win"><rect x="654" y="74" width="310" height="224" rx="13" fill="{c["app"]}" stroke="{c["edge"]}" style="filter:drop-shadow(0 8px 18px {c["shadow"]})"/>'
+            f'<text class="b" x="674" y="102" font-size="15">AirPods Pro</text>{trio(809, 190, c, 92, .92)}'
+            f'<rect x="672" y="244" width="274" height="38" rx="8" fill="{c["fill"]}"/><rect x="741" y="246" width="67" height="34" rx="7" fill="{c["thumb"]}"/>'
+            + "".join(f'<g transform="translate({706 + k * 68.500 - 10:.1f} 253) scale(.84)" fill="{col}" color="{col}">{icon}</g>' for k, icon in enumerate(ICONS) for col in (c["accent"] if k == 1 else c["fg2"],)) + "</g>"
+            f'<g transform="translate({x0} 160)"><text class="b" x="0" y="0" font-size="30" letter-spacing="-.6">0.35 s</text><text class="s" x="0" y="24" font-size="13">to open, at real speed</text>'
+            f'<rect x="0" y="42" width="196" height="5" rx="2.500" fill="{c["fill"]}"/><rect class="run" x="0" y="42" width="196" height="5" rx="2.500" fill="{c["accent"]}"/></g>'
+            f'<g class="cur"><path d="M915 50v17.500l4.300-3.900 2.900 6.600 3-1.300-2.900-6.500 5.700-.5Z" fill="#fff" stroke="#000" stroke-width="1.200" stroke-linejoin="round"/></g>'
+            '<text class="h" x="36" y="124" style="font-size:32px">Rust inside.</text><text class="h" x="36" y="162" style="font-size:32px">You won’t notice it.</text>'
+            '<text class="p" x="36" y="198" style="font-size:15px">A 7 MB download, 87 MB of memory in the</text><text class="p" x="36" y="220" style="font-size:15px">tray, and no window until you want one.</text>')
+    css += ".o{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}"
+    return svg("light", w, h, body, css, "The window opens 0.35 seconds after clicking the tray icon", c)
 
 
 def heart(c):
@@ -384,7 +448,7 @@ def family(c):
 
 OUT.mkdir(parents=True, exist_ok=True)
 for theme, c in THEMES.items():
-    for f in (modes, mic, handover, heart, popup, ear, equalizer, terminal, family):
+    for f in (modes, mic, handover, heart, tuned, light, popup, ear, equalizer, terminal, family):
         path = OUT / f"{f.__name__}-{theme}.svg"
         path.write_text(f(c))
         print(path.name, path.stat().st_size // 1024, "KB")
