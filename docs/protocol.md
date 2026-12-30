@@ -13,7 +13,7 @@ PodStudio speaks the Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP
 | **L2CAP `0x1001`** | `0x0004` | Real-time Left / Right / Case / Single battery levels & charging state (with closed-case `status=0x04` caching) |
 | **L2CAP `0x1001`** | `0x0006` | Optical in-ear detection (auto-pause and resume) |
 | **L2CAP `0x1001`** | `0x0009` | Settings: see [Settings](#settings) |
-| **L2CAP `0x1001`** | `0x0017` | **Live Head-Tracking IMU stream** (Yaw / Pitch / Roll + 6-DOF OpenTrack UDP bridge `127.0.0.1:4242`), and the [heart rate](#heart-rate) |
+| **L2CAP `0x1001`** | `0x0017` | [Head tracking](#head-tracking), sent to OpenTrack over UDP (`127.0.0.1:4242`), and the [heart rate](#heart-rate) |
 | **L2CAP `0x1001`** | `0x001A` | **On-chip device rename** (UTF-8 up to 64 bytes) |
 | **L2CAP `0x1001`** | `0x001D` | Hardware model number (`A3064`), real firmware version, serial & device metadata |
 | **L2CAP `0x1001`** | `0x004B` | Live Conversation Awareness voice activity alerts |
@@ -47,7 +47,7 @@ has documented `2A`. The names come from
 [LibrePods](https://github.com/librepods-org/librepods/blob/main/docs/control_commands.md), and
 what they keep to themselves from [calvados](https://github.com/kronerm/calvados).
 
-Loud sound reduction isn't here: it's the first of four bytes, 0 or 1, at handle `0x001B` of the
+Loud sound reduction isn't here: it's a byte of its own, 0 or 1, at handle `0x001B` of the
 [same channel](#custom-transparency) as custom Transparency.
 
 ## Sharing with an iPhone
@@ -148,6 +148,30 @@ These facts come from [autopods](https://github.com/voltcrash/autopods) and
 [Linux Client for AirPods Pro](https://github.com/ozankenangungor/linux-client-for-airpods-pro), and the one about long messages from arctumn, in
 [LibrePods](https://github.com/librepods-org/librepods/pull/702).
 No code from them is used here.
+
+## Head tracking
+
+It's another sensor of the [heart rate](#heart-rate)'s list, asked for and stopped the same way,
+here every 40 ms. Look for the one whose entry says `devmotion`: on AirPods Pro 3 it's number 16,
+next to 14, `activity`. Each reading is 58 bytes. Find them through the Protocol Buffers fields and
+not at a fixed place in the packet, since the message number before them takes one or two bytes:
+
+| Bytes | What |
+|---|---|
+| 0 | 1 |
+| 1–8 | Time, in nanoseconds |
+| 20–25 | The earbud's turn: x, y and z of a unit quaternion, 32768 being 1. The real part is left out and never negative |
+| 26–31 | How fast it turns around x, y and z, 512 being one radian per second |
+| 44–49 | Gravity on x, y and z, 1024 being 1 g |
+
+Integers are signed, 16 bits, little endian. The quaternion goes from the earbud to a world whose
+third axis points up: turning gravity with it leaves only that axis, and it matches the speed of
+turn (R² 0.99 over ten seconds).
+
+The list's entry also has `H2HTransformation`, eight bytes: x, y, z and w of how the earbud sits.
+Turned by it, gravity falls on the head's second axis, so the angles are the head's and not the
+earbud's. PodStudio measures them from where the head points when it's turned on. This was worked
+out from one pair of AirPods Pro 3.
 
 ## Microphone
 

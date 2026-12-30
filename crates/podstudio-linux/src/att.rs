@@ -57,21 +57,21 @@ impl Setting for Transparency {
     }
 }
 
-/// Whether sudden loud sounds around are softened, and three bytes nobody has explained.
-#[derive(Clone, Copy)]
-struct LoudSounds(bool, [u8; 3]);
+/// Whether sudden loud sounds around are softened, and whatever some models send after it.
+struct LoudSounds(bool, Vec<u8>);
 
 impl Setting for LoudSounds {
     const HANDLE: u16 = 0x001B;
     fn parse(data: &[u8]) -> Option<Self> {
-        match *data {
-            [on @ (0 | 1), a, b, c] => Some(Self(on == 1, [a, b, c])),
+        match data {
+            [on @ (0 | 1), rest @ ..] if matches!(rest.len(), 0 | 3) => {
+                Some(Self(*on == 1, rest.to_vec()))
+            }
             _ => None,
         }
     }
     fn bytes(self, new: &Self) -> Vec<u8> {
-        let [a, b, c] = self.1;
-        vec![new.0.into(), a, b, c]
+        [&[new.0.into()], self.1.as_slice()].concat()
     }
 }
 
@@ -100,10 +100,12 @@ async fn through_bluez<T: Setting>(at: &bluez::Characteristic, new: Option<&T>) 
 }
 
 async fn setting<T: Setting + Send + 'static>(mac: &str, new: Option<T>) -> Option<T> {
-    // Once BlueZ has found the headphones' services it has the channel, and there's only one.
-    if bluez::Characteristic::find(mac, HANDLE).await.is_some() {
-        let at = bluez::Characteristic::find(mac, T::HANDLE).await?;
-        return through_bluez(&at, new.as_ref()).await;
+    // BlueZ may have the channel, and there's only one. It also remembers the services of an
+    // earlier connection without having it: then it can't read them.
+    if let Some(at) = bluez::Characteristic::find(mac, T::HANDLE).await {
+        if let Some(now) = through_bluez(&at, new.as_ref()).await {
+            return Some(now);
+        }
     }
     let mac = mac.to_string();
     tokio::task::spawn_blocking(move || {
@@ -119,7 +121,7 @@ pub async fn transparency(mac: &str, new: Option<Transparency>) -> Result<Transp
 }
 
 pub async fn loud_sounds(mac: &str, new: Option<bool>) -> Result<bool, Failure> {
-    let now = setting(mac, new.map(|on| LoudSounds(on, [0; 3]))).await;
+    let now = setting(mac, new.map(|on| LoudSounds(on, Vec::new()))).await;
     now.map(|LoudSounds(on, _)| on).ok_or(Failure::TransparencyFailed)
 }
 
@@ -170,10 +172,12 @@ mod tests {
 
     #[test]
     fn softens_loud_sounds() {
-        let fd = headphones(vec![0, 0, 7, 0], false);
-        assert!(!exchange::<LoudSounds>(&fd, None).unwrap().0);
-        let after = exchange(&fd, Some(&LoudSounds(true, [0; 3]))).unwrap();
-        assert_eq!((after.0, after.1), (true, [0, 7, 0]));
+        for rest in [vec![], vec![0, 7, 0]] {
+            let fd = headphones([&[0], &rest[..]].concat(), false);
+            assert!(!exchange::<LoudSounds>(&fd, None).unwrap().0);
+            let after = exchange(&fd, Some(&LoudSounds(true, Vec::new()))).unwrap();
+            assert_eq!((after.0, after.1), (true, rest));
+        }
     }
 
     #[test]

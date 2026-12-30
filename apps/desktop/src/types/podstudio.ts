@@ -76,10 +76,9 @@ export interface HeadTrackingImu {
   yaw_deg: number;
   pitch_deg: number;
   roll_deg: number;
-  accel_x: number;
-  accel_y: number;
-  accel_z: number;
   seq: number;
+  /** They don't have the sensor, or don't offer it to this computer. */
+  missing?: boolean;
   opentrack_enabled: boolean;
   opentrack_target: string;
   timestamp: number;

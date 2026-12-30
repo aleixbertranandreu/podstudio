@@ -6,11 +6,11 @@ use podstudio_core::aap::{
     CMD_ADAPTIVE_VOLUME, CMD_ALLOW_OFF_MODE, CMD_AUTO_ANC_STRENGTH, CMD_CHIME_VOLUME,
     CMD_CONVERSATION_DETECT, CMD_CROWN_DIRECTION, CMD_LISTENING_MODE,
     CMD_LISTENING_MODE_CONFIGS, CMD_MIC_MODE, CMD_ONE_BUD_ANC,
-    PKT_HEAD_TRACKING_START, PKT_HEAD_TRACKING_STOP,
     PKT_REQUEST_NOTIFICATIONS,
 };
 use crate::mic::StereoMic;
 use podstudio_core::heart::{self, Ready};
+use podstudio_core::motion::Tracker;
 use podstudio_core::sharing::{Activity, Address, Turns};
 use podstudio_core::proximity::{self, ProximityKeys};
 use podstudio_core::{
@@ -247,6 +247,7 @@ pub struct L2capAapClient {
     /// Held while reporting a change; see `report`.
     order: Arc<Mutex<()>>,
     heart: Arc<Mutex<heart::Monitor>>,
+    motion: Arc<Mutex<Tracker>>,
     /// What this computer plays. It outlives the connection.
     activity: Arc<Mutex<Activity>>,
     turns: Arc<Mutex<Turns>>,
@@ -265,6 +266,7 @@ impl L2capAapClient {
             on_keys,
             order: Arc::default(),
             heart: Arc::default(),
+            motion: Arc::default(),
             activity: Arc::new(Mutex::new(Activity::IDLE)),
             turns: Arc::default(),
         }
@@ -291,6 +293,7 @@ impl L2capAapClient {
         self.state = Arc::default();
         self.link = Arc::default();
         self.heart = Arc::default();
+        self.motion = Arc::default();
         self.turns = Arc::default();
         self.log.clear();
         // The OpenTrack choice outlives the connection.
@@ -310,6 +313,7 @@ impl L2capAapClient {
             on_keys: self.on_keys.clone(),
             order: self.order.clone(),
             heart: self.heart.clone(),
+            motion: self.motion.clone(),
             activity: self.activity.clone(),
             turns: self.turns.clone(),
         };
@@ -526,28 +530,24 @@ impl L2capAapClient {
         ok
     }
 
+    /// Follows the head, from where it points now.
     pub fn set_head_tracking(&self, enabled: bool) -> bool {
-        let pkt: &[u8] = if enabled {
-            &PKT_HEAD_TRACKING_START
-        } else {
-            &PKT_HEAD_TRACKING_STOP
-        };
         // Like the heart rate, they only send it to whoever is using them.
-        if enabled {
-            let claim = self.turns.lock().unwrap().claim();
-            if let Some(claim) = claim {
-                self.send_raw(&claim);
-            }
+        let claim = enabled.then(|| self.turns.lock().unwrap().claim()).flatten();
+        let send = self.motion.lock().unwrap().set(enabled);
+        let mut ok = true;
+        for pkt in claim.into_iter().chain(send) {
+            ok &= self.send_raw(&pkt);
         }
-        let ok = self.send_raw(pkt);
-        if ok {
-            {
-                let mut st = self.state.lock().unwrap();
-                st.imu.enabled = enabled;
-                st.imu.seq = 0;
-            }
-            self.report();
+        if !ok && enabled {
+            self.motion.lock().unwrap().set(false);
         }
+        {
+            let mut st = self.state.lock().unwrap();
+            st.imu.enabled = enabled && ok;
+            (st.imu.seq, st.imu.missing) = (0, false);
+        }
+        self.report();
         ok
     }
 
@@ -595,6 +595,7 @@ struct Session {
     on_keys: OnKeys,
     order: Arc<Mutex<()>>,
     heart: Arc<Mutex<heart::Monitor>>,
+    motion: Arc<Mutex<Tracker>>,
     /// What this computer plays. It outlives the connection.
     activity: Arc<Mutex<Activity>>,
     turns: Arc<Mutex<Turns>>,
@@ -719,8 +720,13 @@ impl Session {
                 }
                 subscribed |= aap::is_battery(pkt);
                 // What the microphone hears never reaches the log or the state.
-                if !mic.as_ref().is_some_and(|m| m.feed(pkt)) && !self.beat(&fd, Some(pkt)) {
-                    self.on_packet(pkt, &mut last_imu);
+                if mic.as_ref().is_some_and(|m| m.feed(pkt)) {
+                    continue;
+                }
+                // Both look at the list of sensors.
+                let followed = self.follow(&fd, pkt, &mut last_imu);
+                if !self.beat(&fd, Some(pkt)) && !followed {
+                    self.on_packet(pkt);
                     self.take_turns(&fd, pkt);
                 }
                 continue;
@@ -795,29 +801,46 @@ impl Session {
         }
     }
 
-    fn on_packet(&self, pkt: &[u8], last_imu: &mut Option<Instant>) {
-        let is_imu =
-            pkt.len() >= 6 && pkt[4] == (aap::OP_HEAD_TRACKING & 0xFF) as u8 && pkt[5] == 0x00;
-        if !is_imu {
-            self.log.push("RX", pkt);
-        }
-        let (changed, imu) = {
-            let mut st = self.state.lock().unwrap();
-            let changed = aap::apply_packet(&mut st, pkt, now_ts());
-            (changed, is_imu.then(|| st.imu.clone()))
-        };
-        if let Some(imu) = imu {
-            if let Some(bridge) = self.opentrack.lock().unwrap().as_ref() {
-                let _ = bridge.send_imu(&imu);
-            }
-            if last_imu.is_some_and(|t| t.elapsed() < IMU_UI_INTERVAL) {
-                return;
-            }
-            *last_imu = Some(Instant::now());
-        }
+    fn on_packet(&self, pkt: &[u8]) {
+        self.log.push("RX", pkt);
+        let changed = aap::apply_packet(&mut self.state.lock().unwrap(), pkt, now_ts());
         if changed {
             self.update(|_| {});
         }
+    }
+
+    /// Follows the head. True if the packet was only that. What it measures isn't logged.
+    fn follow(&self, fd: &OwnedFd, pkt: &[u8], shown: &mut Option<Instant>) -> bool {
+        let (moved, missing) = {
+            let mut motion = self.motion.lock().unwrap();
+            (motion.packet(pkt), motion.is_missing())
+        };
+        let Some(moved) = moved else { return false };
+        for pkt in moved.send {
+            if send_fd(fd.as_raw_fd(), &pkt).is_ok() {
+                self.log.push("TX", &pkt);
+            }
+        }
+        let imu = {
+            let mut st = self.state.lock().unwrap();
+            let news = std::mem::replace(&mut st.imu.missing, missing) != missing;
+            if let Some(to) = moved.angles.filter(|_| st.imu.enabled) {
+                (st.imu.yaw_deg, st.imu.pitch_deg, st.imu.roll_deg) = (to.yaw, to.pitch, to.roll);
+                st.imu.seq = st.imu.seq.wrapping_add(1);
+                st.imu.timestamp = now_ts();
+            } else if !news {
+                return true;
+            }
+            st.imu.clone()
+        };
+        if let Some(bridge) = self.opentrack.lock().unwrap().as_ref().filter(|_| !missing) {
+            let _ = bridge.send_imu(&imu);
+        }
+        if shown.is_none_or(|t| t.elapsed() >= IMU_UI_INTERVAL) {
+            *shown = Some(Instant::now());
+            self.update(|_| {});
+        }
+        true
     }
 }
 
@@ -839,6 +862,7 @@ impl L2capAapClient {
         self.state = Arc::default();
         self.link = Arc::default();
         self.heart = Arc::default();
+        self.motion = Arc::default();
         self.turns = Arc::default();
         let session = Session {
             mac: mac.into(),
@@ -853,6 +877,7 @@ impl L2capAapClient {
             on_keys: self.on_keys.clone(),
             order: self.order.clone(),
             heart: self.heart.clone(),
+            motion: self.motion.clone(),
             activity: self.activity.clone(),
             turns: self.turns.clone(),
         };
