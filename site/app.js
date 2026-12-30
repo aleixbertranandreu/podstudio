@@ -14,7 +14,7 @@ const gains = [...PRESETS['Bass boost']];
 const RATE = 48000;
 
 // ── One player for the whole page ──────────────────────────────────────────
-const player = { ctx: null, wanted: false, out: new Set(), call: false, host: 'pc' };
+const player = { ctx: null, wanted: false, out: new Set(), call: false };
 const bins = new Uint8Array(1024);
 const wave = new Uint8Array(2048);
 
@@ -57,13 +57,11 @@ async function settle() {
     b.setAttribute('aria-pressed', player.wanted);
     b.lastElementChild.textContent = player.wanted ? 'Pause' : b.dataset.play;
   }
-  for (const b of $$('.key')) b.setAttribute('aria-pressed', player.wanted && player.host === b.dataset.host);
   if (player.ctx) audible() ? await player.ctx.resume() : await player.ctx.suspend();
 }
 
 async function play(on) {
   player.wanted = on;
-  if (on) street(false);
   settle();
   if (on) {
     await start();
@@ -81,100 +79,7 @@ function setCall(on) {
 }
 
 for (const b of $$('[data-play]')) b.addEventListener('click', () => play(!player.wanted));
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
-  if (player.wanted) play(false);
-  street(false);
-});
-
-// ── Moving between the computer and the iPhone ─────────────────────────────
-{
-  const desk = $('.desk');
-  for (const b of $$('.key')) b.addEventListener('click', () => {
-    const { host } = b.dataset;
-    if (player.wanted && player.host === host) return play(false);
-    if (player.host !== host) {
-      player.host = desk.dataset.host = host;
-      desk.classList.remove('hop');
-      desk.offsetWidth; // starts the jump again
-      desk.classList.add('hop');
-    }
-    play(true);
-  });
-}
-
-// ── The street, an ear at a time ───────────────────────────────────────────
-const ears = $$('.sides input');
-let road = null;
-function street(on) {
-  const b = $('#street');
-  if (on === (b.getAttribute('aria-pressed') === 'true')) return;
-  b.setAttribute('aria-pressed', on);
-  b.lastElementChild.textContent = on ? 'Pause' : 'Play the street';
-  if (!on) return road?.ctx.suspend();
-  if (player.wanted) play(false);
-  if (road) return road.ctx.resume();
-  // Traffic: low noise that swells as each car goes by, different in each ear.
-  const ctx = new AudioContext();
-  const join = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
-  const gain = ears.map((el, ear) => {
-    const long = ctx.sampleRate * 11;
-    const buffer = new AudioBuffer({ length: long, sampleRate: ctx.sampleRate });
-    const data = buffer.getChannelData(0);
-    let low = 0;
-    let mid = 0;
-    for (let i = 0; i < long; i++) {
-      const t = i / long;
-      const white = Math.random() * 2 - 1;
-      low += 0.018 * (white - low);
-      mid += 0.16 * (white - mid);
-      const car = Math.exp(-(((t - 0.3 - ear * 0.06) / 0.09) ** 2)) + 0.7 * Math.exp(-(((t - 0.72 + ear * 0.06) / 0.07) ** 2));
-      data[i] = low * (1.4 + 3.2 * car) + mid * (0.05 + 0.3 * car);
-    }
-    const g = new GainNode(ctx, { gain: (el.value / 100) ** 2 });
-    const source = new AudioBufferSourceNode(ctx, { buffer, loop: true });
-    source.connect(g).connect(join, 0, ear);
-    source.start();
-    return g;
-  });
-  join.connect(new DynamicsCompressorNode(ctx, { threshold: -10, ratio: 8 })).connect(ctx.destination);
-  road = { ctx, gain };
-}
-$('#street').addEventListener('click', (e) => street(e.currentTarget.getAttribute('aria-pressed') !== 'true'));
-for (const el of ears) el.addEventListener('input', () => {
-  el.parentElement.style.setProperty('--v', el.value / 100);
-  road?.gain[el.dataset.ear].gain.setTargetAtTime((el.value / 100) ** 2, road.ctx.currentTime, 0.03);
-});
-
-// ── The heart rate ─────────────────────────────────────────────────────────
-{
-  const button = $('#measure');
-  const say = $('#bpm-say');
-  const number = $('#bpm');
-  const path = $('#beat');
-  const N = 60;
-  const sample = Array.from({ length: N }, (_, i) => Math.round(68 + 13 * Math.exp(-(((i - 34) / 11) ** 2)) + 2 * Math.sin(i * 0.9)));
-  const line = (upTo) => path.setAttribute('d', sample.slice(0, upTo).map((v, i) => `${i ? 'L' : 'M'}${((i / (N - 1)) * 1000).toFixed(1)} ${(210 - (v - 64) * 10).toFixed(1)}`).join('') || 'M0 0');
-  const show = (n) => { line(n); number.textContent = sample[n - 1]; };
-  let timer = 0;
-  const measure = () => {
-    clearTimeout(timer);
-    if (calm.matches) return show(N);
-    line(0);
-    number.textContent = '–';
-    say.textContent = 'finding your pulse';
-    let n = 0;
-    const next = () => {
-      if (!n) say.textContent = 'beats per minute';
-      show(++n);
-      if (n < N) timer = setTimeout(next, 110);
-      else button.firstElementChild.textContent = 'Measure again';
-    };
-    timer = setTimeout(next, 1100);
-  };
-  button.addEventListener('click', measure);
-  new IntersectionObserver(([e], me) => { if (e.isIntersecting) { me.disconnect(); measure(); } }, { threshold: 0.6 }).observe($('.pulse'));
-}
+document.addEventListener('visibilitychange', () => document.hidden && player.wanted && play(false));
 
 // ── The case ───────────────────────────────────────────────────────────────
 {
@@ -304,7 +209,7 @@ for (const r of $$('input[name=mode]')) r.addEventListener('change', () => {
 
 // ── Drawing the sound ──────────────────────────────────────────────────────
 {
-  const scenes = $$('canvas[data-draw]').map((el) => ({ el, pen: el.getContext('2d'), seen: false, kind: el.dataset.draw, host: el.dataset.host, still: true }));
+  const scenes = $$('canvas[data-draw]').map((el) => ({ el, pen: el.getContext('2d'), seen: false, kind: el.dataset.draw, still: true }));
   const watch = new IntersectionObserver((all) => all.forEach((e) => {
     const s = scenes.find((x) => x.el === e.target);
     s.seen = e.isIntersecting;
@@ -335,12 +240,10 @@ for (const r of $$('input[name=mode]')) r.addEventListener('change', () => {
   };
   const bars = (s) => {
     const [w, h] = size(s);
-    const some = s.host ? 32 : levels.length; // fewer bars on the small screens
-    const step = w / some;
-    for (let i = 0; i < some; i++) {
-      const at = (i * levels.length) / some;
-      const gone = s.host ? s.host !== player.host || !audible() : player.call && 40 * 450 ** (i / 64) > 7000;
-      const v = Math.max(s.host ? 4 : 2, gone ? 0 : levels[at] * h);
+    const step = w / levels.length;
+    for (let i = 0; i < levels.length; i++) {
+      const gone = player.call && 40 * 450 ** (i / 64) > 7000;
+      const v = Math.max(2, gone ? 0 : levels[i] * h);
       s.pen.fillRect(i * step, h - v, step * 0.62, v);
     }
   };
