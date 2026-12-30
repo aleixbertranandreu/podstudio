@@ -11,13 +11,13 @@ use crate::aap::{AAP_HEADER, OP_CONTROL};
 use serde::{Deserialize, Serialize};
 
 /// What every sensor packet starts with. Two bytes with the message's length follow.
-const SENSORS: [u8; 10] = [4, 0, 4, 0, 0x17, 0, 0, 0, 0x10, 0];
+pub(crate) const SENSORS: [u8; 10] = [4, 0, 4, 0, 0x17, 0, 0, 0, 0x10, 0];
 const NAME: &[u8] = b"HeartRateService";
 /// Fields of a message: a sensor in the list, and something one of them measured.
-const LISTED: u64 = 5;
-const MEASURED: u64 = 7;
+pub(crate) const LISTED: u64 = 5;
+pub(crate) const MEASURED: u64 = 7;
 /// Comes once all of them have been listed.
-const LIST_END: u64 = 12;
+pub(crate) const LIST_END: u64 = 12;
 /// Below this the sensor is still settling, and can be off by half.
 const SURE: u8 = 0x80;
 const INTERVAL_US: u32 = 1_000_000;
@@ -89,13 +89,13 @@ fn varint(data: &[u8]) -> Option<(u64, &[u8])> {
     None
 }
 
-enum Value<'a> {
+pub(crate) enum Value<'a> {
     Number(u64),
     Bytes(&'a [u8]),
 }
 
 /// The fields of a message, up to the first one that makes no sense.
-fn fields(mut data: &[u8]) -> impl Iterator<Item = (u64, Value<'_>)> {
+pub(crate) fn fields(mut data: &[u8]) -> impl Iterator<Item = (u64, Value<'_>)> {
     std::iter::from_fn(move || {
         let (key, rest) = varint(data)?;
         let (value, rest) = varint(rest)?;
@@ -153,28 +153,26 @@ fn parse(pkt: &[u8], sensor: Option<u8>) -> Option<Event> {
     None
 }
 
-/// Whether it's a packet with the list of sensors, which isn't head tracking.
-pub fn is_list(pkt: &[u8]) -> bool {
-    pkt.len() > 12
-        && pkt[..10] == SENSORS
-        && fields(&pkt[12..]).any(|(field, _)| field == LISTED)
-}
-
-fn message(body: &[u8]) -> Vec<u8> {
+pub(crate) fn message(body: &[u8]) -> Vec<u8> {
     let mut pkt = SENSORS.to_vec();
     pkt.extend((body.len() as u16).to_le_bytes());
     pkt.extend(body);
     pkt
 }
 
-fn ask_list() -> Vec<u8> {
+pub(crate) fn ask_list() -> Vec<u8> {
     message(&[0x22, 0])
 }
 
-fn command(sensor: u8, seq: u8, on: bool) -> Vec<u8> {
+/// Asks a sensor to measure every so often, or to stop with 0.
+pub(crate) fn every(sensor: u8, seq: u8, interval_us: u32) -> Vec<u8> {
     let mut body = vec![8, seq, 0x10, 2, 0x42, 0x0B, 8, sensor, 0x10, 2, 0x1A, 5, 1];
-    body.extend((if on { INTERVAL_US } else { 0 }).to_le_bytes());
+    body.extend(interval_us.to_le_bytes());
     message(&body)
+}
+
+fn command(sensor: u8, seq: u8, on: bool) -> Vec<u8> {
+    every(sensor, seq, if on { INTERVAL_US } else { 0 })
 }
 
 /// Measures the heart rate over one connection, while the user wants to.
@@ -390,7 +388,6 @@ mod tests {
         assert_eq!(parse(&measured(20, 0, 0xEB), Some(20)), Some(Event::Unsure));
         assert_eq!(parse(&measured(20, 93, 0xA5), Some(19)), None, "another sensor");
         assert_eq!(parse(&measured(20, 93, 0xA5), None), None);
-        assert!(is_list(&listed(20)) && !is_list(&measured(20, 93, 0xA5)));
     }
 
     #[test]

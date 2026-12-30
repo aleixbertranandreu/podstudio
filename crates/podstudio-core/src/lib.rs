@@ -8,6 +8,7 @@ pub mod failure;
 pub mod heart;
 pub mod i18n;
 pub mod models;
+pub mod motion;
 pub mod opentrack;
 pub mod panel;
 pub mod proximity;

@@ -26,18 +26,6 @@ pub const PKT_REQUEST_NOTIFICATIONS: [u8; 10] = [
     0x04, 0x00, 0x04, 0x00, 0x0F, 0x00, 0xFF, 0xFF, 0xFF, 0xFF,
 ];
 
-/// Enable Head-Tracking IMU stream (RemoteHID / RTBuddy wrapper over opcode 0x17).
-pub const PKT_HEAD_TRACKING_START: [u8; 28] = [
-    0x04, 0x00, 0x04, 0x00, 0x17, 0x00, 0x00, 0x00, 0x10, 0x00, 0x10, 0x00, 0x08, 0xA1, 0x02, 0x42,
-    0x0B, 0x08, 0x0E, 0x10, 0x02, 0x1A, 0x05, 0x01, 0x40, 0x9C, 0x00, 0x00,
-];
-
-/// Stop Head-Tracking IMU stream to preserve battery.
-pub const PKT_HEAD_TRACKING_STOP: [u8; 29] = [
-    0x04, 0x00, 0x04, 0x00, 0x17, 0x00, 0x00, 0x00, 0x10, 0x00, 0x11, 0x00, 0x08, 0x7E, 0x10, 0x02,
-    0x42, 0x0B, 0x08, 0x4E, 0x10, 0x02, 0x1A, 0x05, 0x01, 0x00, 0x00, 0x00, 0x00,
-];
-
 /// Start sending the microphone over this channel (H2 headphones), leaving stereo sound alone.
 pub const PKT_MIC_START: [u8; 19] = [
     0x04, 0x00, 0x04, 0x00, 0x58, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x01, 0x82, 0x00, 0x00, 0x00,
@@ -53,7 +41,6 @@ pub const PKT_MIC_STOP: [u8; 12] = [
 pub const OP_BATTERY: u16 = 0x0004;
 pub const OP_EAR_DETECTION: u16 = 0x0006;
 pub const OP_CONTROL: u16 = 0x0009;
-pub const OP_HEAD_TRACKING: u16 = 0x0017;
 pub const OP_RENAME: u16 = 0x001A;
 pub const OP_METADATA: u16 = 0x001D;
 pub const OP_CONVERSATION_ALERT: u16 = 0x004B;
@@ -284,31 +271,6 @@ pub fn apply_packet(state: &mut AAPState, data: &[u8], now_ts: f64) -> bool {
                 _ => {}
             }
         }
-        OP_HEAD_TRACKING if data.len() >= 55 && !crate::heart::is_list(data) => {
-            // Standard AirPods Pro/Max RemoteHID IMU orientation frame:
-            // int16 orientation values at payload offsets 43..55 (scaled to degrees).
-            let raw_o1 = i16::from_le_bytes([data[43], data[44]]) as f32;
-            let raw_o2 = i16::from_le_bytes([data[45], data[46]]) as f32;
-            let raw_o3 = i16::from_le_bytes([data[47], data[48]]) as f32;
-            let raw_ax = i16::from_le_bytes([data[49], data[50]]) as f32;
-            let raw_ay = i16::from_le_bytes([data[51], data[52]]) as f32;
-            let raw_az = i16::from_le_bytes([data[53], data[54]]) as f32;
-
-            // Normalize raw sensor units (~180 deg full scale over 32768)
-            const SCALE_DEG: f32 = 180.0 / 32768.0;
-            const SCALE_G: f32 = 1.0 / 16384.0;
-
-            state.imu.enabled = true;
-            state.imu.pitch_deg = (raw_o1 * SCALE_DEG).clamp(-90.0, 90.0);
-            state.imu.yaw_deg = (raw_o2 * SCALE_DEG).clamp(-180.0, 180.0);
-            state.imu.roll_deg = (raw_o3 * SCALE_DEG).clamp(-90.0, 90.0);
-            state.imu.accel_x = raw_ax * SCALE_G;
-            state.imu.accel_y = raw_ay * SCALE_G;
-            state.imu.accel_z = raw_az * SCALE_G;
-            state.imu.seq = state.imu.seq.wrapping_add(1);
-            state.imu.timestamp = now_ts;
-            updated = true;
-        }
         OP_METADATA if data.len() > 10 => {
             for s in parse_metadata_strings(&data[6..]) {
                 if s.starts_with('A') && s.len() == 5 && s[1..].chars().all(|c| c.is_ascii_digit())
@@ -452,22 +414,6 @@ mod tests {
         assert_eq!(pkt[6], 0x01);
         assert_eq!(u16::from_le_bytes([pkt[7], pkt[8]]), 10);
         assert_eq!(&pkt[9..], b"Studio Pro");
-    }
-
-    #[test]
-    fn test_head_tracking_imu_frame() {
-        let mut st = AAPState::default();
-        let mut pkt = vec![0u8; 56];
-        pkt[0..4].copy_from_slice(&AAP_HEADER);
-        pkt[4..6].copy_from_slice(&OP_HEAD_TRACKING.to_le_bytes());
-        // Pitch +45 deg (~8192), Yaw -90 deg (~-16384), Roll 0
-        pkt[43..45].copy_from_slice(&(8192i16).to_le_bytes());
-        pkt[45..47].copy_from_slice(&(-16384i16).to_le_bytes());
-        pkt[47..49].copy_from_slice(&(0i16).to_le_bytes());
-        assert!(apply_packet(&mut st, &pkt, 42.0));
-        assert!(st.imu.enabled);
-        assert!((st.imu.pitch_deg - 45.0).abs() < 0.2);
-        assert!((st.imu.yaw_deg + 90.0).abs() < 0.2);
     }
 
     #[test]

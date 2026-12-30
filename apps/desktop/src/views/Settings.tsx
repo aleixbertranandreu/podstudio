@@ -425,6 +425,8 @@ export function AdvancedPage({ snapshot, notice, dispatch, go, back }: PageProps
             detail={
               !imu.enabled ? (
                 t.headTrackingDetail
+              ) : imu.missing ? (
+                t.headTrackingMissing
               ) : imu.seq > 0 ? (
                 <span className="tabular-nums">{angles.join("  ·  ")}</span>
               ) : (

@@ -128,13 +128,14 @@ impl Default for EqConfig {
 #[serde(default)]
 pub struct HeadTrackingImu {
     pub enabled: bool,
+    /// Degrees from where the head pointed when it was turned on: to the left, up, leaning left.
     pub yaw_deg: f32,
     pub pitch_deg: f32,
     pub roll_deg: f32,
-    pub accel_x: f32,
-    pub accel_y: f32,
-    pub accel_z: f32,
+    /// How many times it's been measured. None so far if 0.
     pub seq: u32,
+    /// They don't have the sensor, or don't offer it to this computer.
+    pub missing: bool,
     pub opentrack_enabled: bool,
     pub opentrack_target: String,
     pub timestamp: f64,
