@@ -679,7 +679,9 @@ impl LinuxPodStudioService {
             // While connected, the headphones report exact levels themselves.
             if !dev.connected {
                 changed = s.take_battery(&dev.mac, [&ev.left, &ev.right, &ev.case_bat], exact);
-                // The ear flags travel in the clear, so also ask for a block only they can write.
+                // Broadcasts aren't signed: someone nearby could repeat a recorded one with other
+                // ear flags. At most it connects the user's own headphones, when they're near
+                // and idle, so a known address and a block that opens are enough.
                 let genuine = proven && (exact[0] || exact[1]);
                 connect = genuine && s.just_put_on(&dev.mac, &ev);
                 // Show the best there is of each part, not only what this broadcast says.

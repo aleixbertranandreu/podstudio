@@ -35,3 +35,5 @@ headphones of the same model. [How it works](protocol.md#broadcasts).
 
 It also connects them when you put them on near the computer, unless a phone or another device
 is using them. You can turn that off in Settings.
+Broadcasts aren't signed, so someone nearby could repeat a recorded one and make your computer
+connect to your headphones; they can't connect anything of their own.
