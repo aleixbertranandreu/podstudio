@@ -328,11 +328,36 @@ fn is_audio(class: u32) -> bool {
     (class >> 8) & 0x1F == 4
 }
 
+/// The four digits of a product, if that's what it is.
+fn known_product(id: &str) -> Option<String> {
+    let digits = id.strip_prefix("0x")?;
+    (digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| digits.to_ascii_lowercase())
+}
+
+/// Whether a device just paired is that model, judged by its whole list of services.
+async fn is_verified(device: &Proxy<'_>, product_id: &str) -> bool {
+    const SOUND: &str = "0000110b-0000-1000-8000-00805f9b34fb";
+    for wait in 0..30 {
+        if device.get_property::<bool>("ServicesResolved").await.unwrap_or(false) {
+            let modalias = device.get_property::<String>("Modalias").await;
+            let uuids = device.get_property::<Vec<String>>("UUIDs").await;
+            return matches!((modalias, uuids), (Ok(m), Ok(u)) if is_same_model(&m, &u, product_id));
+        }
+        // They may hang up right after pairing. Ask only for sound to get the list.
+        if wait == 6 {
+            let _ = device.call::<_, _, ()>("ConnectProfile", &(SOUND,)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    false
+}
+
 /// Apple headphones of that model, that don't also claim to be a keyboard or a mouse.
 fn is_same_model(modalias: &str, uuids: &[String], product_id: &str) -> bool {
-    let product = product_id.trim_start_matches("0x").to_ascii_lowercase();
+    let Some(product) = known_product(product_id) else { return false };
     let input = |uuid: &String| uuid.starts_with("00001124") || uuid.starts_with("00001812");
-    modalias.to_ascii_lowercase().starts_with(&format!("bluetooth:v004cp{product}"))
+    modalias.to_ascii_lowercase().starts_with(&format!("bluetooth:v004cp{product}d"))
         && !uuids.iter().any(input)
 }
 
@@ -340,6 +365,8 @@ fn is_same_model(modalias: &str, uuids: &[String], product_id: &str) -> bool {
 /// computer said it was the first time. They stay paired until they show up ready.
 pub async fn pair_again(mac: &str, product_id: &str) -> Result<(), Failure> {
     let failed = |_| Failure::PairingFailed;
+    // Without a model to compare with, keep the pairing there is.
+    known_product(product_id).ok_or(Failure::Unsupported)?;
     let conn = Connection::system().await.map_err(|_| Failure::BluetoothOff)?;
     let (adapter, _) =
         adapters(&conn).await.and_then(|mut all| all.next()).ok_or(Failure::BluetoothOff)?;
@@ -368,23 +395,20 @@ pub async fn pair_again(mac: &str, product_id: &str) -> Result<(), Failure> {
             continue;
         }
         if device.call::<_, _, ()>("Pair", &()).await.is_ok() {
-            // Anything can answer with that address: make sure it's the same headphones.
-            let mut same = false;
-            for _ in 0..10 {
-                let modalias = device.get_property::<String>("Modalias").await.unwrap_or_default();
-                let uuids = device.get_property::<Vec<String>>("UUIDs").await.unwrap_or_default();
-                same = is_same_model(&modalias, &uuids, product_id);
-                if same {
+            // Anything can answer with that address: make sure it's the same headphones, before
+            // trusting them and once everything is connected.
+            if is_verified(&device, product_id).await {
+                result = device
+                    .call::<_, _, ()>("Connect", &())
+                    .await
+                    .map_err(|_| Failure::ConnectFailed);
+                if is_verified(&device, product_id).await {
+                    let _ = device.set_property("Trusted", true).await;
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(500)).await;
             }
-            if !same {
-                let _ = adapter.call::<_, _, ()>("RemoveDevice", &(path,)).await;
-                break;
-            }
-            let _ = device.set_property("Trusted", true).await;
-            result = device.call::<_, _, ()>("Connect", &()).await.map_err(|_| Failure::ConnectFailed);
+            let _ = adapter.call::<_, _, ()>("RemoveDevice", &(path,)).await;
+            result = Err(Failure::PairingFailed);
             break;
         }
     }
@@ -743,6 +767,9 @@ mod tests {
         assert!(!is_same_model("bluetooth:v004Cp2014d0F3A", &sink, "0x2027"));
         assert!(!is_same_model("bluetooth:v004Cp2027d0F3A", &keyboard, "0x2027"));
         assert!(!is_same_model("", &sink, "0x2027"));
+        for unknown in ["", "0x", "0x20", "2027", "0x20277", "0xzzzz"] {
+            assert!(!is_same_model("bluetooth:v004Cp2027d0F3A", &sink, unknown), "{unknown}");
+        }
         assert!(is_audio(0x240418) && !is_audio(0x002540));
     }
 
