@@ -1,25 +1,38 @@
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const $ = (q, el = document) => el.querySelector(q);
 const $$ = (q, el = document) => [...el.querySelectorAll(q)];
-
-const EQ_HZ = [60, 230, 910, 3600, 14000];
-const PRESETS = {
-  Flat: [0, 0, 0, 0, 0],
-  'Bass boost': [5, 3, 0, 0.5, 1],
-  'Vocal boost': [-1.5, 0.5, 3.5, 2.5, 0.5],
-  'Late night': [3, 1.5, 0, -1.5, -2.5],
-};
-const gains = [...PRESETS['Bass boost']];
-
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const RATE = 48000;
 
 // ── One player for the whole page ──────────────────────────────────────────
-const player = { ctx: null, wanted: false, out: new Set(), call: false };
-const bins = new Uint8Array(1024);
-const wave = new Uint8Array(2048);
-
-const redraw = () => dispatchEvent(new Event('resize'));
+const stage = $('.stage');
+const player = { ctx: null, wanted: false, out: new Set(), call: false, host: 'pc', began: 0 };
 const audible = () => player.wanted && player.out.size === 0;
+const sounding = () => audible() && player.ctx?.state === 'running' && player.scope;
+
+// How loud each of the song's four tracks is, 60 times a second. Written by art/tune.py.
+const SOFT = Array.from({ length: 15 }, (_, i) => Math.exp(-(((i - 7) / 3.4) ** 2)));
+const total = SOFT.reduce((a, b) => a + b);
+SOFT.forEach((v, i) => { SOFT[i] = v / total; });
+let tape = null;
+fetch('tracks.json').then((r) => r.json()).then((t) => {
+  // Rounded off a little, so a drum hit is a wave on the tape and not a tear.
+  const soften = (s) => Float32Array.from(s, (_, i) => {
+    let sum = 0;
+    for (let k = -7; k <= 7; k++) sum += s[(i + k + s.length) % s.length] * SOFT[k + 7];
+    return sum / 255;
+  });
+  tape = { ...t, tracks: t.tracks.map((s) => soften(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)))) };
+});
+const songTime = () => player.ctx.currentTime - player.began;
+const loudness = (track, seconds) => {
+  if (!tape || seconds < 0) return 0;
+  const t = tape.tracks[track];
+  const at = seconds * tape.fps;
+  const i = Math.floor(at);
+  const a = t[i % t.length];
+  return a + (t[(i + 1) % t.length] - a) * (at - i);
+};
 
 async function start() {
   if (player.ctx) return;
@@ -27,253 +40,365 @@ async function start() {
   const file = await fetch('tune.ogg'); // made by art/tune.py
   const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
   const source = new AudioBufferSourceNode(ctx, { buffer, loop: true });
-  player.eq = EQ_HZ.map((frequency, i) => new BiquadFilterNode(ctx, {
-    type: i === 0 ? 'lowshelf' : i === 4 ? 'highshelf' : 'peaking', frequency, Q: 0.9, gain: gains[i],
-  }));
-  const eqOut = [source, ...player.eq].reduce((a, b) => a.connect(b));
 
   // Call mode as it usually is: one channel, and nothing above 7 kHz.
-  player.wide = new GainNode(ctx, { gain: 1 });
-  player.narrow = new GainNode(ctx, { gain: 0 });
+  player.wide = new GainNode(ctx, { gain: player.call ? 0 : 1 });
+  player.narrow = new GainNode(ctx, { gain: player.call ? 1 : 0 });
   const mono = new GainNode(ctx, { channelCount: 1, channelCountMode: 'explicit' });
   const steep = [0, 1, 2, 3].map(() => new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 6800, Q: 0.7 }));
   const thin = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 160 });
-  eqOut.connect(player.wide);
-  eqOut.connect(mono);
+  source.connect(player.wide);
+  source.connect(mono);
   [mono, ...steep, thin, player.narrow].reduce((a, b) => a.connect(b));
   player.scope = new AnalyserNode(ctx, { fftSize: 2048, smoothingTimeConstant: 0.78 });
-  const master = new GainNode(ctx, { gain: 0.8 });
-  const limit = new DynamicsCompressorNode(ctx, { threshold: -8, ratio: 8 });
+  player.gap = new GainNode(ctx, { gain: 1 });
   player.wide.connect(player.scope);
   player.narrow.connect(player.scope);
-  player.scope.connect(limit).connect(master).connect(ctx.destination);
+  player.scope.connect(player.gap).connect(new DynamicsCompressorNode(ctx, { threshold: -8, ratio: 8 }))
+    .connect(new GainNode(ctx, { gain: 0.8 })).connect(ctx.destination);
+  player.began = ctx.currentTime;
   source.start();
 }
 
+const hint = $('.hint');
 async function settle() {
-  document.documentElement.classList.toggle('playing', audible());
-  redraw();
+  const { wanted, host, out } = player;
+  stage.dataset.host = host;
+  stage.classList.toggle('on', audible());
   for (const b of $$('[data-play]')) {
-    b.setAttribute('aria-pressed', player.wanted);
-    b.lastElementChild.textContent = player.wanted ? 'Pause' : b.dataset.play;
+    b.setAttribute('aria-pressed', wanted);
+    b.lastElementChild.textContent = wanted ? 'Pause' : b.dataset.play;
   }
+  for (const b of $$('button[data-host]')) b.setAttribute('aria-pressed', wanted && host === b.dataset.host);
+  $('.here span').textContent = wanted && host === 'pc' ? 'Playing here' : 'Play on this computer';
+  hint.textContent = !wanted ? 'Press play here, then on the iPhone.'
+    : out.size ? 'Paused. Put it back in and it carries on.'
+      : host === 'pc' ? 'Each stripe is a track of the song. Now play it on the iPhone.' : 'They followed. Click an earbud to take it out.';
   if (player.ctx) audible() ? await player.ctx.resume() : await player.ctx.suspend();
 }
 
 async function play(on) {
   player.wanted = on;
+  if (on) { street(false); $('#film')?.pause(); }
   settle();
-  if (on) {
-    await start();
-    settle();
-  }
-}
-
-function setCall(on) {
-  player.call = on;
-  redraw();
-  if (!player.ctx || !player.wide) return;
-  const t = player.ctx.currentTime;
-  player.wide.gain.setTargetAtTime(on ? 0 : 1, t, 0.015);
-  player.narrow.gain.setTargetAtTime(on ? 1 : 0, t, 0.015);
+  if (on) { await start(); settle(); }
 }
 
 for (const b of $$('[data-play]')) b.addEventListener('click', () => play(!player.wanted));
-document.addEventListener('visibilitychange', () => document.hidden && player.wanted && play(false));
-
-// ── The case ───────────────────────────────────────────────────────────────
-{
-  const canvas = $('#case');
-  const button = $('#lid');
-  const popup = $('#popup');
-  const LAST = 23;
-  const pen = canvas.getContext('2d');
-  const frames = Array.from({ length: LAST + 1 }, (_, i) => {
-    const im = new Image();
-    im.src = `case/s${String(i).padStart(2, '0')}.webp`;
-    return im;
-  });
-  let at = 0;
-  let run = 0;
-  const draw = (i) => {
-    const im = frames[i];
-    if (!im.complete || !im.naturalWidth) return;
-    if (canvas.width !== im.naturalWidth) [canvas.width, canvas.height] = [im.naturalWidth, im.naturalHeight];
-    pen.clearRect(0, 0, canvas.width, canvas.height);
-    pen.drawImage(im, 0, 0);
-    canvas.classList.add('on');
-  };
-  const move = (to) => {
-    cancelAnimationFrame(run);
-    if (calm.matches) return draw((at = to));
-    const from = at;
-    const t0 = performance.now();
-    const length = Math.abs(to - from) * 42;
-    const step = (now) => {
-      const x = Math.min(1, (now - t0) / length || 1);
-      at = Math.round(from + (to - from) * x);
-      draw(at);
-      if (x < 1) run = requestAnimationFrame(step);
-    };
-    run = requestAnimationFrame(step);
-  };
-  let open = false;
-  let timer = 0;
-  const set = (on) => {
-    open = on;
-    move(on ? LAST : 0);
-    button.setAttribute('aria-pressed', on);
-    $('span', button).textContent = on ? 'Close the case' : 'Open the case';
-    clearTimeout(timer);
-    popup.classList.remove('on');
-    popup.replaceChildren();
-    if (on) timer = setTimeout(() => {
-      const f = document.createElement('iframe');
-      f.src = `demo/popup.html?theme=dark&lang=en`;
-      f.title = 'The battery pop-up of the app, with sample data';
-      f.tabIndex = -1;
-      popup.append(f);
-      popup.classList.add('on');
-    }, calm.matches ? 0 : 420);
-  };
-  button.addEventListener('click', () => set(!open));
-  frames[0].decode().then(() => draw(0)).catch(() => {});
-  Promise.all(frames.map((f) => f.decode().catch(() => {}))).then(() => setTimeout(() => open || set(true), 350));
-}
-
-// ── Taking one out ─────────────────────────────────────────────────────────
-{
-  const say = $('#ear-state');
-  for (const b of $$('.bud')) {
-    b.addEventListener('click', async () => {
-      const side = b.dataset.side;
-      player.out.has(side) ? player.out.delete(side) : player.out.add(side);
-      b.setAttribute('aria-pressed', player.out.has(side));
-      say.textContent = player.out.size ? 'Paused. Put it back in and it carries on.' : 'Both in. Click one to take it out.';
-      settle();
-    });
+for (const b of $$('button[data-host]')) b.addEventListener('click', () => {
+  const { host } = b.dataset;
+  if (player.wanted && player.host === host) return play(false);
+  if (player.host !== host) {
+    player.host = host;
+    if (player.gap) { // the short silence of a real hand-over
+      const t = player.ctx.currentTime;
+      player.gap.gain.cancelScheduledValues(t);
+      player.gap.gain.setTargetAtTime(0, t, 0.01);
+      player.gap.gain.setTargetAtTime(1, t + 0.42, 0.02);
+    }
   }
-}
-
-// ── The microphone ─────────────────────────────────────────────────────────
-for (const r of $$('input[name=way]')) r.addEventListener('change', () => setCall($('#way-call').checked));
-
-// ── The equalizer ──────────────────────────────────────────────────────────
-{
-  const sliders = $$('.bands input');
-  const line = $('#eq-line');
-  const area = $('#eq-area');
-  const presets = $$('[data-preset]');
-  const probe = new OfflineAudioContext(1, 1, RATE);
-  const N = 160;
-  const X = (hz) => (Math.log(hz / 25) / Math.log(20000 / 25)) * 1000;
-  const freqs = Float32Array.from({ length: N }, (_, i) => 25 * (20000 / 25) ** (i / (N - 1)));
-  // The shape is what the filters really do, not a line drawn through the handles.
-  const draw = () => {
-    const total = new Float32Array(N);
-    EQ_HZ.forEach((frequency, i) => {
-      const mag = new Float32Array(N);
-      new BiquadFilterNode(probe, { type: i === 0 ? 'lowshelf' : i === 4 ? 'highshelf' : 'peaking', frequency, Q: 0.9, gain: gains[i] })
-        .getFrequencyResponse(freqs, mag, new Float32Array(N));
-      mag.forEach((m, k) => (total[k] += 20 * Math.log10(m)));
-    });
-    const d = [...total].map((db, k) => `${k ? 'L' : 'M'}${X(freqs[k]).toFixed(1)} ${(200 - db * 17).toFixed(1)}`).join('');
-    line.setAttribute('d', d);
-    area.setAttribute('d', `${d}L1000 400L0 400Z`);
-  };
-  const apply = () => {
-    sliders.forEach((s, i) => {
-      s.value = gains[i];
-      s.setAttribute('aria-valuetext', `${gains[i]} decibels`);
-      s.parentElement.style.setProperty('--v', gains[i]);
-      s.nextElementSibling.textContent = `${gains[i] > 0 ? '+' : ''}${gains[i]}`;
-      player.eq?.[i].gain.setTargetAtTime(gains[i], player.ctx.currentTime, 0.03);
-    });
-    for (const p of presets) p.setAttribute('aria-pressed', PRESETS[p.dataset.preset].every((v, i) => v === gains[i]));
-    draw();
-  };
-  sliders.forEach((s, i) => {
-    s.parentElement.style.left = `${X(EQ_HZ[i]) / 10}%`;
-    s.addEventListener('input', () => { gains[i] = +s.value; apply(); });
-  });
-  for (const p of presets) p.addEventListener('click', () => { gains.splice(0, 5, ...PRESETS[p.dataset.preset]); apply(); });
-  apply();
-}
-
-// ── What goes over the air ─────────────────────────────────────────────────
-for (const r of $$('input[name=mode]')) r.addEventListener('change', () => {
-  const byte = $('#byte');
-  byte.textContent = r.value;
-  if (!calm.matches) byte.animate([{ transform: 'translateY(-.35em)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  wire(host);
+  play(true);
+});
+for (const b of $$('.bud')) b.addEventListener('click', () => {
+  const { side } = b.dataset;
+  player.out.has(side) ? player.out.delete(side) : player.out.add(side);
+  b.setAttribute('aria-pressed', player.out.has(side));
+  b.setAttribute('aria-label', `${player.out.has(side) ? 'Put' : 'Take'} the ${side} earbud ${player.out.has(side) ? 'back in' : 'out'}`);
+  settle();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  if (player.wanted) play(false);
+  street(false);
 });
 
-// ── Drawing the sound ──────────────────────────────────────────────────────
+// ── The stripes: four tracks of tape, from the computer to the iPhone ──────
 {
-  const scenes = $$('canvas[data-draw]').map((el) => ({ el, pen: el.getContext('2d'), seen: false, kind: el.dataset.draw, still: true }));
-  const watch = new IntersectionObserver((all) => all.forEach((e) => {
-    const s = scenes.find((x) => x.el === e.target);
-    s.seen = e.isIntersecting;
-    s.still = true;
-  }));
-  scenes.forEach((s) => watch.observe(s.el));
-  addEventListener('resize', () => scenes.forEach((s) => (s.still = true)));
-  const levels = new Float32Array(64).map((_, i) => 0.25 + 0.5 * Math.abs(Math.sin(i * 0.55) * Math.cos(i * 0.21)) * (1 - i / 90));
-  const trace = new Float32Array(220);
-  let head = 0;
+  const canvas = $('#tape');
+  const pen = canvas.getContext('2d');
+  const pair = $('.pair');
+  const phone = $('.phone');
+  const names = $('.names');
+  const labels = $$('li', names);
+  const COLORS = ['#d4301f', '#ffb300', '#08796a', '#16204a'];
+  const SPEED = 900; // pixels a sound travels along the tape in a second
+  const STEP = 7;
+  let W = 0, H = 0, sw = 0, path = [], budW = 0, budY = 0, spots = { pc: 0, phone: 0 }, text = 0;
+  let x = null, speed = 0, born = 0, last = 0, seen = true, awake = 0;
 
-  const size = (s) => {
+  const measure = () => {
+    const c = canvas.getBoundingClientRect();
+    const n = names.getBoundingClientRect();
+    const f = phone.getBoundingClientRect();
+    const s = stage.getBoundingClientRect();
     const k = Math.min(devicePixelRatio || 1, 2);
-    const { clientWidth: w, clientHeight: h } = s.el;
-    if (s.el.width !== Math.round(w * k) || s.el.height !== Math.round(h * k)) [s.el.width, s.el.height] = [w * k, h * k];
-    s.pen.setTransform(k, 0, 0, k, 0, 0);
-    s.pen.clearRect(0, 0, w, h);
-    s.pen.fillStyle = getComputedStyle(s.el).color;
-    return [w, h];
-  };
-  const tape = (s) => {
-    const [w, h] = size(s);
-    const step = w / trace.length;
-    for (let i = 0; i < trace.length; i++) {
-      const v = Math.max(0.012, trace[(head + i) % trace.length]);
-      s.pen.fillRect(i * step, (h * (1 - v)) / 2, Math.max(1, step * 0.55), h * v);
+    [W, H] = [c.width, c.height];
+    [canvas.width, canvas.height] = [W * k, H * k];
+    pen.setTransform(k, 0, 0, k, 0, 0);
+    sw = n.height / 4;
+    text = innerWidth <= 900 ? 0 : n.width;
+    const small = innerWidth <= 900;
+    const from = n.top + n.height / 2 - c.top;
+    const to = f.top + f.height * (small ? 0.56 : 0.52) - c.top;
+    budW = pair.offsetWidth;
+    const right = f.left - c.left;
+    // Flat under the names, then one bend, then flat to the phone and off the page.
+    const a = small ? W * 0.3 : Math.min(n.width + 10, W * 0.42);
+    const b = small ? W * 0.95 : a + Math.max(Math.abs(to - from) * 2.9, sw * 6);
+    path = [];
+    let along = 0;
+    for (let px = -20; px <= W + 20; px += STEP) {
+      const u = clamp((px - a) / (b - a));
+      const y = from + (to - from) * u * u * u * (u * (u * 6 - 15) + 10);
+      const p = path.at(-1);
+      if (p) along += Math.hypot(px - p.x, y - p.y);
+      path.push({ x: px, y, s: along });
     }
+    path.forEach((p, i) => {
+      const q = path[Math.min(i + 1, path.length - 1)];
+      const o = path[Math.max(i - 1, 0)];
+      const d = Math.hypot(q.x - o.x, q.y - o.y);
+      [p.nx, p.ny] = [-(q.y - o.y) / d, (q.x - o.x) / d];
+    });
+    spots = small
+      ? { pc: 12, phone: right - budW * 0.93 }
+      : { pc: Math.min(b - budW * 0.12, right - budW * 1.6), phone: right - budW * 0.94 };
+    budY = to + c.top - s.top - pair.offsetHeight * (small ? 0.42 : 0.5);
+    if (x === null) x = spots[player.host];
+    awake = 90;
   };
-  const bars = (s) => {
-    const [w, h] = size(s);
-    const step = w / levels.length;
-    for (let i = 0; i < levels.length; i++) {
-      const gone = player.call && 40 * 450 ** (i / 64) > 7000;
-      const v = Math.max(2, gone ? 0 : levels[i] * h);
-      s.pen.fillRect(i * step, h - v, step * 0.62, v);
-    }
-  };
-  trace.forEach((_, i) => (trace[i] = 0.12 + 0.5 * Math.abs(Math.sin(i * 0.31) * Math.sin(i * 0.047 + 1))));
 
-  let last = 0;
-  const tick = (now) => {
-    requestAnimationFrame(tick);
-    const live = audible() && player.scope && player.ctx.state === 'running';
-    if (!live && !scenes.some((s) => s.seen && s.still)) return;
-    if (live && now - last > 26) {
-      last = now;
-      player.scope.getByteTimeDomainData(wave);
-      let peak = 0;
-      for (const v of wave) peak = Math.max(peak, Math.abs(v - 128) / 128);
-      trace[head] = Math.min(1, peak * 1.2);
-      head = (head + 1) % trace.length;
-      player.scope.getByteFrequencyData(bins);
-      for (let i = 0; i < levels.length; i++) {
-        const a = Math.floor((40 * (18000 / 40) ** (i / 64)) / (RATE / 2048));
-        const b = Math.max(a + 1, Math.floor((40 * (18000 / 40) ** ((i + 1) / 64)) / (RATE / 2048)));
-        let m = 0;
-        for (let k = a; k < b; k++) m = Math.max(m, bins[k]);
-        // Highs always carry less energy: lift them so that they can be seen.
-        levels[i] = m ? Math.min(1, Math.max(0, (m + i * 1.5 - 78) / 190)) ** 1.25 : 0;
+  const at = (px) => path[clamp(Math.round((px + 20) / STEP), 0, path.length - 1)];
+  const draw = (now, live) => {
+    pen.clearRect(0, 0, W, H);
+    const shown = calm.matches ? 1 : 1 - (1 - clamp((now - born) / 1300)) ** 4;
+    const end = path.at(-1).s;
+    const mid = at(x + budW / 2).s;
+    const t = live ? songTime() : 0;
+    const fromPhone = player.host === 'phone';
+    const source = fromPhone ? at(W - phone.offsetWidth).s : 0;
+    const edge = [[], [], [], [], []];
+    const sway = [0, 0, 0, 0];
+    let under = 0;
+    for (const p of path) {
+      if (p.s > end * shown) break;
+      const inside = fromPhone ? p.s > mid : p.s < mid;
+      const away = Math.abs(p.s - source);
+      const near = clamp(Math.abs(p.s - mid) / 130); // it ends in the ears
+      const room = 0.55 + 0.25 * clamp((p.x - text) / 160); // calmer under the names
+      const wide = [0, 1, 2, 3].map((k) => {
+        const loud = live && inside && !calm.matches ? loudness(k, t - away / SPEED) * near : 0;
+        return sw * (1 + loud * room);
+      });
+      let o = -(wide[0] + wide[1] + wide[2] + wide[3]) / 2;
+      if (p.x > 60 && p.x < text) {
+        under++;
+        let c = o;
+        for (let k = 0; k < 4; k++) { sway[k] += c + wide[k] / 2 - (k - 1.5) * sw; c += wide[k]; }
+      }
+      for (let k = 0; k < 5; k++) {
+        edge[k].push(p.x + p.nx * o, p.y + p.ny * o);
+        o += wide[k] || 0;
       }
     }
-    for (const s of scenes) if (s.seen) { s.kind === 'tape' ? tape(s) : bars(s); s.still = false; }
+    if (under) labels.forEach((el, k) => { el.style.transform = `translateY(${(sway[k] / under).toFixed(1)}px)`; }); // each name rides its stripe
+    for (let k = 0; k < 4; k++) {
+      const [a, b] = [edge[k], edge[k + 1]];
+      if (a.length < 4) continue;
+      pen.beginPath();
+      pen.moveTo(a[0], a[1]);
+      for (let i = 2; i < a.length; i += 2) pen.lineTo(a[i], a[i + 1]);
+      for (let i = b.length - 2; i >= 0; i -= 2) pen.lineTo(b[i], b[i + 1]);
+      pen.fillStyle = pen.strokeStyle = COLORS[k];
+      pen.lineWidth = 0.8;
+      pen.fill();
+      pen.stroke();
+    }
   };
-  requestAnimationFrame(tick);
+
+  const tick = (now) => {
+    requestAnimationFrame(tick);
+    const dt = Math.min(0.033, (now - last) / 1000 || 0.016);
+    last = now;
+    if (!seen || !path.length) return;
+    const goal = spots[player.host];
+    if (calm.matches) [x, speed] = [goal, 0];
+    else { // a spring, so they lean into it and settle
+      speed += ((goal - x) * 95 - speed * 13.5) * dt;
+      x += speed * dt;
+    }
+    const moving = Math.abs(speed) > 1 || Math.abs(goal - x) > 0.5;
+    const live = Boolean(sounding());
+    if (live || moving || now - born < 1400) awake = 40;
+    if (awake-- <= 0) return;
+    const beat = live && !calm.matches ? loudness(0, songTime()) * 5 : 0;
+    const drop = calm.matches ? 0 : (1 - clamp((now - born - 350) / 800)) ** 4;
+    pair.style.transform = `translate(${x}px,${budY - Math.min(60, Math.abs(speed) * 0.045) - beat - drop * 260}px) rotate(${clamp(speed / 160, -12, 12)}deg)`;
+    pair.style.opacity = drop > 0.98 ? 0 : 1;
+    draw(now, live);
+  };
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting; awake = 40; }).observe(stage);
+  new ResizeObserver(() => { x = null; measure(); }).observe(stage);
+  const font = document.fonts.load('760 20px Anybody').catch(() => {});
+  Promise.race([font, new Promise((r) => { setTimeout(r, 900); })]).then(() => { x = null; measure(); born = performance.now(); stage.classList.add('ready'); requestAnimationFrame(tick); });
+}
+
+// ── The four tracks open in place, one at a time ───────────────────────────
+const tracks = $$('.track');
+function openTrack(el, toggle) {
+  const on = !(toggle && el.classList.contains('open'));
+  for (const t of tracks) {
+    const open = t === el && on;
+    t.classList.toggle('open', open);
+    $('.panel', t).inert = !open;
+    $('h3 button', t).setAttribute('aria-expanded', open);
+  }
+  if (!on) return;
+  if (el.id === 't1') wire(player.host);
+  if (el.id === 't2') measureHeart();
+}
+for (const t of tracks) $('h3 button', t).addEventListener('click', () => openTrack(t, true));
+for (const a of $$('a[href^="#t"]')) if (/^#t\d$/.test(a.hash)) a.addEventListener('click', () => openTrack($(a.hash)));
+if (/^#t\d$/.test(location.hash)) queueMicrotask(() => openTrack($(location.hash)));
+
+let wireTimers = [];
+function wire(host) {
+  const rows = $$('.wire li');
+  $('span', rows[0]).textContent = host === 'pc' ? 'on the computer' : 'on the iPhone';
+  $('b', rows[1]).textContent = host === 'pc' ? 'PodStudio asks for the headphones' : 'PodStudio lets go of them';
+  $('mark', rows[1]).textContent = host === 'pc' ? '06 01' : '06 00';
+  $('b', rows[2]).textContent = host === 'pc' ? 'The sound is here' : 'The sound is on the iPhone';
+  wireTimers.forEach(clearTimeout);
+  if (calm.matches) return rows.forEach((r) => r.classList.add('hit'));
+  rows.forEach((r) => r.classList.remove('hit'));
+  wireTimers = rows.map((r, i) => setTimeout(() => r.classList.add('hit'), [120, 420, 900][i]));
+}
+
+// ── Heart rate ─────────────────────────────────────────────────────────────
+let heartTimer = 0;
+const N = 60;
+const sample = Array.from({ length: N }, (_, i) => Math.round(68 + 13 * Math.exp(-(((i - 34) / 11) ** 2)) + 2 * Math.sin(i * 0.9)));
+const heartLine = (upTo) => $('#beat').setAttribute('d', sample.slice(0, upTo).map((v, i) => `${i ? 'L' : 'M'}${((i / (N - 1)) * 600).toFixed(1)} ${(164 - (v - 64) * 8).toFixed(1)}`).join('') || 'M0 0');
+function measureHeart() {
+  clearTimeout(heartTimer);
+  const [number, say] = [$('#bpm'), $('#bpm-say')];
+  const show = (n) => { heartLine(n); number.textContent = sample[n - 1]; };
+  if (calm.matches) return show(N);
+  heartLine(0);
+  number.textContent = '–';
+  say.textContent = 'finding your pulse';
+  let n = 0;
+  const next = () => {
+    if (!n) say.textContent = 'beats per minute';
+    show(++n);
+    if (n < N) heartTimer = setTimeout(next, 100);
+  };
+  heartTimer = setTimeout(next, 1000);
+}
+$('#measure').addEventListener('click', measureHeart);
+heartLine(N);
+
+// ── The microphone ─────────────────────────────────────────────────────────
+for (const r of $$('input[name=way]')) r.addEventListener('change', () => {
+  player.call = $('#way-call').checked;
+  $('#way-say').textContent = player.call ? 'One channel, nothing above 7 kHz' : 'Two channels, everything still there';
+  drawBars(true);
+  if (!player.wide) return;
+  const t = player.ctx.currentTime;
+  player.wide.gain.setTargetAtTime(player.call ? 0 : 1, t, 0.015);
+  player.narrow.gain.setTargetAtTime(player.call ? 1 : 0, t, 0.015);
+});
+const COUNT = 56;
+const levels = new Float32Array(COUNT).map((_, i) => 0.25 + 0.5 * Math.abs(Math.sin(i * 0.55) * Math.cos(i * 0.21)) * (1 - i / 90));
+const bins = new Uint8Array(1024);
+function drawBars(force) {
+  const el = $('#bars');
+  const { clientWidth: w, clientHeight: h } = el;
+  if (!w || (!force && !sounding())) return;
+  const k = Math.min(devicePixelRatio || 1, 2);
+  if (el.width !== Math.round(w * k)) [el.width, el.height] = [Math.round(w * k), Math.round(h * k)];
+  const pen = el.getContext('2d');
+  pen.setTransform(k, 0, 0, k, 0, 0);
+  pen.clearRect(0, 0, w, h);
+  pen.fillStyle = '#fff';
+  if (sounding()) {
+    player.scope.getByteFrequencyData(bins);
+    for (let i = 0; i < COUNT; i++) {
+      const hz = (n) => (40 * (18000 / 40) ** (n / COUNT)) / (RATE / 2048);
+      let m = 0;
+      for (let b = Math.floor(hz(i)); b < Math.max(Math.floor(hz(i)) + 1, hz(i + 1)); b++) m = Math.max(m, bins[b]);
+      levels[i] = m ? clamp((m + i * 1.7 - 78) / 190) ** 1.25 : 0; // highs carry less energy
+    }
+  }
+  const step = w / COUNT;
+  for (let i = 0; i < COUNT; i++) {
+    const gone = player.call && 40 * 450 ** (i / COUNT) > 7000;
+    const v = Math.max(3, gone ? 0 : levels[i] * h);
+    pen.fillRect(i * step, h - v, step * 0.64, v);
+  }
+}
+(function loop() { requestAnimationFrame(loop); if ($('#t3').classList.contains('open')) drawBars(false); })();
+new ResizeObserver(() => drawBars(true)).observe($('#bars'));
+
+// ── The street, an ear at a time ───────────────────────────────────────────
+const ears = $$('.sides input');
+let road = null;
+function street(on) {
+  const b = $('#street');
+  if (on === (b.getAttribute('aria-pressed') === 'true')) return;
+  b.setAttribute('aria-pressed', on);
+  b.lastElementChild.textContent = on ? 'Pause' : 'Play the street';
+  if (!on) return road?.ctx.suspend();
+  if (player.wanted) play(false);
+  $('#film')?.pause();
+  if (road) return road.ctx.resume();
+  // Traffic: low noise that swells as each car goes by, a moment apart in each ear.
+  const ctx = new AudioContext();
+  const join = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+  const gain = ears.map((el, ear) => {
+    const long = ctx.sampleRate * 11;
+    const buffer = new AudioBuffer({ length: long, sampleRate: ctx.sampleRate });
+    const data = buffer.getChannelData(0);
+    let low = 0;
+    let mid = 0;
+    for (let i = 0; i < long; i++) {
+      const t = i / long;
+      const white = Math.random() * 2 - 1;
+      low += 0.018 * (white - low);
+      mid += 0.16 * (white - mid);
+      const car = Math.exp(-(((t - 0.3 - ear * 0.06) / 0.09) ** 2)) + 0.7 * Math.exp(-(((t - 0.72 + ear * 0.06) / 0.07) ** 2));
+      data[i] = low * (1.4 + 3.2 * car) + mid * (0.05 + 0.3 * car);
+    }
+    const g = new GainNode(ctx, { gain: (el.value / 100) ** 2 });
+    const source = new AudioBufferSourceNode(ctx, { buffer, loop: true });
+    source.connect(g).connect(join, 0, ear);
+    source.start();
+    return g;
+  });
+  join.connect(new DynamicsCompressorNode(ctx, { threshold: -10, ratio: 8 })).connect(ctx.destination);
+  road = { ctx, gain };
+}
+$('#street').addEventListener('click', (e) => street(e.currentTarget.getAttribute('aria-pressed') !== 'true'));
+for (const el of ears) el.addEventListener('input', () => {
+  el.parentElement.style.setProperty('--v', el.value / 100);
+  road?.gain[el.dataset.ear].gain.setTargetAtTime((el.value / 100) ** 2, road.ctx.currentTime, 0.03);
+});
+
+// ── The film plays silently when you reach it; with sound, it's the only one ─
+{
+  const film = $('#film');
+  let mine = false;
+  new IntersectionObserver(([e]) => {
+    if (calm.matches) return;
+    if (e.isIntersecting && film.muted) { mine = true; film.play().catch(() => {}); }
+    else if (!e.isIntersecting && mine) film.pause();
+  }, { threshold: 0.55 }).observe(film);
+  film.addEventListener('volumechange', () => {
+    if (film.muted || film.paused) return;
+    if (player.wanted) play(false);
+    street(false);
+  });
 }
 
 // ── Copy buttons ───────────────────────────────────────────────────────────
@@ -282,25 +407,28 @@ for (const box of $$('[data-copy]')) {
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = 'Copy';
+  button.setAttribute('aria-live', 'polite');
   button.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(code.textContent);
       button.textContent = 'Copied';
+      button.classList.add('done');
     } catch {
       getSelection().selectAllChildren(code);
       button.textContent = 'Selected';
     }
-    setTimeout(() => (button.textContent = 'Copy'), 1800);
+    setTimeout(() => { button.textContent = 'Copy'; button.classList.remove('done'); }, 1800);
   });
   box.append(button);
 }
 
 // The app itself is only loaded when somebody gets near it.
 {
-  const f = $('#app');
+  const f = $('#app-frame');
   new IntersectionObserver(([e], me) => {
     if (!e.isIntersecting) return;
     me.disconnect();
     f.src = f.dataset.src;
   }, { rootMargin: '600px' }).observe(f);
 }
+wire('pc');

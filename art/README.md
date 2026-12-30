@@ -18,7 +18,7 @@ python3 art/export.py /tmp/renders
 blender -b -P art/film.py -- /tmp/film --px 1100 --samples 28
 python3 art/hero.py /tmp/film
 
-# The website's opening case, and its music
+# The case that opens in the website's film, and the music with its four tracks
 blender -b -P art/site.py -- /tmp/site
 python3 art/site_export.py /tmp/site
 python3 art/tune.py
