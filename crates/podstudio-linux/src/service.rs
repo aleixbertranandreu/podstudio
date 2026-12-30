@@ -16,13 +16,14 @@ use crate::keys::{self, Keyring};
 use crate::l2cap::{L2capAapClient, PacketLog};
 use crate::mic;
 use crate::mpris;
+use crate::panels;
 use crate::system_battery;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::sharing::Activity;
 use podstudio_core::transparency::Transparency;
 use podstudio_core::{
     AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo, BleProximityEvent, CachedBattery,
-    DaemonCommand, DriverStatus, Failure, Lang, PlatformFeatures, ProximityKeys, Reading,
+    DaemonCommand, DriverStatus, Failure, Lang, Panel, PlatformFeatures, ProximityKeys, Reading,
     StateSnapshot,
 };
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,8 @@ pub enum PodStudioEvent {
     OpenLidPopup(BleProximityEvent),
     MicTest(MicTestProgress),
     TogglePopover,
+    /// A desktop panel shows the headphones, so the tray icon would repeat it.
+    PanelInUse(bool),
 }
 
 /// Weakest signal (dBm) to connect when they're put on. The head gets in the way, so it's
@@ -348,6 +351,8 @@ pub struct LinuxPodStudioService {
     turn_changed: mpsc::Sender<()>,
     turns: Mutex<Option<mpsc::Receiver<()>>>,
     events: broadcast::Sender<PodStudioEvent>,
+    /// What desktop panels show, as JSON.
+    panel: watch::Sender<String>,
     system_battery: watch::Sender<system_battery::Level>,
     stop: Arc<AtomicBool>,
     rt_handle: tokio::runtime::Handle,
@@ -538,6 +543,7 @@ impl LinuxPodStudioService {
             turn_changed,
             turns: Mutex::new(Some(turns)),
             events,
+            panel: watch::Sender::new(String::new()),
             system_battery: watch::Sender::new(None),
             stop: Arc::new(AtomicBool::new(false)),
             rt_handle,
@@ -591,6 +597,7 @@ impl LinuxPodStudioService {
             .await;
         });
 
+        rt_handle.spawn(panels::serve(Arc::downgrade(&svc)));
         rt_handle.spawn(system_battery::share(svc.system_battery.subscribe()));
 
         // Low-frequency audio-status heartbeat (keeps volume/sink synced if user adjusts OS mixer)
@@ -847,6 +854,7 @@ impl LinuxPodStudioService {
             *now = level;
             changed
         });
+        self.publish_panel(&snap);
         let dir = config::runtime_dir();
         if fs::create_dir_all(&dir).is_ok() {
             let mut state = json!(snap);
@@ -863,6 +871,34 @@ impl LinuxPodStudioService {
         let _ = self
             .events
             .send(PodStudioEvent::StateUpdated(Box::new(snap)));
+    }
+
+    fn publish_panel(&self, snap: &StateSnapshot) {
+        let panel = json!(Panel::new(snap, Lang::system())).to_string();
+        self.panel.send_if_modified(|now| {
+            let changed = *now != panel;
+            if changed {
+                *now = panel;
+            }
+            changed
+        });
+    }
+
+    /// What desktop panels show, and every change to it.
+    pub fn watch_panel(&self) -> watch::Receiver<String> {
+        if self.panel.borrow().is_empty() {
+            self.publish_panel(&self.snapshot());
+        }
+        self.panel.subscribe()
+    }
+
+    /// Opens or hides the window.
+    pub fn toggle_window(&self) {
+        let _ = self.events.send(PodStudioEvent::TogglePopover);
+    }
+
+    pub(crate) fn set_panel_in_use(&self, in_use: bool) {
+        let _ = self.events.send(PodStudioEvent::PanelInUse(in_use));
     }
 
     /// Shows the battery pop-up on request.
@@ -1885,6 +1921,20 @@ impl LinuxPodStudioService {
                         let mut line = String::new();
                         if reader.read_line(&mut line).await.is_err() || line.trim().is_empty() {
                             return;
+                        }
+                        if line.contains("\"watch\"") {
+                            let mut panel = me.watch_panel();
+                            loop {
+                                let now = panel.borrow_and_update().clone();
+                                if w.write_all(format!("{now}\n").as_bytes()).await.is_err() {
+                                    return;
+                                }
+                                tokio::select! {
+                                    changed = panel.changed() => if changed.is_err() { return },
+                                    // Nothing else is expected: it closed.
+                                    _ = reader.read_line(&mut line) => return,
+                                }
+                            }
                         }
                         let resp = me.answer(line.trim()).await;
                         let _ = w.write_all(format!("{resp}\n").as_bytes()).await;

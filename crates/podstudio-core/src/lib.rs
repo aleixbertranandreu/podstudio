@@ -9,6 +9,7 @@ pub mod heart;
 pub mod i18n;
 pub mod models;
 pub mod opentrack;
+pub mod panel;
 pub mod proximity;
 pub mod sharing;
 pub mod state;
@@ -23,5 +24,6 @@ pub use models::{
     AppleModelSpec, ChipFamily, DeviceCapabilities, FormFactor, APPLE_ECOSYSTEM_CATALOG,
 };
 pub use opentrack::OpenTrackBridge;
+pub use panel::Panel;
 pub use proximity::ProximityKeys;
 pub use state::*;

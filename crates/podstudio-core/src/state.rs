@@ -710,7 +710,7 @@ pub struct PlatformFeatures {
     pub beta: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StateSnapshot {
     pub timestamp: f64,
     pub platform: String,

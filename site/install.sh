@@ -57,6 +57,11 @@ appimage() {
     apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
     mkdir -p "$bin" "$apps"
     install -m755 "$TMP/podstudio-desktop" "$TMP/podstudio" "$bin"
+    # Panels for GNOME, Plasma, Cinnamon and others. Versions before 3.1 have none.
+    if curl -fsSL --retry 2 -o "$TMP/panels.tar.gz" "$FILES/podstudio-panels.tar.gz" 2>/dev/null; then
+        tar -xzf "$TMP/panels.tar.gz" -C "$TMP" share
+        cp -R "$TMP/share/." "${XDG_DATA_HOME:-$HOME/.local/share}"
+    fi
     cat > "$apps/PodStudio.desktop" <<EOF
 [Desktop Entry]
 Type=Application

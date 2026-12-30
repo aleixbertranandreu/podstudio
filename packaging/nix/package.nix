@@ -26,6 +26,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../../Cargo.lock
       ../../crates
       ../../apps/desktop
+      ../../panels
     ];
   };
 
@@ -65,6 +66,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   postInstall = ''
     install -Dm755 $cli/bin/podstudio $out/bin/podstudio
+    cp -r ${finalAttrs.src}/panels panels-build && chmod -R u+w panels-build
+    sh panels-build/build.sh
+    cp -r panels-build/dist/share $out
   '';
 
   # Opened while running: the tray icon, the microphone's decoder and the sound tools.
