@@ -16,6 +16,8 @@ const NAME: &[u8] = b"HeartRateService";
 /// Fields of a message: a sensor in the list, and something one of them measured.
 const LISTED: u64 = 5;
 const MEASURED: u64 = 7;
+/// Comes once all of them have been listed.
+const LIST_END: u64 = 12;
 /// Below this the sensor is still settling, and can be off by half.
 const SURE: u8 = 0x80;
 const INTERVAL_US: u32 = 1_000_000;
@@ -40,6 +42,9 @@ pub enum HeartStatus {
     NotWorn,
     /// The sensor can't find a pulse for now.
     NoReading,
+    /// They don't offer the sensor to this computer. Not every firmware does, and they only
+    /// show their sensors to the device whose turn it is.
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -56,6 +61,7 @@ pub struct HeartRate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Event {
     Sensor(u8),
+    ListEnd,
     Reading(u8),
     /// It's on, but not sure of what it sees.
     Unsure,
@@ -110,6 +116,9 @@ fn parse(pkt: &[u8], sensor: Option<u8>) -> Option<Event> {
     }
     for (field, value) in fields(&pkt[12..]) {
         let Value::Bytes(part) = value else { continue };
+        if field == LIST_END {
+            return Some(Event::ListEnd);
+        }
         let (mut id, mut payload) = (0, None);
         for (inner, value) in fields(part) {
             match (inner, value) {
@@ -230,7 +239,11 @@ impl Monitor {
         let mut out = Vec::new();
         if self.since > 0.0 {
             // Start over: the sensor may have another number by now.
-            (self.view.status, self.view.bpm) = (HeartStatus::NoReading, None);
+            let why = match self.sensor {
+                Some(_) => HeartStatus::NoReading,
+                None => HeartStatus::Unavailable,
+            };
+            (self.view.status, self.view.bpm) = (why, None);
             out = self.stop();
             self.sensor = None;
         }
@@ -258,6 +271,11 @@ impl Monitor {
                     self.running = true;
                     self.since = now;
                     return Some(vec![self.command(id, true)]);
+                }
+            }
+            Event::ListEnd => {
+                if self.view.status == HeartStatus::Measuring && self.sensor.is_none() {
+                    self.view.status = HeartStatus::Unavailable;
                 }
             }
             Event::Reading(bpm) if self.wanted && self.running => {
@@ -383,6 +401,30 @@ mod tests {
         assert_eq!(v.history, [Some(75)]);
         assert_eq!(m.set(false, true, T + 9.0), [command(20, 2, false)]);
         assert_eq!(*m.view(), HeartRate::default(), "nothing is kept");
+    }
+
+    #[test]
+    fn says_when_there_is_no_sensor_to_use() {
+        // As AirPods Pro 3 answered in December 2026: other sensors, and the end of the list.
+        let other = message(&[8, 0x23, 0x10, 1, 0x2A, 8, 8, 0x12, 0x12, 4, b'S', b'P', b'L', b'0']);
+        let end = message(&[8, 0x24, 0x10, 1, 0x62, 2, 8, 0x12]);
+        let mut m = Monitor::default();
+        assert_eq!(m.set(true, true, T), [ask_list()]);
+        assert_eq!(m.packet(&other, T + 0.1), None);
+        assert_eq!(m.packet(&end, T + 0.2), Some(vec![]));
+        assert_eq!(m.view().status, HeartStatus::Unavailable);
+        // It may show up later.
+        assert_eq!(m.tick(true, T + 20.0), [ask_list()]);
+        assert_eq!(m.view().status, HeartStatus::Unavailable);
+        assert_eq!(m.packet(&listed(20), T + 20.1), Some(vec![command(20, 1, true)]));
+        assert_eq!(m.packet(&end, T + 20.2), Some(vec![]));
+        m.packet(&measured(20, 70, 0xA5), T + 21.0);
+        assert_eq!(m.view().status, HeartStatus::Live);
+        // Nor without an answer, while another device has its turn.
+        let mut m = Monitor::default();
+        m.set(true, true, T);
+        assert_eq!(m.tick(true, T + 20.0), [ask_list()]);
+        assert_eq!(m.view().status, HeartStatus::Unavailable);
     }
 
     #[test]

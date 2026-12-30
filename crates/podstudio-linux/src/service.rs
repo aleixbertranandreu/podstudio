@@ -5,6 +5,7 @@
 //! auto-pause/resume, Unix socket IPC (for `podstudio-cli` / Waybar), and live broadcast events.
 
 use crate::att;
+use crate::away::{self, Away};
 use crate::attention::{Attention, Listen};
 use crate::audio;
 use crate::bluez::{self, BluezSignal, Scanner};
@@ -29,7 +30,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
@@ -309,6 +310,9 @@ pub struct LinuxPodStudioService {
     transparency_lock: tokio::sync::Mutex<()>,
     /// Something may have started or stopped playing here.
     playing_changed: tokio::sync::Notify,
+    /// Whose turn it is may have changed. The other end is for `mind_output`.
+    turn_changed: mpsc::Sender<()>,
+    turns: Mutex<Option<mpsc::Receiver<()>>>,
     events: broadcast::Sender<PodStudioEvent>,
     system_battery: watch::Sender<system_battery::Level>,
     stop: Arc<AtomicBool>,
@@ -430,6 +434,7 @@ impl LinuxPodStudioService {
     fn build(cfg: AppConfig, rt_handle: tokio::runtime::Handle) -> Arc<Self> {
         let active_mac = cfg.preferred_mac.clone();
         let (events, _) = broadcast::channel(128);
+        let (turn_changed, turns) = mpsc::channel();
         let last_battery = cfg
             .case_battery_cache
             .iter()
@@ -494,6 +499,8 @@ impl LinuxPodStudioService {
             look_closely: tokio::sync::Notify::new(),
             transparency_lock: Default::default(),
             playing_changed: tokio::sync::Notify::new(),
+            turn_changed,
+            turns: Mutex::new(Some(turns)),
             events,
             system_battery: watch::Sender::new(None),
             stop: Arc::new(AtomicBool::new(false)),
@@ -589,6 +596,9 @@ impl LinuxPodStudioService {
             }
         });
 
+        let svc_out = svc.clone();
+        std::thread::spawn(move || svc_out.mind_output());
+
         // Unix IPC socket listener for `podstudio-cli` and Waybar
         let svc_ipc = svc.clone();
         rt_handle.spawn(async move {
@@ -616,10 +626,60 @@ impl LinuxPodStudioService {
             (activity, bring)
         };
         self.aap.lock().unwrap().set_activity(activity);
+        let _ = self.turn_changed.send(());
         if let Some(mac) = bring {
             self.execute(DaemonCommand::Connect { mac: Some(mac) }).await;
         }
         playing
+    }
+
+    /// Keeps what sounds here off the headphones while another device plays on them.
+    fn mind_output(&self) {
+        let Some(turns) = self.turns.lock().unwrap().take() else { return };
+        let mut away: Option<Away> = None;
+        // The sound wasn't going to them, or the user took it elsewhere.
+        let mut elsewhere = false;
+        let mut claimed = false;
+        let mut busy_at = 0.0;
+        loop {
+            // With nothing to look after, only when something changes.
+            let _ = match away {
+                Some(_) => turns.recv_timeout(Duration::from_secs(1)).ok(),
+                None => turns.recv().ok(),
+            };
+            while turns.try_recv().is_ok() {}
+            if self.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let (busy, playing, recording, sink) = {
+                let s = self.shared.lock().unwrap();
+                let st = &s.aap_state;
+                (st.sharing.busy, s.playing, st.mic_in_use, s.audio.sink_name.clone())
+            };
+            let now = now_ts();
+            if busy {
+                busy_at = now;
+            }
+            if !away::is_needed(busy, playing || claimed, away.is_some(), now - busy_at) {
+                (away, elsewhere, claimed) = (None, false, false);
+                continue;
+            }
+            match &mut away {
+                None if elsewhere || sink.is_empty() => {}
+                None => {
+                    away = Away::start(&sink);
+                    elsewhere = away.is_none();
+                }
+                Some(a) if a.sink() != sink || !a.is_used() => (away, elsewhere) = (None, true),
+                Some(a) => {
+                    // Something without media controls, like a game: it's this computer's turn.
+                    if a.has_new_sound() && !recording {
+                        claimed = true;
+                        self.aap.lock().unwrap().set_activity(Activity::MEDIA);
+                    }
+                }
+            }
+        }
     }
 
     /// Creates the AAP client, reporting to this service.
@@ -642,6 +702,7 @@ impl LinuxPodStudioService {
 
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        let _ = self.turn_changed.send(());
         self.aap.lock().unwrap().stop();
         let _ = fs::remove_file(config::sock_file());
     }
@@ -944,6 +1005,9 @@ impl LinuxPodStudioService {
                 }
             }
 
+            if st.sharing != s.aap_state.sharing {
+                let _ = self.turn_changed.send(());
+            }
             s.aap_state = st;
         }
         if let Some((dev, now)) = popup {

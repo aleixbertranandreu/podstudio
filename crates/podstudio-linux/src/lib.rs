@@ -11,6 +11,8 @@ pub mod attention;
 #[cfg(target_os = "linux")]
 pub mod audio;
 #[cfg(target_os = "linux")]
+pub mod away;
+#[cfg(target_os = "linux")]
 pub mod bluez;
 #[cfg(target_os = "linux")]
 pub mod config;
