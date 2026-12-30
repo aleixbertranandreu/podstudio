@@ -146,7 +146,7 @@ nav .star:hover{background:var(--red);text-decoration:none}
 .film .play{margin-top:26px}
 .reel{position:relative}
 .film video{display:block;width:100%;height:auto;aspect-ratio:16/9;border-radius:3px;box-shadow:0 0 0 4px var(--navy);background:var(--navy)}
-.reel .key{position:absolute;right:20px;bottom:20px;width:52px}
+.reel .key{background:var(--navy);box-shadow:0 0 0 3px #fff;position:absolute;right:20px;bottom:20px;width:52px}
 .reel .key[hidden]{display:none}
 
 /* Back of the wrapper */
