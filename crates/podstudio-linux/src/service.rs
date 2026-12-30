@@ -134,6 +134,8 @@ struct SharedState {
 const SETTLES: f64 = 4.0;
 /// Coming back later than this, the music is no longer what the user was at.
 const BRIEF_ABSENCE: f64 = 300.0;
+/// A connection that lasts this long is no longer at the edge of their reach.
+const HOLDS: f64 = 30.0;
 
 impl SharedState {
     /// Keeps the case level for next time. Writes to disk only when it moves, or now and
@@ -283,15 +285,28 @@ impl SharedState {
         }
     }
 
-    /// What to play again, once they're back on and nobody else uses them.
+    /// Whether they were last heard from far away. Bluetooth joins them again as soon as it
+    /// can, which is often still at the edge.
+    fn is_far(&self, now: f64) -> bool {
+        self.ble_proximity.as_ref().is_some_and(|ev| {
+            ev.address.eq_ignore_ascii_case(&self.active_mac)
+                && ev.rssi < WEAR_MIN_RSSI
+                && now - ev.timestamp < HOLDS
+        })
+    }
+
+    /// What to play again, once they're back on, near, and nobody else has them.
     fn take_interrupted(&mut self, now: f64) -> Vec<String> {
         let Some((_, at)) = &self.interrupted else { return Vec::new() };
         let st = &self.aap_state;
-        if now - at > BRIEF_ABSENCE || st.sharing.busy || (self.playing && now - at > SETTLES) {
+        // Another device having them means that the user went on with that one.
+        let taken = st.sharing.busy || st.sharing.elsewhere;
+        if now - at > BRIEF_ABSENCE || taken || (self.playing && now - at > SETTLES) {
             self.interrupted = None;
             return Vec::new();
         }
-        if !self.audio.is_default_sink || !st.ear_data_received || st.in_ear_count() == 0 || self.playing {
+        let on = self.audio.is_default_sink && st.ear_data_received && st.in_ear_count() > 0;
+        if !on || self.playing || self.is_far(now) {
             return Vec::new();
         }
         self.interrupted.take().map(|(players, _)| players).unwrap_or_default()
@@ -2573,6 +2588,40 @@ mod tests {
         assert!(s.take_interrupted(3060.0).is_empty(), "the phone plays on them");
         s.aap_state.sharing.busy = false;
         assert!(s.take_interrupted(3070.0).is_empty(), "and it isn't kept for later");
+    }
+
+    #[test]
+    fn coming_back_does_not_take_them_from_the_phone() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        walked_away(&mut s, 1000.0);
+        back_on(&mut s);
+        s.aap_state.sharing.elsewhere = true;
+        assert!(s.take_interrupted(1030.0).is_empty(), "used with the phone meanwhile");
+        s.aap_state.sharing.elsewhere = false;
+        assert!(s.take_interrupted(1031.0).is_empty(), "and it isn't kept for later");
+    }
+
+    #[test]
+    fn nothing_goes_on_at_the_edge_of_their_reach() {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        s.active_mac = MAC.into();
+        let heard = |rssi, timestamp| {
+            Some(BleProximityEvent { address: MAC.into(), rssi, timestamp, ..Default::default() })
+        };
+        walked_away(&mut s, 1000.0);
+        back_on(&mut s);
+        s.ble_proximity = heard(-84, 1003.0);
+        assert!(s.take_interrupted(1004.0).is_empty());
+        s.ble_proximity = heard(-60, 1015.0);
+        assert_eq!(s.take_interrupted(1016.0), ["spotify"], "closer");
+
+        walked_away(&mut s, 2000.0);
+        back_on(&mut s);
+        s.ble_proximity = heard(-84, 2003.0);
+        assert!(s.take_interrupted(2032.0).is_empty());
+        assert_eq!(s.take_interrupted(2034.0), ["spotify"], "it holds");
     }
 
     #[test]

@@ -45,6 +45,9 @@ pub struct Sharing {
     /// Another device is playing on them, or in a call.
     pub busy: bool,
     pub call: bool,
+    /// Another device has them, even if it's quiet: it was the last one used with them.
+    #[serde(default)]
+    pub elsewhere: bool,
     /// Counts the times another device took them.
     pub lost: u32,
 }
@@ -238,6 +241,7 @@ impl Turns {
         match parse(pkt) {
             Some(Message::Owner(yes)) => {
                 self.now_owned(yes);
+                self.view.elsewhere = !yes && !self.others.is_empty();
             }
             Some(Message::Source(from, kind)) => {
                 self.source = Some((from, kind));
@@ -249,6 +253,7 @@ impl Turns {
                 if list.iter().any(|(_, has_them)| *has_them) {
                     self.now_owned(list.contains(&(self.own, true)));
                 }
+                self.view.elsewhere = list.iter().any(|(d, has_them)| *has_them && *d != self.own);
                 let others: Vec<_> =
                     list.into_iter().map(|(d, _)| d).filter(|d| *d != self.own).collect();
                 for new in others.iter().filter(|d| !self.others.contains(d)) {
@@ -418,8 +423,12 @@ mod tests {
         assert_eq!(t.set_here(Activity::MEDIA), [doing(PC, PHONE, Activity::MEDIA)], "no need to ask");
         t.packet(&devices_with(PHONE));
         assert_eq!(t.view().lost, 1, "the phone took them");
+        assert!(t.view().elsewhere && !t.view().busy, "it has them, but plays nothing");
+        t.packet(&devices_with(PC));
+        assert!(!t.view().elsewhere);
+        t.packet(&devices_with(PHONE));
         t.packet(&owner(false));
-        assert_eq!(t.view().lost, 1, "counted once");
+        assert_eq!(t.view().lost, 2, "counted once each time");
     }
 
     #[test]
