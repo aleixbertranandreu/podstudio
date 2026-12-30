@@ -209,7 +209,7 @@ SmartScreen warns you.
 
 ### In your desktop's panel
 
-<img src="docs/readme/panels.png" width="100%" alt="PodStudio's panel in GNOME, KDE Plasma, Cinnamon, Omarchy and DankMaterialShell, each with the look of its desktop">
+<img src="docs/readme/panels.png" width="100%" alt="PodStudio's panel in GNOME, KDE Plasma, Cinnamon and Omarchy, each with the look of its desktop">
 
 Battery, noise control and switches where your desktop has everything else, with its own look:
 **GNOME, KDE Plasma, Cinnamon, Omarchy** and **DankMaterialShell**, and the battery in **Waybar**
