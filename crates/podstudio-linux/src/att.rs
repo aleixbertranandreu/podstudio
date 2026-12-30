@@ -10,6 +10,7 @@ use podstudio_core::transparency::{Transparency, ATT_PSM, HANDLE};
 use podstudio_core::Failure;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::time::Duration;
 
 const READ: u8 = 0x0A;
 const READ_REPLY: u8 = 0x0B;
@@ -58,6 +59,7 @@ impl Setting for Transparency {
 }
 
 /// Whether sudden loud sounds around are softened, and whatever some models send after it.
+#[derive(Clone)]
 struct LoudSounds(bool, Vec<u8>);
 
 impl Setting for LoudSounds {
@@ -99,7 +101,7 @@ async fn through_bluez<T: Setting>(at: &bluez::Characteristic, new: Option<&T>) 
     T::parse(&at.read().await?)
 }
 
-async fn setting<T: Setting + Send + 'static>(mac: &str, new: Option<T>) -> Option<T> {
+async fn once<T: Setting + Send + 'static>(mac: &str, new: Option<T>) -> Option<T> {
     // BlueZ may have the channel, and there's only one. It also remembers the services of an
     // earlier connection without having it: then it can't read them.
     if let Some(at) = bluez::Characteristic::find(mac, T::HANDLE).await {
@@ -116,13 +118,29 @@ async fn setting<T: Setting + Send + 'static>(mac: &str, new: Option<T>) -> Opti
     .ok()
 }
 
+/// Now and then they don't take a change, or the channel, the first time.
+const AGAIN_IN: Duration = Duration::from_millis(400);
+
+async fn setting<T>(mac: &str, new: Option<T>, took: fn(&T, &T) -> bool) -> Result<T, Failure>
+where
+    T: Setting + Clone + Send + 'static,
+{
+    let done = |now: &T| new.as_ref().is_none_or(|new| took(now, new));
+    if let Some(now) = once(mac, new.clone()).await.filter(done) {
+        return Ok(now);
+    }
+    tokio::time::sleep(AGAIN_IN).await;
+    once(mac, new.clone()).await.filter(done).ok_or(Failure::TransparencyFailed)
+}
+
 pub async fn transparency(mac: &str, new: Option<Transparency>) -> Result<Transparency, Failure> {
-    setting(mac, new).await.ok_or(Failure::TransparencyFailed)
+    // They round what they're given.
+    setting(mac, new, |now, new| now.enabled == new.enabled).await
 }
 
 pub async fn loud_sounds(mac: &str, new: Option<bool>) -> Result<bool, Failure> {
-    let now = setting(mac, new.map(|on| LoudSounds(on, Vec::new()))).await;
-    now.map(|LoudSounds(on, _)| on).ok_or(Failure::TransparencyFailed)
+    let new = new.map(|on| LoudSounds(on, Vec::new()));
+    setting(mac, new, |now, new| now.0 == new.0).await.map(|LoudSounds(on, _)| on)
 }
 
 #[cfg(test)]
