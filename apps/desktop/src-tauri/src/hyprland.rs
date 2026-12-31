@@ -6,7 +6,7 @@
 //! edge it's closest to (where the bar and tray are).
 
 use serde_json::Value;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -32,17 +32,6 @@ fn request(cmd: &str) -> Option<String> {
     let mut out = String::new();
     stream.read_to_string(&mut out).ok()?;
     Some(out)
-}
-
-/// Returns true when this process's window titled `title` is currently mapped.
-pub fn is_mapped(title: &str) -> bool {
-    let Some(clients) = request("j/clients").and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
-        return false;
-    };
-    let pid = std::process::id() as u64;
-    clients.as_array().into_iter().flatten().any(|c| {
-        c["pid"].as_u64() == Some(pid) && c["title"].as_str() == Some(title) && c["mapped"] == true
-    })
 }
 
 /// How this Hyprland takes commands. It has changed twice.
@@ -99,7 +88,7 @@ fn bare_window_rules(dialect: Dialect, title: &str) -> String {
              opacity 1 override 1 override"
         ),
         Dialect::Old => {
-            let rules: String = [
+            let rules = [
                 "float",
                 "pin",
                 "noanim",
@@ -108,24 +97,31 @@ fn bare_window_rules(dialect: Dialect, title: &str) -> String {
                 "noblur",
                 "noinitialfocus",
                 "opacity 1 override 1 override",
-            ]
-            .iter()
-            .map(|r| format!("keyword windowrule {r}, title:^({title})$;"))
-            .collect();
-            format!("[[BATCH]]{rules}")
+            ];
+            old_rules(&rules, title)
         }
     }
 }
 
-/// Command that makes the window titled `title` float instead of being tiled.
-fn float_rule(dialect: Dialect, title: &str) -> String {
+/// Commands for the popover titled `title`: it follows the size of its content, which a tiled
+/// window can't. Animated, or with blur, what's left of the old size shows below it meanwhile.
+fn popover_rules(dialect: Dialect, title: &str) -> String {
     match dialect {
         Dialect::Lua => format!(
-            "eval hl.window_rule({{ name = \"podstudio-window\", match = {{ title = \"^({title})$\" }}, float = true }})"
+            "eval hl.window_rule({{ name = \"podstudio-window\", match = {{ title = \"^({title})$\" }}, \
+             float = true, no_anim = true, no_blur = true }})"
         ),
-        Dialect::Match => format!("keyword windowrule match:title ^({title})$, float on"),
-        Dialect::Old => format!("keyword windowrule float, title:^({title})$"),
+        Dialect::Match => format!(
+            "keyword windowrule match:title ^({title})$, float on, no_anim on, no_blur on"
+        ),
+        Dialect::Old => old_rules(&["float", "noanim", "noblur"], title),
     }
+}
+
+fn old_rules(rules: &[&str], title: &str) -> String {
+    let rules: String =
+        rules.iter().map(|r| format!("keyword windowrule {r}, title:^({title})$;")).collect();
+    format!("[[BATCH]]{rules}")
 }
 
 /// Command that moves or resizes a window: `action` is "move" or "resize".
@@ -138,17 +134,27 @@ fn place(dialect: Dialect, action: &str, x: f64, y: f64, address: &str) -> Strin
     }
 }
 
-/// The popover follows the size of its content, which a tiled window can't. Where it goes
-/// is up to the user's own rules.
-pub fn keep_floating(title: &str) {
-    let _ = request(&float_rule(dialect(), title));
-}
-
-/// Tells Hyprland to add nothing of its own to a window that draws everything itself:
-/// its animation, border and shadow would show around the transparent part. Lasts until
-/// the configuration is reloaded; docs/hyprland.md has the same rules.
-pub fn leave_alone(title: &str) {
-    let _ = request(&bare_window_rules(dialect(), title));
+/// Tells Hyprland how to treat both windows, now and each time it loads its configuration,
+/// which forgets it. Where the popover goes is up to the user's own rules, and docs/hyprland.md
+/// has some. The pop-up draws everything itself: Hyprland's animation, border and shadow would
+/// show around the transparent part.
+pub fn set_rules(popover: &'static str, popup: &'static str) {
+    let set = move || {
+        let _ = request(&popover_rules(dialect(), popover));
+        let _ = request(&bare_window_rules(dialect(), popup));
+    };
+    // Listening first: nothing is missed in between.
+    let events = socket().and_then(|s| UnixStream::connect(s.with_file_name(".socket2.sock")).ok());
+    set();
+    if let Some(events) = events {
+        std::thread::spawn(move || {
+            for line in BufReader::new(events).split(b'\n').map_while(Result::ok) {
+                if line.starts_with(b"configreloaded") {
+                    set();
+                }
+            }
+        });
+    }
 }
 
 /// Moves this process's window to the bottom centre of its monitor, above any bar.
@@ -179,8 +185,8 @@ pub fn place_at_bottom(title: &str) -> bool {
     request(&place(dialect(), "move", x.round(), y.round(), address)).is_some()
 }
 
-/// Resizes this process's window titled `title` to `w`×`h` logical pixels.
-/// Returns false when the window isn't mapped yet.
+/// Resizes this process's window titled `title` to `w`×`h` logical pixels. Returns true once
+/// it has that size: call it again until then.
 pub fn fit(title: &str, w: f64, h: f64) -> bool {
     let Some(clients) = request("j/clients").and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
         return false;
@@ -195,6 +201,9 @@ pub fn fit(title: &str, w: f64, h: f64) -> bool {
     let num = |v: &Value, i: usize| v[i].as_f64().unwrap_or(0.0);
     let (x, y, old_h) = (num(&client["at"], 0), num(&client["at"], 1), num(&client["size"], 1));
     let (w, h) = (w.round(), h.round());
+    if (num(&client["size"], 0), old_h) == (w, h) {
+        return true;
+    }
 
     // Keep the edge nearest the screen edge in place.
     let mut new_y = y;
@@ -214,12 +223,12 @@ pub fn fit(title: &str, w: f64, h: f64) -> bool {
         }
     }
     let dialect = dialect();
-    request(&format!(
+    let _ = request(&format!(
         "[[BATCH]]{};{}",
         place(dialect, "resize", w, h, address),
         place(dialect, "move", x, new_y, address)
-    ))
-    .is_some()
+    ));
+    false
 }
 
 #[cfg(test)]
@@ -245,7 +254,8 @@ mod tests {
             "eval hl.dispatch(hl.dsp.window.resize({ x = 420, y = 400, window = \"address:0xa\" }))"
         );
         assert!(bare_window_rules(Dialect::Match, "A").starts_with("keyword windowrule match:title ^(A)$, float on"));
-        assert_eq!(float_rule(Dialect::Old, "A"), "keyword windowrule float, title:^(A)$");
+        assert!(popover_rules(Dialect::Match, "A").starts_with("keyword windowrule match:title ^(A)$, float on, no_anim on"));
+        assert!(popover_rules(Dialect::Old, "A").starts_with("[[BATCH]]keyword windowrule float, title:^(A)$;"));
         assert!(bare_window_rules(Dialect::Old, "A").contains("keyword windowrule noanim, title:^(A)$;"));
     }
 }

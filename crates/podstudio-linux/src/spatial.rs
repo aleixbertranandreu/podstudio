@@ -82,6 +82,13 @@ impl Head {
         *last = (count, Some(Instant::now()));
     }
 
+    /// Leaves the sound as it is, or not.
+    fn set_plain(&self, plain: bool) {
+        if let Some(file) = self.file.get() {
+            let _ = file.write_all_at(&u32::from(plain).to_ne_bytes(), 48);
+        }
+    }
+
     /// Whether a reading came not long ago.
     fn is_fresh(&self) -> bool {
         self.last.lock().unwrap().1.is_some_and(|at| at.elapsed() < SILENT)
@@ -141,8 +148,9 @@ fn unpack(path: &Path) -> io::Result<()> {
 }
 
 struct Request {
-    /// The output, and whether to follow the head. None turns it off.
-    wanted: Option<(String, bool)>,
+    /// The output, while there's one.
+    sink: Option<String>,
+    cfg: SpatialConfig,
     done: Sender<bool>,
 }
 
@@ -168,11 +176,9 @@ impl Spatial {
 
     /// Cheap when nothing changed. Blocks until it's applied.
     pub fn apply(&self, sink: Option<&str>, cfg: SpatialConfig) -> bool {
-        let wanted = sink
-            .filter(|s| cfg.enabled && !s.is_empty())
-            .map(|s| (s.to_string(), cfg.follow));
+        let sink = sink.filter(|s| !s.is_empty()).map(str::to_string);
         let (done, result) = mpsc::channel();
-        self.requests.send(Request { wanted, done }).is_ok() && result.recv().unwrap_or(false)
+        self.requests.send(Request { sink, cfg, done }).is_ok() && result.recv().unwrap_or(false)
     }
 }
 
@@ -180,7 +186,7 @@ struct Worker {
     dir: PathBuf,
     head: Arc<Head>,
     follow: Follow,
-    running: Option<(Child, String, bool)>,
+    running: Option<(Child, String, SpatialConfig)>,
     /// When the headphones were last asked to measure, while they should.
     asked: Option<Instant>,
 }
@@ -194,9 +200,9 @@ impl Worker {
             };
             match request {
                 Ok(r) => {
-                    let _ = r.done.send(self.set(r.wanted));
+                    let _ = r.done.send(self.set(r.sink, r.cfg));
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => self.end_if_unused(),
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.mind_head();
@@ -206,7 +212,8 @@ impl Worker {
 
     /// Has the headphones measure while it's of use.
     fn mind_head(&mut self) {
-        let wanted = matches!(self.running, Some((.., true))) && self.head.is_sounding();
+        let on = SpatialConfig { enabled: true, follow: true };
+        let wanted = matches!(&self.running, Some((.., cfg)) if *cfg == on) && self.head.is_sounding();
         if !wanted {
             if self.asked.take().is_some() {
                 (self.follow)(false);
@@ -217,22 +224,36 @@ impl Worker {
         }
     }
 
-    fn set(&mut self, wanted: Option<(String, bool)>) -> bool {
-        let Some((sink, follow)) = wanted else {
+    fn set(&mut self, sink: Option<String>, cfg: SpatialConfig) -> bool {
+        let Some(sink) = sink else {
             self.stop();
             return true;
         };
-        if let Some((child, current, follows)) = &mut self.running {
+        if let Some((child, current, now)) = &mut self.running {
             if *current == sink && matches!(child.try_wait(), Ok(None)) {
-                *follows = follow;
+                *now = cfg;
+                self.head.set_plain(!cfg.enabled);
+                self.end_if_unused();
                 return true;
             }
         }
         self.stop();
+        if !cfg.enabled {
+            return true;
+        }
         let started = self.start(&sink);
         let ok = started.is_ok();
-        self.running = started.ok().map(|child| (child, sink, follow));
+        self.running = started.ok().map(|child| (child, sink, cfg));
         ok
+    }
+
+    /// Ending the filter cuts what's playing, with a crack: once off, it stays, doing nothing,
+    /// until nothing sounds.
+    fn end_if_unused(&mut self) {
+        let off = matches!(&self.running, Some((.., cfg)) if !cfg.enabled);
+        if off && !self.head.is_sounding() {
+            self.stop();
+        }
     }
 
     fn start(&self, sink: &str) -> io::Result<Child> {
@@ -240,6 +261,7 @@ impl Worker {
         let plugin = self.dir.join("spatial.so");
         unpack(&plugin)?;
         self.head.open()?;
+        self.head.set_plain(false);
         start_filter(
             &self.dir.join("spatial.conf"),
             &render_config(sink, &plugin),
@@ -282,7 +304,9 @@ mod tests {
         let head = Head::new(path.clone());
         head.open().unwrap();
         let shared = plugin::Shared::open(&path).unwrap();
-        assert!(shared.read().is_none(), "nothing yet");
+        assert!(shared.read().is_none() && !shared.is_plain(), "nothing yet");
+        head.set_plain(true);
+        assert!(shared.is_plain());
         assert!(!head.is_fresh() && !head.is_sounding());
         head.write([0.8, 0.0, 0.6, 0.0], [0.1, -0.2, 0.3]);
         let (turn, speed, at) = shared.read().unwrap();
@@ -320,6 +344,13 @@ mod tests {
         assert_eq!(asked.recv_timeout(Duration::from_secs(8)), Ok(true));
         assert!(spatial.apply(Some("ps_test_sink"), SpatialConfig { follow: false, ..on }));
         assert_eq!(asked.recv_timeout(Duration::from_secs(3)), Ok(false));
-        assert!(spatial.apply(None, on));
+        let off = SpatialConfig { enabled: false, ..on };
+        for cfg in [off, on, off] {
+            assert!(spatial.apply(Some("ps_test_sink"), cfg));
+            std::thread::sleep(Duration::from_millis(700));
+        }
+        // Without the headphones there's nothing to keep.
+        assert!(spatial.apply(None, off));
+        std::thread::sleep(Duration::from_millis(500));
     }
 }

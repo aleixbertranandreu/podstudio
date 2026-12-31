@@ -35,6 +35,10 @@ const SETTLES: f32 = 0.025;
 /// Without readings for this long, the speakers go back in front.
 const LOST: f32 = 1.0;
 const RETURNS: f32 = 0.4;
+/// Turning it on and off goes from one sound to the other in this time.
+const CHANGES: f32 = 0.08;
+/// What was playing gets here halfway through a wave: it comes in with this time.
+const COMES_IN: f32 = 0.02;
 /// Below it there's nothing to keep the headphones measuring for.
 const SILENCE: f32 = 1e-5;
 
@@ -117,6 +121,7 @@ fn ear(azimuth: f32, elevation: f32) -> Filter {
 ///
 /// 0: a count, odd while it's being written. 1-4: the turn. 5-7: its speed, in radians a second.
 /// 8-9: when, on the monotonic clock. 10-11: when something sounded, written from here.
+/// 12: 1 to leave the sound as it is.
 pub struct Shared(*const [AtomicU32; 16]);
 
 extern "C" {
@@ -169,6 +174,10 @@ impl Shared {
         (whole && right).then_some((head, speed, at))
     }
 
+    pub fn is_plain(&self) -> bool {
+        self.word(12) == 1
+    }
+
     pub fn sounded(&self, at: u64) {
         self.words()[10].store(at as u32, Ordering::Relaxed);
         self.words()[11].store((at >> 32) as u32, Ordering::Relaxed);
@@ -192,6 +201,10 @@ struct Spatial {
     /// What came just before.
     past: [[f32; LENGTH]; 2],
     gain: f32,
+    /// How much of the effect there is, 0 when it's off.
+    effect: f32,
+    /// How much of the sound has come in.
+    level: f32,
 }
 
 const AHEAD_OF_YOU: Turn = [1.0, 0.0, 0.0, 0.0];
@@ -210,6 +223,8 @@ impl Spatial {
             filters: both(AHEAD_OF_YOU),
             past: [[0.0; LENGTH]; 2],
             gain: 1.0,
+            effect: 1.0,
+            level: 0.0,
         }
     }
 
@@ -233,13 +248,17 @@ impl Spatial {
         self.turn();
         let before = std::mem::replace(&mut self.filters, both(self.head));
         let moved = before != self.filters;
+        let off = self.shared.as_ref().is_some_and(Shared::is_plain);
+        let effect = self.effect;
+        self.effect = approach(effect, if off { 0.0 } else { 1.0 }, n, CHANGES);
+        let plain = effect == 0.0 && self.effect == 0.0;
         let mut out = [[0.0f32; STEP]; 2];
         for (speaker, sound) in input.iter().enumerate() {
             // The past, then this.
             let mut line = [0.0f32; LENGTH + STEP];
             line[..LENGTH].copy_from_slice(&self.past[speaker]);
             line[LENGTH..LENGTH + n].copy_from_slice(sound);
-            for ear in 0..2 {
+            for ear in (0..2).filter(|_| !plain) {
                 let new = hear(&line, &self.filters[speaker][ear], n);
                 let old = if moved { hear(&line, &before[speaker][ear], n) } else { new };
                 for i in 0..n {
@@ -249,14 +268,23 @@ impl Spatial {
             }
             self.past[speaker].copy_from_slice(&line[n..n + LENGTH]);
         }
+        for (side, sound) in out.iter_mut().zip(input) {
+            for (i, (x, y)) in side.iter_mut().zip(sound).enumerate() {
+                *x = y + (*x - y) * (effect + (self.effect - effect) * i as f32 / n as f32);
+            }
+        }
         // Two loud speakers can add up to more than fits.
         let peak = out.iter().flat_map(|side| &side[..n]).fold(0.0f32, |p, x| p.max(x.abs()));
-        let fits = if peak > 0.98 { 0.98 / peak } else { 1.0 };
+        let most = if plain { 1.0 } else { 0.98 };
+        let fits = if peak > most { most / peak } else { 1.0 };
         let from = self.gain.min(fits);
         self.gain = fits.min(from + STEP_SECS * 0.5);
+        let level = self.level;
+        self.level = approach(level, 1.0, n, COMES_IN);
         for side in &mut out {
             for (i, x) in side[..n].iter_mut().enumerate() {
-                *x *= from + (self.gain - from) * i as f32 / n as f32;
+                let part = i as f32 / n as f32;
+                *x *= (from + (self.gain - from) * part) * (level + (self.level - level) * part);
             }
         }
         out
@@ -287,6 +315,12 @@ impl Spatial {
             shared.sounded(now());
         }
     }
+}
+
+/// `n` samples closer to a value, when going from 0 to 1 takes `secs`.
+fn approach(from: f32, to: f32, n: usize, secs: f32) -> f32 {
+    let most = n as f32 / (secs * RATE as f32);
+    from + (to - from).clamp(-most, most)
 }
 
 /// `n` samples of what an ear hears. Goes tap by tap so that the compiler does many at once.
@@ -442,7 +476,11 @@ mod tests {
 
     #[test]
     fn sound_has_no_gaps_and_fits() {
+        let path = std::env::temp_dir().join(format!("podstudio-plain-{}", std::process::id()));
+        std::fs::write(&path, [0; 64]).unwrap();
         let mut s = Spatial::new();
+        s.shared = Shared::open(&path);
+        std::fs::remove_file(&path).unwrap();
         let (mut at, mut last) = (0, 0.0f32);
         for step in 0..600 {
             // The system asks for any number of them.
@@ -451,8 +489,13 @@ mod tests {
                 ((at + i) as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin()
             });
             at += n;
+            // Off and on again meanwhile.
+            let off = (200..400).contains(&step);
+            s.shared.as_ref().unwrap().words()[12].store(off.into(), Ordering::Relaxed);
             s.reading = Some((left((step as f32 / 20.0).sin() * 60.0), [0.0; 3], now()));
-            for x in &s.step([&sound[..n], &sound[..n]])[0][..n] {
+            let heard = s.step([&sound[..n], &sound[..n]]);
+            assert_eq!(heard[0][..n] == sound[..n], (350..=400).contains(&step) && s.gain == 1.0);
+            for x in &heard[0][..n] {
                 assert!(x.abs() <= 1.0, "too loud: {x}");
                 // The tone itself moves 0.058 at most.
                 assert!((x - last).abs() < 0.09, "a click: {last} to {x}");

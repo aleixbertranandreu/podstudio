@@ -119,7 +119,15 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     }
     let config = app.config().app.windows.iter().find(|w| w.label == label)?;
     READY.fetch_and(!bit(label), Ordering::Relaxed);
-    let built = WebviewWindowBuilder::from_config(app, config).and_then(|b| b.build());
+    let builder = WebviewWindowBuilder::from_config(app, config);
+    // Hyprland resizes the popover, but not beyond what the window allows, and one that isn't
+    // resizable allows a single size. Set later, it's lost when the window is first shown.
+    #[cfg(target_os = "linux")]
+    let builder = builder.map(|b| match label {
+        "main" if hyprland::is_running() => b.resizable(true).min_inner_size(200.0, 100.0),
+        _ => b,
+    });
+    let built = builder.and_then(|b| b.build());
     let win = match built {
         Ok(win) => win,
         // Someone else made it at the same time.
@@ -128,14 +136,8 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
             None
         }),
     };
+    #[cfg(windows)]
     if label == "main" {
-        #[cfg(target_os = "linux")]
-        if hyprland::is_running() {
-            let _ = win.set_resizable(true);
-            let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
-            let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
-        }
-        #[cfg(windows)]
         let _ = window_vibrancy::apply_acrylic(&win, None);
     }
     Some(win)
@@ -375,40 +377,25 @@ fn fit_window(window: WebviewWindow, width: f64, height: f64) {
 }
 
 fn fit_window_inner(window: &WebviewWindow, width: f64, height: f64) {
-    let size = tauri::LogicalSize::new(width, height);
     #[cfg(target_os = "linux")]
-    if hyprland::is_running() {
-        let _ = window.set_resizable(true);
-        let _ = window.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
-        let _ = window.set_max_size(None::<tauri::LogicalSize<f64>>);
-        let _ = window.set_size(size);
-        if window.is_visible().unwrap_or(false) {
-            extend_focus_grace(600);
-            let win = window.clone();
-            let title = window.title().unwrap_or_default();
-            // On Wayland, tao resets `resizable` to the config default on the
-            // first configure_event after map. Re-apply resizable + bounds once
-            // Hyprland reports the window mapped, then fit via IPC.
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(60));
-                for _ in 0..12 {
-                    if hyprland::is_mapped(&title) {
-                        let _ = win.set_resizable(true);
-                        let _ = win.set_min_size(Some(tauri::LogicalSize::new(200.0, 100.0)));
-                        let _ = win.set_max_size(None::<tauri::LogicalSize<f64>>);
-                        let _ = win.set_size(size);
-                        std::thread::sleep(std::time::Duration::from_millis(45));
-                        if hyprland::fit(&title, width, height) {
-                            return;
-                        }
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(40));
+    if hyprland::is_running() && window.is_visible().unwrap_or(false) {
+        /// Only the last size asked for counts.
+        static ASKED: AtomicU64 = AtomicU64::new(0);
+        let turn = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
+        extend_focus_grace(600);
+        let title = window.title().unwrap_or_default();
+        std::thread::spawn(move || {
+            // It isn't there right after showing it, and may not take the size at first.
+            for _ in 0..25 {
+                if ASKED.load(Ordering::Relaxed) != turn || hyprland::fit(&title, width, height) {
+                    return;
                 }
-            });
-        }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+        });
         return;
     }
-    let _ = window.set_size(size);
+    let _ = window.set_size(tauri::LogicalSize::new(width, height));
 }
 
 /// The desktop's accent colour as `#rrggbb`, when it publishes one.
@@ -453,8 +440,7 @@ pub fn run() {
 
             #[cfg(target_os = "linux")]
             if hyprland::is_running() {
-                hyprland::leave_alone(POPUP_TITLE);
-                hyprland::keep_floating("PodStudio");
+                hyprland::set_rules("PodStudio", POPUP_TITLE);
             }
 
             // Windows keeps both from the start. On Linux each hidden one takes over 100 MB,
