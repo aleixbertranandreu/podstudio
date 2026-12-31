@@ -10,6 +10,7 @@ use podstudio_core::aap::{
 };
 use crate::mic::StereoMic;
 use podstudio_core::heart::{self, Ready};
+use crate::spatial::Head;
 use podstudio_core::motion::Tracker;
 use podstudio_core::sharing::{Activity, Address, Turns};
 use podstudio_core::proximity::{self, ProximityKeys};
@@ -248,6 +249,8 @@ pub struct L2capAapClient {
     order: Arc<Mutex<()>>,
     heart: Arc<Mutex<heart::Monitor>>,
     motion: Arc<Mutex<Tracker>>,
+    /// Where the head points, for Spatial Audio.
+    head: Option<Arc<Head>>,
     /// What this computer plays. It outlives the connection.
     activity: Arc<Mutex<Activity>>,
     turns: Arc<Mutex<Turns>>,
@@ -267,9 +270,16 @@ impl L2capAapClient {
             order: Arc::default(),
             heart: Arc::default(),
             motion: Arc::default(),
+            head: None,
             activity: Arc::new(Mutex::new(Activity::IDLE)),
             turns: Arc::default(),
         }
+    }
+
+    /// Leaves in `head` where the head points, while `follow_for_sound`.
+    pub fn with_head(mut self, head: Arc<Head>) -> Self {
+        self.head = Some(head);
+        self
     }
 
     fn report(&self) {
@@ -314,6 +324,7 @@ impl L2capAapClient {
             order: self.order.clone(),
             heart: self.heart.clone(),
             motion: self.motion.clone(),
+            head: self.head.clone(),
             activity: self.activity.clone(),
             turns: self.turns.clone(),
         };
@@ -551,6 +562,22 @@ impl L2capAapClient {
         ok
     }
 
+    /// Follows the head to keep the sound in place. It doesn't take the headphones: there's
+    /// sound for them here already.
+    pub fn follow_for_sound(&self, on: bool) {
+        let send = {
+            let mut motion = self.motion.lock().unwrap();
+            // They've said they can't.
+            if self.link.lock().unwrap().is_none() || (on && motion.is_missing()) {
+                return;
+            }
+            motion.set_sound(on)
+        };
+        for pkt in send {
+            self.send_raw(&pkt);
+        }
+    }
+
     pub fn set_opentrack(&self, enabled: bool, target: Option<&str>) -> bool {
         if let Ok(mut guard) = self.opentrack.lock() {
             if let Some(t) = target {
@@ -596,6 +623,7 @@ struct Session {
     order: Arc<Mutex<()>>,
     heart: Arc<Mutex<heart::Monitor>>,
     motion: Arc<Mutex<Tracker>>,
+    head: Option<Arc<Head>>,
     /// What this computer plays. It outlives the connection.
     activity: Arc<Mutex<Activity>>,
     turns: Arc<Mutex<Turns>>,
@@ -821,6 +849,9 @@ impl Session {
                 self.log.push("TX", &pkt);
             }
         }
+        if let (Some(head), Some((turn, speed))) = (&self.head, moved.turn) {
+            head.write(turn, speed);
+        }
         let imu = {
             let mut st = self.state.lock().unwrap();
             let news = std::mem::replace(&mut st.imu.missing, missing) != missing;
@@ -878,6 +909,7 @@ impl L2capAapClient {
             order: self.order.clone(),
             heart: self.heart.clone(),
             motion: self.motion.clone(),
+            head: self.head.clone(),
             activity: self.activity.clone(),
             turns: self.turns.clone(),
         };

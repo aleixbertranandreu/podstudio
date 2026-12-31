@@ -14,8 +14,12 @@ const SITS_KIND: [u8; 4] = [8, 0, 0, 0x0A];
 /// Twenty-five times a second.
 const INTERVAL_US: u32 = 40_000;
 
-/// Real part first.
-type Turn = [f32; 4];
+const INTERVAL_SECS: f32 = INTERVAL_US as f32 / 1e6;
+
+/// Real part first. The head's axes are right, up and back.
+pub type Turn = [f32; 4];
+/// Radians a second around each axis.
+pub type Speed = [f32; 3];
 
 fn then(a: Turn, b: Turn) -> Turn {
     let ([aw, ax, ay, az], [bw, bx, by, bz]) = (a, b);
@@ -58,6 +62,12 @@ fn turn(payload: &[u8]) -> Option<Turn> {
     (size > 0.0 && size <= 1.0).then(|| [(1.0 - size).sqrt(), x, y, z])
 }
 
+/// How fast the earbud turns, as `turn` has it.
+fn speed(payload: &[u8]) -> Option<Speed> {
+    // 512 is one radian a second.
+    shorts(payload.get(26..)?).map(|v| v.map(|x| x * 64.0))
+}
+
 /// Degrees from where the head pointed at the start: to the left, up, and leaning left.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Angles {
@@ -75,17 +85,59 @@ fn angles([w, x, y, z]: Turn) -> Angles {
     }
 }
 
+/// Part of the way from one turn to another.
+fn towards(a: Turn, b: Turn, part: f32) -> Turn {
+    let near = if a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() < 0.0 { -1.0 } else { 1.0 };
+    let out: Turn = std::array::from_fn(|i| a[i] + (near * b[i] - a[i]) * part);
+    let size = out.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+    out.map(|x| x / size)
+}
+
+/// Slower than this, in radians a second, the head is still.
+const STILL: f32 = 0.2;
+/// After this long still, in seconds, it's looking at something else, or the chair turned.
+const STAYS: f32 = 4.0;
+const MOVES_OVER: f32 = 0.7;
+
+/// Where the front is, for the sound: where the head points at first, and later wherever it
+/// stays.
+#[derive(Debug, Default)]
+struct Front {
+    centre: Option<Turn>,
+    still: f32,
+}
+
+impl Front {
+    /// The head's turn from there. Call it once per reading.
+    fn see(&mut self, head: Turn, speed: Speed) -> Turn {
+        let fast = speed.iter().map(|x| x * x).sum::<f32>().sqrt();
+        self.still = if fast < STILL { self.still + INTERVAL_SECS } else { 0.0 };
+        let mut centre = *self.centre.get_or_insert(head);
+        if self.still > STAYS {
+            centre = towards(centre, head, INTERVAL_SECS / MOVES_OVER);
+        }
+        self.centre = Some(centre);
+        then(back(centre), head)
+    }
+}
+
 /// What came of a packet from the sensors.
 #[derive(Debug, Default, PartialEq)]
 pub struct Moved {
     pub send: Vec<Vec<u8>>,
     pub angles: Option<Angles>,
+    /// The head's turn from the front, and its speed, to keep sounds in place.
+    pub turn: Option<(Turn, Speed)>,
 }
 
-/// Follows the head over one connection, while the user wants to.
+/// Follows the head over one connection, while something wants to.
 #[derive(Debug, Default)]
 pub struct Tracker {
+    /// For the angles.
     wanted: bool,
+    /// For the sound.
+    sound: bool,
+    front: Front,
     sensor: Option<(u8, Turn)>,
     /// They listed their sensors, and this one wasn't there.
     missing: bool,
@@ -95,18 +147,41 @@ pub struct Tracker {
 
 impl Tracker {
     pub fn is_missing(&self) -> bool {
-        self.wanted && self.missing
+        self.is_on() && self.missing
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.wanted || self.sound
     }
 
     /// Returns what to send. Where the head points now becomes the centre.
     pub fn set(&mut self, on: bool) -> Vec<Vec<u8>> {
-        let was = std::mem::replace(&mut self.wanted, on);
+        let was = self.is_on();
+        self.wanted = on;
         self.centre = None;
-        self.missing = false;
+        self.changed(was, on)
+    }
+
+    /// The same, for the sound. Ask again if they stop measuring.
+    pub fn set_sound(&mut self, on: bool) -> Vec<Vec<u8>> {
+        let was = self.is_on();
+        if !self.sound {
+            self.front = Front::default();
+        }
+        self.sound = on;
+        self.changed(was, on)
+    }
+
+    fn changed(&mut self, was: bool, on: bool) -> Vec<Vec<u8>> {
         if on {
+            self.missing = false;
             // The number may have changed since the last time.
             return vec![ask_list()];
         }
+        if self.is_on() {
+            return Vec::new();
+        }
+        self.missing = false;
         self.sensor.filter(|_| was).map(|(id, _)| self.command(id, 0)).into_iter().collect()
     }
 
@@ -138,6 +213,7 @@ impl Tracker {
                 // Each earbud sits its own way.
                 if self.sensor.is_some_and(|(_, before)| before != sits) {
                     self.centre = None;
+                    self.front = Front::default();
                 }
                 self.sensor = Some((id, sits));
                 (found, mine) = (true, true);
@@ -147,13 +223,18 @@ impl Tracker {
                 continue;
             };
             mine = true;
-            if let Some(turn) = payload.and_then(turn).filter(|_| self.wanted) {
-                let head = then(turn, back(sits));
+            let Some(payload) = payload else { continue };
+            let Some(head) = turn(payload).map(|turn| then(turn, back(sits))) else { continue };
+            if self.wanted {
                 let centre = *self.centre.get_or_insert(head);
                 out.angles = Some(angles(then(back(centre), head)));
             }
+            if let Some([x, y, z]) = speed(payload).filter(|_| self.sound) {
+                let [_, x, y, z] = then(then(sits, [0.0, x, y, z]), back(sits));
+                out.turn = Some((self.front.see(head, [x, y, z]), [x, y, z]));
+            }
         }
-        if listed && self.wanted {
+        if listed && self.is_on() {
             self.missing = self.sensor.is_none();
             if let Some((id, _)) = self.sensor.filter(|_| found) {
                 out.send.push(self.command(id, INTERVAL_US));
@@ -210,6 +291,39 @@ mod tests {
         assert_ne!(end, Angles::default());
         assert_eq!(t.set(false), [every(16, 2, 0)]);
         assert_eq!(t.packet(&measured(16, &[7], &FIRST)).unwrap().angles, None);
+    }
+
+    #[test]
+    fn games_and_sound_share_the_sensor() {
+        let mut t = Tracker::default();
+        assert_eq!(t.set_sound(true), [ask_list()]);
+        assert_eq!(t.packet(&listed(16, NAME)).unwrap().send, [every(16, 1, 40_000)]);
+        let moved = t.packet(&measured(16, &[5], &FIRST)).unwrap();
+        assert!(moved.angles.is_none() && moved.turn.is_some());
+        t.set(true);
+        assert!(t.set_sound(false).is_empty(), "a game still wants it");
+        let moved = t.packet(&measured(16, &[6], &FIRST)).unwrap();
+        assert!(moved.angles.is_some() && moved.turn.is_none());
+        assert_eq!(t.set(false), [every(16, 2, 0)]);
+    }
+
+    #[test]
+    fn the_front_moves_to_where_the_head_stays() {
+        let left = |deg: f32| {
+            let half = deg.to_radians() / 2.0;
+            [half.cos(), 0.0, half.sin(), 0.0]
+        };
+        let readings = |secs: f32| 0..(secs / INTERVAL_SECS) as usize;
+        let mut front = Front::default();
+        front.see(left(0.0), [0.0; 3]);
+        let seen = readings(3.5).map(|_| front.see(left(40.0), [0.0; 3])).last().unwrap();
+        assert!((angles(seen).yaw - 40.0).abs() < 0.01, "a glance changes nothing");
+        // Moving starts the count again.
+        front.see(left(41.0), [0.0, 1.0, 0.0]);
+        let seen = readings(3.5).map(|_| front.see(left(40.0), [0.0; 3])).last().unwrap();
+        assert!((angles(seen).yaw - 40.0).abs() < 0.01);
+        let seen = readings(4.0).map(|_| front.see(left(40.0), [0.0; 3])).last().unwrap();
+        assert!(angles(seen).yaw.abs() < 1.0, "{seen:?}");
     }
 
     #[test]

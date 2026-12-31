@@ -124,6 +124,21 @@ impl Default for EqConfig {
     }
 }
 
+/// Two speakers in front, instead of the sound inside the head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpatialConfig {
+    pub enabled: bool,
+    /// They stay in place when the head turns.
+    pub follow: bool,
+}
+
+impl Default for SpatialConfig {
+    fn default() -> Self {
+        Self { enabled: false, follow: true }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct HeadTrackingImu {
@@ -172,6 +187,8 @@ pub struct AppConfig {
     pub press_modes: HashMap<String, u8>,
     #[serde(default)]
     pub eq: EqConfig,
+    #[serde(default)]
+    pub spatial: SpatialConfig,
     #[serde(default = "default_opentrack_target")]
     pub opentrack_target: String,
 }
@@ -207,6 +224,7 @@ impl Default for AppConfig {
             case_battery_cache: HashMap::new(),
             press_modes: HashMap::new(),
             eq: EqConfig::default(),
+            spatial: SpatialConfig::default(),
             opentrack_target: default_opentrack_target(),
         }
     }
@@ -725,6 +743,8 @@ pub enum DaemonCommand {
     GetTransparency,
     SetTransparency { config: Transparency },
     SetEq { config: EqConfig },
+    /// Changes only what it says.
+    SetSpatial { enabled: Option<bool>, follow: Option<bool> },
     SetAutoPause { enabled: bool },
     SetPauseOnMic { enabled: bool },
     SetNotifications { enabled: bool },

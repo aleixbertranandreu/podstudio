@@ -66,7 +66,7 @@ What a Mac does with your AirPods, and what PodStudio does on Linux:
 | Transparency tuned for each ear | ✓ |
 | An equalizer | ✓ Five bands |
 | Records without losing the stereo | ✓ |
-| Spatial Audio that follows your head | Not yet. It reads the movement, for games |
+| Spatial Audio that follows your head | ✓ In stereo, with any app. No Dolby Atmos |
 | Answers calls with a nod | Not yet |
 | Pauses when you fall asleep | Not yet |
 | Siri, Find My and firmware updates | No |
@@ -134,6 +134,8 @@ with the headphones connected. The window only exists while you use it.
 | Noise control | ✓ | – |
 | Settings stored in the headphones | ✓ | – |
 | Equalizer | ✓ (WirePlumber 0.5+) | – |
+| Spatial Audio, on any headphones | ✓ (WirePlumber 0.5+) | – |
+| Spatial Audio that follows your head | ✓ | – |
 | Microphone in stereo (AirPods with the H2 chip) | ✓ (needs libfdk-aac) | – |
 | Codec, microphone choice and test | ✓ | – |
 | Move to and from your iPhone | ✓ | – |
@@ -261,6 +263,8 @@ are in [docs/protocol.md](docs/protocol.md).
 
 - **[LibrePods](https://github.com/librepods-org/librepods)** covers Android and Linux,
   has a large community and goes further with the protocol, including hearing aid features.
+- **[MousePods](https://github.com/starman-tech/Mousepods)** turns the movement of your head into
+  a mouse, a game controller or spatial audio, with surround too.
 - **[MagicPods](https://magicpods.app/)** is a paid, mature app for Windows.
 
 PodStudio's focus is a small, native-feeling app for the Linux desktop, with a CLI for bars
@@ -301,6 +305,10 @@ The heart rate builds on [autopods](https://github.com/voltcrash/autopods),
 [Linux Client for AirPods Pro](https://github.com/ozankenangungor/linux-client-for-airpods-pro) and
 LibrePods, and sharing with an iPhone on LibrePods and
 [airpods-linux](https://github.com/RSLLES/airpods-linux).
+
+How each direction sounds in Spatial Audio comes from
+[measurements of a KEMAR dummy head](crates/podstudio-linux/spatial/README.md) by Bill Gardner and
+Keith Martin, MIT Media Lab, 1994.
 
 The pictures are renders of [our own 3D models](art/README.md), not product photos.
 

@@ -411,6 +411,7 @@ export function makeDemoSnapshot(
         preset: "studio_reference",
         bands_db: [0.5, -0.5, 0.5, 1.0, 0.5],
       },
+      spatial: { enabled: false, follow: true },
       opentrack_target: "127.0.0.1:4242",
     },
     devices,
@@ -811,6 +812,12 @@ export function usePodStudio() {
         case "set_open_track":
           next.aap.imu.opentrack_enabled = Boolean(cmd.enabled);
           if (cmd.target) next.aap.imu.opentrack_target = String(cmd.target);
+          break;
+        case "set_spatial":
+          next.config.spatial = {
+            enabled: Boolean(cmd.enabled ?? next.config.spatial.enabled),
+            follow: Boolean(cmd.follow ?? next.config.spatial.follow),
+          };
           break;
         case "set_eq":
           next.config.eq = cmd.config as any;

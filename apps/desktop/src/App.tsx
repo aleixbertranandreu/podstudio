@@ -8,6 +8,7 @@ import {
   AdvancedPage,
   DiagnosticsPage,
   EqPage,
+  SpatialPage,
   MorePage,
   PressHoldPage,
   SettingsPage,
@@ -22,6 +23,7 @@ const PARENT: Record<Page, Page> = {
   main: "main",
   settings: "main",
   press: "settings",
+  spatial: "settings",
   eq: "settings",
   sharing: "settings",
   more: "settings",
@@ -114,6 +116,7 @@ export function App() {
               {page === "more" && <MorePage {...pageProps} />}
               {page === "advanced" && <AdvancedPage {...pageProps} />}
               {page === "press" && <PressHoldPage {...pageProps} />}
+              {page === "spatial" && <SpatialPage {...pageProps} />}
               {page === "eq" && <EqPage {...pageProps} />}
               {page === "transparency" && <TransparencyPage {...pageProps} />}
               {page === "sharing" && <SharingPage {...pageProps} />}

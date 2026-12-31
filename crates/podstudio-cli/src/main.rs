@@ -157,6 +157,7 @@ fn print_help() {
            anc | transparency | adaptive | off | cycle\n  \
            strength <0-100>           How much noise Adaptive lets in\n  \
            switch <name> <on|off>     conversation, personalized_volume\n  \
+           spatial <on|off>           Sound from two speakers in front of you\n  \
            connect | disconnect       Connect/disconnect active AirPods/Beats\n  \
            rename <name>              Write new name on-chip via AAP 0x1A\n  \
            popup                      Show the battery pop-up\n  \
@@ -207,6 +208,12 @@ fn main() -> ExitCode {
                 None => usage("podstudio switch <conversation|personalized_volume> <on|off>"),
             }
         }
+        "spatial" => match args.get(1).map(String::as_str) {
+            Some(state @ ("on" | "off")) => {
+                run(&json!({ "action": "set_spatial", "enabled": state == "on" }))
+            }
+            _ => usage("podstudio spatial <on|off>"),
+        },
         "strength" => match args.get(1).and_then(|v| v.parse::<u8>().ok()) {
             Some(value) => run(&json!({ "action": "set_adaptive_strength", "value": value.min(100) })),
             None => usage("podstudio strength <0-100>"),
