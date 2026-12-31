@@ -1,5 +1,5 @@
 pkgname=podstudio-bin
-pkgver=3.1.0
+pkgver=3.2.0
 pkgrel=1
 pkgdesc="Noise control, battery, live heart rate and iPhone switching for AirPods and Beats"
 arch=('x86_64' 'aarch64')
@@ -17,10 +17,10 @@ source_x86_64=("$pkgname-$pkgver-x86_64.deb::$url/releases/download/v$pkgver/Pod
 source_aarch64=("$pkgname-$pkgver-aarch64.deb::$url/releases/download/v$pkgver/PodStudio_${pkgver}_arm64.deb"
                 "$pkgname-cli-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/podstudio-cli-linux-aarch64.tar.gz")
 sha256sums=('f3fb4b3ad2e75deac2a616ca3cdfb08739213f868fcfb013e71f60e66e5f48a5')
-sha256sums_x86_64=('68953fb913e433efa63e200a94c7819893c368b6fb8c63ef2284d3d97331e8df'
-                   '37678c7c7fa7bffa3a7b9b7144bc8464af5d6f3a683afd8537b6c07cfc83e6a7')
-sha256sums_aarch64=('876a4edfd37f5d65ac9c7b0bc832fbb7b3f9e574caf69fdd76393b119bd129b0'
-                    '1f6feb033fbd1d99758d28c6e1cf75ebacd14c06649d81aa869ffec3bc0e00b5')
+sha256sums_x86_64=('a8809ff65c94a5df8811f0bdede5c9c620c70dcaeb9780e776887484a0027c49'
+                   'aaf261eb1a75556d5d626cb3cff0a32e7e7f8b04bdbd54193e858bfffc49a6da')
+sha256sums_aarch64=('bc59d35ed0b4ff015deacaacf4b021a54ca109e33d1a26fde6326e5b56d0e8da'
+                    '8d87db88bdc10d74b9b3df27258d6ba2d14ffd173941d018dd2998f0559fef30')
 
 package() {
   tar -xf data.tar.* -C "$pkgdir"
