@@ -186,8 +186,11 @@
   border-radius: var(--r-group);
 }
 
+/* On a layer of its own: otherwise WebKitGTK leaves a hole in the window's top corner, over
+   the name, each time something is drawn again there. */
 .illo-drop {
   filter: var(--shadow-illo);
+  will-change: transform;
 }
 
 .scroll {
