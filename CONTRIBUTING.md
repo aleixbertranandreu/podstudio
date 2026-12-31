@@ -15,6 +15,10 @@ The most useful help right now:
 See [Building](README.md#building). Close an installed PodStudio first: two copies
 fight over the headphones and the control socket.
 
+On Linux there are two programs. `podstudio app` has the headphones and the tray icon, and it's
+always there, so it stays small. The window carries a web engine: `podstudio app` starts it when
+someone wants to see it, and it ends by itself a while after being hidden.
+
 You can work on the interface without headphones. `npm run dev` serves a demo, and
 these query parameters put it in any state:
 
@@ -31,11 +35,11 @@ these query parameters put it in any state:
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cd apps/desktop && npm run build
+cd apps/desktop && npm test && npm run build
 ```
 
 The equalizer has a test that needs a running PipeWire and a virtual output, so it's
-ignored by default. See `eq_live` in `crates/podstudio-linux/src/eq.rs`.
+ignored by default. See `sound_live` in `crates/podstudio-linux/src/sound.rs`.
 
 Two rules that prevent real bugs:
 

@@ -302,8 +302,8 @@ npm run tauri dev
 | `crates/podstudio-core` | Models, AAP and BLE codecs, shared state |
 | `crates/podstudio-linux` | BlueZ, L2CAP, PipeWire and MPRIS |
 | `crates/podstudio-windows` | WinRT Bluetooth, Core Audio and media controls |
-| `crates/podstudio-cli` | The `podstudio` command |
-| `apps/desktop` | The app (Tauri and React) |
+| `crates/podstudio-cli` | `podstudio`: the app on Linux, and its commands |
+| `apps/desktop` | Its window, and the whole app on Windows (Tauri and React) |
 | `panels` | The panels for each desktop |
 | `art` | 3D models and scripts behind the pictures |
 | `site` | The website |

@@ -9,7 +9,6 @@
   webkitgtk_4_1,
   gtk3,
   librsvg,
-  libayatana-appindicator,
   fdk_aac,
   pipewire,
   pulseaudio,
@@ -27,6 +26,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../../crates
       ../../apps/desktop
       ../../panels
+      ../../packaging/command.sh
     ];
   };
 
@@ -51,10 +51,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
     webkitgtk_4_1
     gtk3
     librsvg
-    libayatana-appindicator
   ];
 
-  # The `podstudio` command lives in the other workspace.
+  # The `podstudio` command, which is the app, lives in the other workspace. The rest is its
+  # window.
   cli = rustPlatform.buildRustPackage {
     pname = "podstudio-cli";
     inherit (finalAttrs) version src;
@@ -64,14 +64,14 @@ rustPlatform.buildRustPackage (finalAttrs: {
     doCheck = false;
   };
 
-  postInstall = ''
-    install -Dm755 $cli/bin/podstudio $out/bin/podstudio
+  preBuild = ''
+    export PODSTUDIO_COMMAND=$cli/bin/podstudio
   '';
 
-  # Opened while running: the tray icon, the microphone's decoder and the sound tools.
+  # Opened while running: the microphone's decoder and the sound tools.
   preFixup = ''
     gappsWrapperArgs+=(
-      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator fdk_aac ]}
+      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ fdk_aac ]}
       --prefix PATH : ${lib.makeBinPath [ pipewire pulseaudio ]}
     )
   '';

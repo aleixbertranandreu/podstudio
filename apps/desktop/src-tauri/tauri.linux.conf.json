@@ -1,6 +1,7 @@
 {
   "build": {
-    "beforeBundleCommand": "sh ../../panels/build.sh && cd ../.. && cargo build --release -p podstudio-cli --target-dir target"
+    "beforeDevCommand": "sh ../../packaging/command.sh dev && npm run dev",
+    "beforeBundleCommand": "sh ../../panels/build.sh && sh ../../packaging/command.sh"
   },
   "bundle": {
     "linux": {

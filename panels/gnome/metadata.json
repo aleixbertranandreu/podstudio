@@ -4,5 +4,5 @@
   "description": "Battery and noise control for AirPods and Beats, in the top bar and in Quick Settings.\n\nNeeds PodStudio 3.1 or later running on this computer.",
   "url": "https://github.com/aleixbertranandreu/podstudio",
   "shell-version": ["46", "47", "48", "49", "50", "51"],
-  "version-name": "3.2.1"
+  "version-name": "3.3.0"
 }
