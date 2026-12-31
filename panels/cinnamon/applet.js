@@ -22,6 +22,9 @@ const WORDS = {
     ca: ['PodStudio no està obert', 'Obre PodStudio'],
 }[(GLib.get_language_names()[0] || '').slice(0, 2)] || ["PodStudio isn't running", 'Open PodStudio'];
 
+/** For what matters less, over any theme. */
+const DIM = 180;
+
 const isHere = panel => !!panel && ['connecting', 'ready'].includes(panel.status);
 
 /** A row that isn't a button itself. */
@@ -34,9 +37,9 @@ function row(menu, params = {}) {
 }
 
 /** Columns of the same width. */
-function columns(menu, actors, spacing) {
+function columns(menu, actors, spacing, style_class = '') {
     const box = new St.Widget({
-        layout_manager: new Clutter.BoxLayout({homogeneous: true, spacing}), x_expand: true,
+        style_class, layout_manager: new Clutter.BoxLayout({homogeneous: true, spacing}), x_expand: true,
     });
     for (const actor of actors) {
         actor.x_expand = true;
@@ -50,9 +53,12 @@ function small(text) {
 }
 
 class Battery {
-    constructor(icon) {
+    constructor(icon, alone) {
         this.actor = new St.BoxLayout({vertical: true, style_class: 'podstudio-battery'});
+        this._size = alone ? 96 : 64;
+        this._picture = new St.Bin();
         this._label = small('');
+        this._label.opacity = DIM;
         this._value = new St.Label({style_class: 'podstudio-value'});
         this._charging = new St.Icon({gicon: icon, icon_type: St.IconType.SYMBOLIC, icon_size: 12});
         const line = new St.BoxLayout();
@@ -62,12 +68,18 @@ class Battery {
         this._level = new St.DrawingArea({style_class: 'podstudio-level'});
         this._level.connect('repaint', area => this._paint(area));
         this._part = 0;
-        this.actor.add_actor(this._label);
-        this.actor.add_actor(line);
-        this.actor.add(this._level, {x_fill: true});
+        for (const child of [this._picture, line, this._level, this._label])
+            this.actor.add(child, {x_fill: false, x_align: St.Align.MIDDLE});
     }
 
-    update({label, level, charging, low, old}) {
+    update({label, level, charging, low, old, picture}) {
+        if (picture !== this._path) {
+            this._path = picture;
+            this._picture.set_child(picture ? new St.Icon({
+                gicon: Gio.icon_new_for_string(picture), icon_type: St.IconType.FULLCOLOR, icon_size: this._size,
+            }) : null);
+        }
+        this._picture.visible = !!picture;
         this._label.text = label;
         this._value.text = `${old ? '~' : ''}${level}%`;
         this._charging.visible = charging;
@@ -265,10 +277,12 @@ class PodStudioApplet extends Applet.TextIconApplet {
         const header = row(this.menu, {vertical: true, style_class: 'podstudio-header'});
         this._title = new St.Label({style_class: 'podstudio-title'});
         this._detail = small('');
-        header.add_actor(this._title);
-        header.add_actor(this._detail);
+        this._detail.opacity = DIM;
+        for (const line of [this._title, this._detail])
+            header.add(line, {x_fill: false, x_align: St.Align.MIDDLE});
 
-        this._batteries = panel.batteries.map(() => new Battery(this._icon('charging')));
+        this._batteries = panel.batteries.map(
+            (_, i, all) => new Battery(this._icon('charging'), all.length === 1));
         if (this._batteries.length)
             columns(this.menu, this._batteries.map(b => b.actor), 12);
 
@@ -285,7 +299,7 @@ class PodStudioApplet extends Applet.TextIconApplet {
             return button;
         });
         if (this._modes.length)
-            columns(this.menu, this._modes, 2);
+            columns(this.menu, this._modes, 2, 'podstudio-modes');
 
         if (panel.strength) {
             const box = row(this.menu);
@@ -315,11 +329,19 @@ class PodStudioApplet extends Applet.TextIconApplet {
             return item;
         });
 
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const button = (label, onClick) => {
+            const b = new St.Button({label, can_focus: true, style_class: 'podstudio-button'});
+            b.connect('clicked', () => {
+                this.menu.close();
+                onClick();
+            });
+            return b;
+        };
+        const buttons = [];
         if (panel.status !== 'none') {
             const here = isHere(panel);
             const {connect, connecting, disconnect} = panel.labels;
-            this.menu.addAction(here ? disconnect : connect, () => {
+            buttons.push(button(here ? disconnect : connect, () => {
                 if (here)
                     this._act('disconnect');
                 else if (!this._busy) {
@@ -330,9 +352,10 @@ class PodStudioApplet extends Applet.TextIconApplet {
                         this._show();
                     });
                 }
-            });
+            }));
         }
-        this.menu.addAction(panel.labels.open, () => this._call('ToggleWindow'));
+        buttons.push(button(panel.labels.open, () => this._call('ToggleWindow')));
+        columns(this.menu, buttons, 8);
     }
 
     // A few times a second while it moves, and always where it ends.

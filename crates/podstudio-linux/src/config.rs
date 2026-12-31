@@ -3,7 +3,9 @@
 use podstudio_core::AppConfig;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
 
 pub fn config_dir() -> PathBuf {
     if let Ok(xdg) = env::var("XDG_CONFIG_HOME") {
@@ -26,6 +28,36 @@ pub fn runtime_dir() -> PathBuf {
         }
     }
     PathBuf::from("/tmp/podstudio")
+}
+
+/// Where to leave code that will run: never in a folder that others can write to.
+pub fn private_dir(name: &str) -> PathBuf {
+    let set = |var: &str| env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from);
+    set("XDG_RUNTIME_DIR")
+        .filter(|dir| is_private(dir))
+        .or_else(|| set("XDG_CACHE_HOME"))
+        .or_else(|| set("HOME").map(|home| home.join(".cache")))
+        // Nowhere: it fails to be created, instead of ending up in /tmp.
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"))
+        .join("podstudio")
+        .join(name)
+}
+
+/// The runtime folder has to be this user's, and closed to everyone else.
+fn is_private(dir: &Path) -> bool {
+    let ours = |m: fs::Metadata| m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0;
+    fs::metadata(dir).is_ok_and(ours)
+}
+
+/// Creates it for this user only, and makes sure that it is.
+pub fn make_private(dir: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let there = fs::symlink_metadata(dir)?;
+    let ours = there.is_dir() && there.uid() == unsafe { libc::geteuid() };
+    if !ours || there.mode() & 0o022 != 0 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "others can write there"));
+    }
+    Ok(())
 }
 
 pub fn state_file() -> PathBuf {
@@ -56,5 +88,23 @@ pub fn save_config(cfg: &AppConfig) {
         if fs::write(&tmp, data).is_ok() {
             let _ = fs::rename(&tmp, &target);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_runtime_folder_open_to_others_is_not_private() {
+        let dir = env::temp_dir().join(format!("podstudio-runtime-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (mode, private) in [(0o700, true), (0o755, false), (0o777, false)] {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(is_private(&dir), private, "{mode:o}");
+        }
+        assert!(!is_private(Path::new("/tmp")), "someone else's");
+        let _ = fs::remove_dir(&dir);
     }
 }

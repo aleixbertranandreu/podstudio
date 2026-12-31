@@ -13,6 +13,7 @@ pub enum Failure {
     AudioFailed,
     MicFailed,
     EqFailed,
+    SpatialFailed,
     InvalidValue,
     /// Changing the system's Bluetooth settings failed or was cancelled.
     LowEnergyFailed,
@@ -35,6 +36,7 @@ impl Failure {
             Self::AudioFailed => "audio_failed",
             Self::MicFailed => "mic_failed",
             Self::EqFailed => "eq_failed",
+            Self::SpatialFailed => "spatial_failed",
             Self::InvalidValue => "invalid_value",
             Self::LowEnergyFailed => "low_energy_failed",
             Self::SharingFailed => "sharing_failed",
@@ -53,6 +55,7 @@ impl Failure {
             Self::AudioFailed => "The sound system didn't accept the change",
             Self::MicFailed => "Couldn't use the microphone",
             Self::EqFailed => "Couldn't start the equalizer",
+            Self::SpatialFailed => "Couldn't start Spatial Audio",
             Self::InvalidValue => "That value isn't valid",
             Self::SharingFailed => "Couldn't change the Bluetooth settings",
             Self::PairingFailed => "The headphones didn't show up ready to pair",

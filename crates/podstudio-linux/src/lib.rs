@@ -33,6 +33,8 @@ pub mod returning;
 #[cfg(target_os = "linux")]
 pub mod service;
 #[cfg(target_os = "linux")]
+pub mod spatial;
+#[cfg(target_os = "linux")]
 pub mod system_battery;
 
 #[cfg(target_os = "linux")]

@@ -10,12 +10,14 @@ cinnamon=$share/cinnamon/applets/podstudio@aleixbertranandreu
 omarchy=$share/podstudio/omarchy/aleixbertranandreu.podstudio
 dms=$share/podstudio/dms/podStudio
 icons=$share/icons/hicolor/scalable/status
-mkdir -p "$gnome" "$plasma" "$cinnamon" "$omarchy" "$dms" "$icons"
+mkdir -p "$share/podstudio" "$gnome" "$plasma" "$cinnamon" "$omarchy" "$dms" "$icons"
 
 cp -R gnome/. icons "$gnome"
 cp -R plasma/. "$plasma"
 cp -R icons "$plasma/contents"
 cp -R cinnamon/. icons "$cinnamon"
+# One copy for all: PodStudio tells each panel where they are.
+cp -R devices "$share/podstudio"
 # For the bars that take icons by name, like Xfce's.
 cp icons/*.svg "$icons"
 

@@ -6,10 +6,11 @@
 //! the audio goes straight to the headphones again.
 
 use podstudio_core::EqConfig;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::OnceLock;
@@ -25,6 +26,18 @@ const BANDS: [(&str, f32, f32); 5] = [
     ("bq_highshelf", 14000.0, 0.7),
 ];
 const MAX_DB: f32 = 12.0;
+
+/// How the configuration of a filter's process starts, up to its own module.
+pub(crate) const FILTER_BASE: &str = "context.properties = { log.level = 0 }
+context.spa-libs = {
+  audio.convert.* = audioconvert/libspa-audioconvert
+  support.* = support/libspa-support
+}
+context.modules = [
+  { name = libpipewire-module-rt flags = [ ifexists nofail ] }
+  { name = libpipewire-module-protocol-native }
+  { name = libpipewire-module-client-node }
+  { name = libpipewire-module-adapter }";
 
 /// Smart filters need WirePlumber 0.5.
 pub fn is_available() -> bool {
@@ -86,16 +99,7 @@ fn render_config(sink: &str, bands: &[f32; 5]) -> String {
     }
     format!(
         r#"# Written by PodStudio while the equalizer is on.
-context.properties = {{ log.level = 0 }}
-context.spa-libs = {{
-  audio.convert.* = audioconvert/libspa-audioconvert
-  support.* = support/libspa-support
-}}
-context.modules = [
-  {{ name = libpipewire-module-rt flags = [ ifexists nofail ] }}
-  {{ name = libpipewire-module-protocol-native }}
-  {{ name = libpipewire-module-client-node }}
-  {{ name = libpipewire-module-adapter }}
+{FILTER_BASE}
   {{ name = libpipewire-module-filter-chain
     args = {{
       node.description = "PodStudio Equalizer"
@@ -129,6 +133,39 @@ fn remove_legacy_dropin() {
             PathBuf::from(home).join(".config/pipewire/pipewire.conf.d/99-podstudio-eq.conf"),
         );
     }
+}
+
+/// Ends with us: call it from a thread that lasts, since the kernel follows that one.
+pub(crate) fn start_filter(path: &Path, config: &str, env: &[(&str, &OsStr)]) -> io::Result<Child> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(path, config)?;
+    let mut cmd = Command::new("pipewire");
+    cmd.arg("-c")
+        .arg(path)
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    // A bad config or an unreachable PipeWire ends the process right away.
+    std::thread::sleep(Duration::from_millis(250));
+    match child.try_wait()? {
+        None => Ok(child),
+        Some(_) => Err(io::Error::other("the filter process ended")),
+    }
+}
+
+pub(crate) fn end(child: &mut Child) {
+    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+    let _ = child.wait();
 }
 
 struct Request {
@@ -204,7 +241,7 @@ impl Worker {
             }
         }
         self.stop();
-        match self.spawn(&sink, &bands) {
+        match start_filter(&self.config_path, &render_config(&sink, &bands), &[]) {
             Ok(child) => {
                 self.running = Some((child, sink, bands));
                 true
@@ -213,36 +250,9 @@ impl Worker {
         }
     }
 
-    fn spawn(&self, sink: &str, bands: &[f32; 5]) -> io::Result<Child> {
-        if let Some(dir) = self.config_path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(&self.config_path, render_config(sink, bands))?;
-        let mut cmd = Command::new("pipewire");
-        cmd.arg("-c")
-            .arg(&self.config_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                Ok(())
-            });
-        }
-        let mut child = cmd.spawn()?;
-        // A bad config or an unreachable PipeWire ends the process right away.
-        std::thread::sleep(Duration::from_millis(250));
-        match child.try_wait()? {
-            None => Ok(child),
-            Some(_) => Err(io::Error::other("the filter process ended")),
-        }
-    }
-
     fn stop(&mut self) {
         if let Some((mut child, ..)) = self.running.take() {
-            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
-            let _ = child.wait();
+            end(&mut child);
         }
     }
 }

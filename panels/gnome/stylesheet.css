@@ -1,24 +1,27 @@
 /* Only what GNOME has nothing for. Colours come from the theme. */
 
-.podstudio-menu { min-width: 23em; }
+.podstudio-menu { min-width: 25em; }
 .podstudio-row { padding-top: 6px; padding-bottom: 6px; }
 .podstudio-row .popup-menu-ornament { width: 0; }
 .podstudio-box { spacing: 12px; }
 .podstudio-header { spacing: 0; }
-.podstudio-modes { spacing: 2px; }
-.podstudio-title { font-weight: bold; }
-.podstudio-detail { font-size: 0.9em; }
-.podstudio-small { font-size: 0.8em; }
+.podstudio-title { font-weight: bold; font-size: 1.1em; }
+.podstudio-small { font-size: 0.82em; }
 .podstudio-bar-level { padding-right: 4px; font-feature-settings: "tnum"; }
 
-.podstudio-battery { spacing: 4px; }
+.podstudio-battery { spacing: 3px; }
+.podstudio-picture { icon-size: 64px; margin-bottom: 2px; }
+.podstudio-alone { icon-size: 96px; }
 .podstudio-value { font-weight: bold; font-feature-settings: "tnum"; }
-.podstudio-charging { icon-size: 12px; padding-left: 4px; }
-.podstudio-level { height: 4px; }
+.podstudio-charging { icon-size: 12px; padding-left: 3px; }
+.podstudio-level { width: 44px; height: 4px; }
 .podstudio-low { color: #e66100; }
 
-.podstudio-mode { spacing: 4px; }
-.podstudio-mode-button { padding: 10px; }
+.podstudio-modes { spacing: 2px; padding: 3px; border-radius: 14px; background-color: rgba(128, 128, 128, 0.18); }
+.podstudio-mode { spacing: 5px; }
+.podstudio-mode-button { padding: 9px 2px 8px; border-radius: 11px; }
+.podstudio-mode-button:hover,
+.podstudio-mode-button:focus { background-color: rgba(128, 128, 128, 0.22); }
 .podstudio-mode-button:checked,
 .podstudio-mode-button:checked:hover,
 .podstudio-mode-button:checked:focus {
@@ -27,3 +30,10 @@
   color: #ffffff;
 }
 .podstudio-mode-icon { icon-size: 20px; }
+
+.podstudio-actions { spacing: 8px; }
+
+/* Quick Settings is narrower. */
+.quick-toggle-menu .podstudio-modes .podstudio-small { font-size: 0.75em; }
+.quick-toggle-menu .podstudio-mode-button { padding-left: 0; padding-right: 0; }
+.quick-toggle-menu .podstudio-modes { spacing: 0; }

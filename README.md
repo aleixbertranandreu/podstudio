@@ -9,8 +9,8 @@
 
 # Your AirPods don't need a Mac.
 
-They jump between your Linux computer and your iPhone, show your heart rate live,<br>
-and keep your music in stereo while you talk.
+They jump between your Linux computer and your iPhone, play Spatial Audio that<br>
+follows your head, and show your heart rate live.
 
 **PodStudio** is a tiny Rust app that lives in your tray. Free, open source, no account, no telemetry.
 
@@ -27,6 +27,8 @@ curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
 <br>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/handover-dark.svg"><img src="docs/readme/handover-light.svg" width="100%" alt="Press play on the computer or the iPhone, and the headphones move to it in about half a second"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/spatial-dark.svg"><img src="docs/readme/spatial-light.svg" width="100%" alt="Seen from above, a head with earbuds turns while two speakers stay in place"></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/heart-dark.svg"><img src="docs/readme/heart-light.svg" width="49%" alt="The heart rate card, measuring live"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/tuned-dark.svg"><img src="docs/readme/tuned-light.svg" width="49%" alt="Transparency tuned separately for the left and the right ear"></picture>
@@ -66,7 +68,7 @@ What a Mac does with your AirPods, and what PodStudio does on Linux:
 | Transparency tuned for each ear | ✓ |
 | An equalizer | ✓ Five bands |
 | Records without losing the stereo | ✓ |
-| Spatial Audio that follows your head | Not yet. It reads the movement, for games |
+| Spatial Audio that follows your head | ✓ In stereo, with any app. No Dolby Atmos |
 | Answers calls with a nod | Not yet |
 | Pauses when you fall asleep | Not yet |
 | Siri, Find My and firmware updates | No |
@@ -83,6 +85,20 @@ go to whichever starts playing; a call is never interrupted. Headphones only do 
 Apple devices, so your computer introduces itself as one to everything it connects to over
 Bluetooth. PodStudio asks for your password to change that, and can undo it. You pair your
 headphones with the computer once more, and the iPhone keeps them.
+
+</details>
+
+<details><summary><b>How Spatial Audio works</b></summary>
+
+Turn it on in Settings, in your desktop's panel or with `podstudio switch spatial on`. Any
+sound that goes to your headphones then comes from two speakers in front of you, worked out
+with how a real head hears them. With AirPods Pro, AirPods Max and AirPods 3 or later, they
+also stay there when you turn your head; on any other headphones they stay in front of you.
+
+It's made from stereo, so there's no Dolby Atmos and nothing behind you. Bluetooth takes a
+fifth of a second to reach your ears, so PodStudio works out where your head is going; a very
+quick turn can still arrive a moment late. It adds 0.1 ms of its own and takes about 1% of
+one processor core. Following your head has only been tried on AirPods Pro 3 so far.
 
 </details>
 
@@ -134,6 +150,8 @@ with the headphones connected. The window only exists while you use it.
 | Noise control | ✓ | – |
 | Settings stored in the headphones | ✓ | – |
 | Equalizer | ✓ (WirePlumber 0.5+) | – |
+| Spatial Audio, on any headphones | ✓ (WirePlumber 0.5+) | – |
+| Spatial Audio that follows your head | ✓ | – |
 | Microphone in stereo (AirPods with the H2 chip) | ✓ (needs libfdk-aac) | – |
 | Codec, microphone choice and test | ✓ | – |
 | Move to and from your iPhone | ✓ | – |
@@ -261,6 +279,8 @@ are in [docs/protocol.md](docs/protocol.md).
 
 - **[LibrePods](https://github.com/librepods-org/librepods)** covers Android and Linux,
   has a large community and goes further with the protocol, including hearing aid features.
+- **[MousePods](https://github.com/starman-tech/Mousepods)** turns the movement of your head into
+  a mouse, a game controller or spatial audio, with surround too.
 - **[MagicPods](https://magicpods.app/)** is a paid, mature app for Windows.
 
 PodStudio's focus is a small, native-feeling app for the Linux desktop, with a CLI for bars
@@ -301,6 +321,10 @@ The heart rate builds on [autopods](https://github.com/voltcrash/autopods),
 [Linux Client for AirPods Pro](https://github.com/ozankenangungor/linux-client-for-airpods-pro) and
 LibrePods, and sharing with an iPhone on LibrePods and
 [airpods-linux](https://github.com/RSLLES/airpods-linux).
+
+How each direction sounds in Spatial Audio comes from
+[measurements of a KEMAR dummy head](crates/podstudio-linux/spatial/README.md) by Bill Gardner and
+Keith Martin, MIT Media Lab, 1994.
 
 The pictures are renders of [our own 3D models](art/README.md), not product photos.
 

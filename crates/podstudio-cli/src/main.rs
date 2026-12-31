@@ -156,7 +156,7 @@ fn print_help() {
            toggle                     Toggle PodStudio desktop popover\n  \
            anc | transparency | adaptive | off | cycle\n  \
            strength <0-100>           How much noise Adaptive lets in\n  \
-           switch <name> <on|off>     conversation, personalized_volume\n  \
+           switch <name> <on|off>     conversation, personalized_volume, spatial\n  \
            connect | disconnect       Connect/disconnect active AirPods/Beats\n  \
            rename <name>              Write new name on-chip via AAP 0x1A\n  \
            popup                      Show the battery pop-up\n  \
@@ -200,11 +200,11 @@ fn main() -> ExitCode {
             let on = match args.get(2).map(String::as_str) {
                 Some("on") => true,
                 Some("off") => false,
-                _ => return usage("podstudio switch <conversation|personalized_volume> <on|off>"),
+                _ => return usage("podstudio switch <conversation|personalized_volume|spatial> <on|off>"),
             };
             match args.get(1).and_then(|id| panel::switch(id, on)) {
                 Some(cmd) => run(&json!(cmd)),
-                None => usage("podstudio switch <conversation|personalized_volume> <on|off>"),
+                None => usage("podstudio switch <conversation|personalized_volume|spatial> <on|off>"),
             }
         }
         "strength" => match args.get(1).and_then(|v| v.parse::<u8>().ok()) {

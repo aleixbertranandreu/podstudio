@@ -427,6 +427,24 @@ def terminal(c):
     return svg("terminal", W, H, "".join(body) + TITLE("Made for your keyboard", "A CLI for Waybar, Hyprland and scripts."), css, "Commands: podstudio anc, transparency, toggle", c)
 
 
+def spatial(c):
+    """Seen from above: the head turns and the speakers stay where they were."""
+    T, w, h = 9, 1000, 330
+    look = [(0, 0), (12, 0), (24, 46), (40, 46), (56, -46), (72, -46), (84, 0), (100, 0)]
+    css = (keys("look", "transform", [(p, f"rotate({a}deg)") for p, a in look]) + f".look{{transform-origin:690px 232px;animation:look {T}s ease-in-out infinite}}"
+           + "@keyframes out{0%{transform:translateY(-34px);opacity:0}25%,60%{opacity:1}100%{transform:translateY(34px);opacity:0}}.out{animation:out 1.8s linear infinite}")
+    speaker = "".join(f'<path class="out" d="M{690 - r} 128q{r} {r * .55:.0f} {2 * r} 0" fill="none" stroke="{c["accent"]}" stroke-width="5" stroke-linecap="round" style="animation-delay:{-k * .6:.1f}s"/>' for k, r in enumerate((18, 18, 18)))
+    speaker += (f'<rect x="650" y="16" width="80" height="50" rx="8" fill="{c["app"]}" stroke="{c["fg3"]}" stroke-width="1.6"/>'
+                f'<path d="M662 66h56l10 13h-76Z" fill="{c["wave"]}"/>')
+    head = (f'<path d="M676 168q14-28 28 0a66 66 0 1 1-28 0Z" fill="{c["wave"]}"/><path d="M641 212q49-30 98 0a55 55 0 1 1-98 0Z" fill="{c["fg3"]}"/>'
+            f'<path d="M625 242v-20l-6-21M755 242v-20l6-21" fill="none" stroke="{c["shadow"]}" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>'
+            '<path d="M625 242v-20l-6-21M755 242v-20l6-21" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>')
+    body = ("".join(f'<g transform="rotate({a} 690 232)">{speaker}</g>' for a in (-38, 38)) + f'<g class="look">{head}</g>'
+            + '<text class="h" x="36" y="132" style="font-size:32px">Turn your head.</text><text class="h" x="36" y="170" style="font-size:32px">The speakers stay.</text>'
+            + "".join(f'<text class="p" x="36" y="{204 + k * 22}" style="font-size:15px">{l}</text>' for k, l in enumerate(("Spatial Audio for any app. Your music comes", "from two speakers in front of you, and your", "AirPods feel you turn."))))
+    return svg("spatial", w, h, body, css, "Seen from above, a head with earbuds turns while two speakers stay in place", c)
+
+
 def family(c):
     """Every supported family drifting past."""
     items = [("airpods_pro-bud", 96, "AirPods Pro"), ("airpods_max-single", 118, "AirPods Max"), ("beats_fit-bud", 84, "Beats Fit Pro"),
@@ -448,7 +466,7 @@ def family(c):
 
 OUT.mkdir(parents=True, exist_ok=True)
 for theme, c in THEMES.items():
-    for f in (modes, mic, handover, heart, tuned, light, popup, ear, equalizer, terminal, family):
+    for f in (modes, mic, handover, spatial, heart, tuned, light, popup, ear, equalizer, terminal, family):
         path = OUT / f"{f.__name__}-{theme}.svg"
         path.write_text(f(c))
         print(path.name, path.stat().st_size // 1024, "KB")

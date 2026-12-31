@@ -17,6 +17,7 @@ use crate::l2cap::{L2capAapClient, PacketLog};
 use crate::mic;
 use crate::mpris;
 use crate::panels;
+use crate::spatial::Spatial;
 use crate::system_battery;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::sharing::Activity;
@@ -32,7 +33,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
@@ -397,6 +398,7 @@ pub struct LinuxPodStudioService {
     aap: Mutex<L2capAapClient>,
     packet_log: PacketLog,
     eq: Equalizer,
+    spatial: Spatial,
     mic_test_running: AtomicBool,
     /// Held while changing profile, output or microphone: two changes at once get mixed up.
     audio_lock: Arc<tokio::sync::Mutex<()>>,
@@ -588,7 +590,7 @@ impl LinuxPodStudioService {
             seen_disconnected: false,
         }));
 
-        let svc = Arc::new(Self {
+        let svc = Arc::new_cyclic(|weak: &Weak<Self>| Self {
             shared,
             aap: Mutex::new(L2capAapClient::new(
                 Arc::new(|_| {}),
@@ -597,6 +599,14 @@ impl LinuxPodStudioService {
             )),
             packet_log: PacketLog::default(),
             eq: Equalizer::new(config::runtime_dir().join("eq.conf")),
+            spatial: Spatial::new(config::private_dir("spatial"), {
+                let weak = weak.clone();
+                move |on| {
+                    if let Some(s) = weak.upgrade() {
+                        s.aap.lock().unwrap().follow_for_sound(on);
+                    }
+                }
+            }),
             mic_test_running: AtomicBool::new(false),
             audio_lock: Arc::default(),
             mic_choice: AtomicU64::new(0),
@@ -829,7 +839,8 @@ impl LinuxPodStudioService {
             }
         });
         *self.aap.lock().unwrap() =
-            L2capAapClient::new(on_change, on_keys, self.packet_log.clone());
+            L2capAapClient::new(on_change, on_keys, self.packet_log.clone())
+                .with_head(self.spatial.head.clone());
     }
 
     pub fn shutdown(&self) {
@@ -1277,7 +1288,7 @@ impl LinuxPodStudioService {
                 }
 
                 self.open_link(&dev, &au);
-                self.sync_eq().await;
+                self.sync_filters().await;
                 self.publish_state();
                 if want_notify {
                     let title = dev.display_name();
@@ -1324,7 +1335,7 @@ impl LinuxPodStudioService {
             };
             s.aap_state = AAPState::default();
         }
-        self.sync_eq().await;
+        self.sync_filters().await;
         self.publish_state();
     }
 
@@ -1377,19 +1388,33 @@ impl LinuxPodStudioService {
         self.open_link(&dev, &au);
         if changed {
             self.playing_changed.notify_one();
-            self.sync_eq().await;
+            self.sync_filters().await;
             self.publish_state();
         }
     }
 
-    /// Runs the equalizer on the headphones' output while they play in stereo.
+    /// The headphones' output, while they play in stereo.
+    fn stereo_output(&self) -> Option<String> {
+        let s = self.shared.lock().unwrap();
+        (!s.audio.in_mic_profile()).then(|| s.audio.sink_name.clone())
+    }
+
+    /// Runs the equalizer on it.
     async fn sync_eq(&self) -> bool {
-        let (sink, cfg) = {
-            let s = self.shared.lock().unwrap();
-            let sink = (!s.audio.in_mic_profile()).then(|| s.audio.sink_name.clone());
-            (sink, s.cfg.eq.clone())
-        };
+        let sink = self.stereo_output();
+        let cfg = self.shared.lock().unwrap().cfg.eq.clone();
         tokio::task::block_in_place(|| self.eq.apply(sink.as_deref(), &cfg))
+    }
+
+    async fn sync_spatial(&self) -> bool {
+        let sink = self.stereo_output();
+        let cfg = self.shared.lock().unwrap().cfg.spatial;
+        tokio::task::block_in_place(|| self.spatial.apply(sink.as_deref(), cfg))
+    }
+
+    async fn sync_filters(&self) {
+        self.sync_eq().await;
+        self.sync_spatial().await;
     }
 
     /// Changes the settings, saves them and reports the new state.
@@ -1684,6 +1709,17 @@ impl LinuxPodStudioService {
                 self.update_config(|cfg| cfg.eq = eq);
                 let ok = self.sync_eq().await;
                 self.reply(ok.then_some(()).ok_or(Failure::EqFailed))
+            }
+            DaemonCommand::SetSpatial { enabled, follow } => {
+                if enabled == Some(true) && !eq::is_available() {
+                    return self.reply(Err(Failure::Unsupported));
+                }
+                self.update_config(|cfg| {
+                    cfg.spatial.enabled = enabled.unwrap_or(cfg.spatial.enabled);
+                    cfg.spatial.follow = follow.unwrap_or(cfg.spatial.follow);
+                });
+                let ok = self.sync_spatial().await;
+                self.reply(ok.then_some(()).ok_or(Failure::SpatialFailed))
             }
             DaemonCommand::SetPauseOnMic { enabled } => {
                 self.update_config(|cfg| cfg.pause_on_mic = enabled)

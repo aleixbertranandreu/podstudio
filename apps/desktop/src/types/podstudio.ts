@@ -100,6 +100,12 @@ export interface Transparency {
   right: TransparencyEar;
 }
 
+/** Two speakers in front of you. With `follow`, they stay in place when the head turns. */
+export interface SpatialConfig {
+  enabled: boolean;
+  follow: boolean;
+}
+
 export interface EqConfig {
   enabled: boolean;
   preset: EqPreset;
@@ -229,6 +235,7 @@ export interface AppConfig {
   /** What press and hold switches between, by address, if it was chosen here. */
   press_modes?: Record<string, number>;
   eq: EqConfig;
+  spatial: SpatialConfig;
   opentrack_target: string;
 }
 

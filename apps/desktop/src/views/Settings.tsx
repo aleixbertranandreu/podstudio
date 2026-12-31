@@ -20,6 +20,7 @@ export type SettingsPage =
   | "settings"
   | "press"
   | "eq"
+  | "spatial"
   | "sharing"
   | "more"
   | "transparency"
@@ -226,6 +227,11 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back }: PageProps
               disabled={!ready}
               chevron
             />
+          )}
+          {features.equalizer && (
+            <Row label={t.spatial} onClick={() => go("spatial")} chevron>
+              <Value>{config.spatial.enabled ? t.on : t.off}</Value>
+            </Row>
           )}
           {features.equalizer && (
             <Row label={t.equalizer} onClick={() => go("eq")} chevron>
@@ -739,6 +745,35 @@ export function TransparencyPage({ snapshot, notice, dispatch, go, back }: PageP
       ) : (
         <EarSliders ear={value.left} disabled={off} onChange={both} />
       )}
+    </Page>
+  );
+}
+
+/* ── Spatial Audio ───────────────────────────────────── */
+
+export function SpatialPage({ snapshot, notice, dispatch, back }: PageProps) {
+  const { enabled, follow } = snapshot.config.spatial;
+  const follows = snapshot.features.controls && snapshot.device?.capabilities.has_head_tracking;
+  return (
+    <Page title={t.spatial} back={back} notice={notice}>
+      <Group>
+        <Toggle
+          label={t.spatial}
+          detail={t.spatialDetail}
+          checked={enabled}
+          onChange={(enabled) => dispatch({ action: "set_spatial", enabled })}
+        />
+        {follows && (
+          <Toggle
+            label={t.followHead}
+            detail={enabled && follow && snapshot.aap.imu.missing ? t.headTrackingMissing : t.followHeadDetail}
+            checked={follow}
+            disabled={!enabled}
+            onChange={(follow) => dispatch({ action: "set_spatial", follow })}
+          />
+        )}
+      </Group>
+      <p className="m-0 px-1 text-small text-fg-2">{t.spatialHint}</p>
     </Page>
   );
 }
