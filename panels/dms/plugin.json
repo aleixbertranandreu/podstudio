@@ -2,7 +2,7 @@
     "id": "podStudio",
     "name": "PodStudio",
     "description": "Battery and noise control for AirPods and Beats",
-    "version": "3.2.1",
+    "version": "3.3.0",
     "author": "aleixbertranandreu",
     "type": "widget",
     "capabilities": ["dankbar-widget", "control-center"],

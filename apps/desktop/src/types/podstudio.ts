@@ -230,6 +230,8 @@ export interface AppConfig {
   ble_open_lid_popup: boolean;
   connect_on_wear: boolean;
   notifications: boolean;
+  /** Asks GitHub for the latest version when the window opens. */
+  check_updates: boolean;
   theme: "dark" | "light" | "auto";
   low_battery_warn: number;
   /** What press and hold switches between, by address, if it was chosen here. */

@@ -302,8 +302,8 @@ npm run tauri dev
 | `crates/podstudio-core` | Models, AAP and BLE codecs, shared state |
 | `crates/podstudio-linux` | BlueZ, L2CAP, PipeWire and MPRIS |
 | `crates/podstudio-windows` | WinRT Bluetooth, Core Audio and media controls |
-| `crates/podstudio-cli` | The `podstudio` command |
-| `apps/desktop` | The app (Tauri and React) |
+| `crates/podstudio-cli` | `podstudio`: the app on Linux, and its commands |
+| `apps/desktop` | Its window, and the whole app on Windows (Tauri and React) |
 | `panels` | The panels for each desktop |
 | `art` | 3D models and scripts behind the pictures |
 | `site` | The website |
@@ -323,7 +323,7 @@ LibrePods, and sharing with an iPhone on LibrePods and
 [airpods-linux](https://github.com/RSLLES/airpods-linux).
 
 How each direction sounds in Spatial Audio comes from
-[measurements of a KEMAR dummy head](crates/podstudio-linux/spatial/README.md) by Bill Gardner and
+[measurements of a KEMAR dummy head](crates/podstudio-linux/sound/README.md) by Bill Gardner and
 Keith Martin, MIT Media Lab, 1994.
 
 The pictures are renders of [our own 3D models](art/README.md), not product photos.

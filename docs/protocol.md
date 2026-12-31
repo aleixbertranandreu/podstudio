@@ -178,7 +178,7 @@ Turned by it, gravity falls on the head's second axis, so the angles are the hea
 earbud's, with nothing to calibrate. PodStudio measures them from where the head points when it's
 turned on. This part comes from one pair of AirPods Pro 3.
 
-[Spatial Audio](../crates/podstudio-linux/spatial/README.md) uses the same readings, with the
+[Spatial Audio](../crates/podstudio-linux/sound/README.md) uses the same readings, with the
 speed too: what leaves the computer takes some 0.2 seconds to sound, so it places the speakers
 where the head is about to be. Its front moves to wherever the head stays still for four seconds.
 The headphones only measure while something sounds.

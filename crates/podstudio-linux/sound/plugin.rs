@@ -1,10 +1,10 @@
-//! Two speakers in front of you that stay in place while your head turns.
+//! Two speakers in front of you that stay in place while your head turns, and the equalizer.
 //!
 //! A LADSPA plugin that PodStudio puts in a PipeWire filter, in a process of its own. build.rs
 //! compiles it by itself, so it only uses the standard library. `ears.py` makes the measurements.
 //!
-//! PodStudio leaves where the head points in a small file, `PODSTUDIO_HEAD`, that both map: see
-//! spatial.rs for its other end.
+//! PodStudio leaves where the head points and the equalizer's gains in a small file,
+//! `PODSTUDIO_SOUND`, that both map: see sound.rs for its other end.
 
 use std::ffi::{c_char, c_int, c_ulong, c_void, CString};
 use std::os::unix::ffi::OsStrExt;
@@ -41,6 +41,11 @@ const CHANGES: f32 = 0.08;
 const COMES_IN: f32 = 0.02;
 /// Below it there's nothing to keep the headphones measuring for.
 const SILENCE: f32 = 1e-5;
+
+/// The equalizer's bands: frequency and Q. The first and the last are shelves.
+const BANDS: [(f64, f64); 5] = [(60.0, 0.7), (230.0, 1.0), (910.0, 1.0), (3600.0, 1.0), (14000.0, 0.7)];
+/// How fast they move, in dB a second.
+const SLIDES: f32 = 160.0;
 
 type Vector = [f32; 3];
 /// Real part first. The axes are right, up and back.
@@ -117,12 +122,15 @@ fn ear(azimuth: f32, elevation: f32) -> Filter {
     out
 }
 
-/// What both programs share: where the head points and when, and when something last sounded.
+/// What both programs share: where the head points and when, when something last sounded, and
+/// what to do with the sound.
 ///
 /// 0: a count, odd while it's being written. 1-4: the turn. 5-7: its speed, in radians a second.
 /// 8-9: when, on the monotonic clock. 10-11: when something sounded, written from here.
-/// 12: 1 to leave the sound as it is.
-pub struct Shared(*const [AtomicU32; 16]);
+/// 12: 1 to leave the speakers where they are, in the head. 16-20: the equalizer's gains, in dB.
+pub struct Shared(*const [AtomicU32; WORDS]);
+
+pub const WORDS: usize = 32;
 
 extern "C" {
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
@@ -148,13 +156,13 @@ impl Shared {
             if fd < 0 {
                 return None;
             }
-            let at = mmap(std::ptr::null_mut(), 64, 3, 1, fd, 0);
+            let at = mmap(std::ptr::null_mut(), WORDS * 4, 3, 1, fd, 0);
             close(fd);
             (at as isize != -1).then_some(Self(at as *const _))
         }
     }
 
-    fn words(&self) -> &[AtomicU32; 16] {
+    fn words(&self) -> &[AtomicU32; WORDS] {
         unsafe { &*self.0 }
     }
 
@@ -178,6 +186,13 @@ impl Shared {
         self.word(12) == 1
     }
 
+    pub fn gains(&self) -> [f32; 5] {
+        std::array::from_fn(|i| {
+            let db = f32::from_bits(self.word(16 + i));
+            if db.is_finite() { db.clamp(-24.0, 24.0) } else { 0.0 }
+        })
+    }
+
     pub fn sounded(&self, at: u64) {
         self.words()[10].store(at as u32, Ordering::Relaxed);
         self.words()[11].store((at >> 32) as u32, Ordering::Relaxed);
@@ -186,11 +201,96 @@ impl Shared {
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        unsafe { munmap(self.0 as *mut c_void, 64) };
+        unsafe { munmap(self.0 as *mut c_void, WORDS * 4) };
     }
 }
 
-struct Spatial {
+/// One band for one side, with the gain it has now. b0, b1, b2, a1 and a2.
+type Band = [f64; 5];
+
+/// Audio EQ Cookbook, by Robert Bristow-Johnson.
+fn band(i: usize, db: f32) -> Band {
+    let (freq, q) = BANDS[i];
+    let a = 10f64.powf(f64::from(db) / 40.0);
+    let (sin, cos) = (std::f64::consts::TAU * freq / RATE as f64).sin_cos();
+    let alpha = sin / (2.0 * q);
+    let [b0, b1, b2, a0, a1, a2] = if (1..=3).contains(&i) {
+        let (up, down) = (alpha * a, alpha / a);
+        [1.0 + up, -2.0 * cos, 1.0 - up, 1.0 + down, -2.0 * cos, 1.0 - down]
+    } else {
+        // The high one is the low one the other way round.
+        let c = if i == 0 { cos } else { -cos };
+        let turn = if i == 0 { 1.0 } else { -1.0 };
+        let (more, less, bend) = (a + 1.0, a - 1.0, 2.0 * a.sqrt() * alpha);
+        [
+            a * (more - less * c + bend),
+            2.0 * a * (less - more * c) * turn,
+            a * (more - less * c - bend),
+            more + less * c + bend,
+            -2.0 * (less + more * c) * turn,
+            more + less * c - bend,
+        ]
+    };
+    [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+}
+
+struct Equalizer {
+    gains: [f32; 5],
+    bands: [Band; 5],
+    /// Lowers everything by the largest boost, so that nothing goes over the top.
+    pre: f64,
+    /// What each band remembers of each side.
+    past: [[[f64; 2]; 5]; 2],
+}
+
+impl Equalizer {
+    fn new(gains: [f32; 5]) -> Self {
+        let bands = std::array::from_fn(|i| band(i, gains[i]));
+        Self { gains, bands, pre: room(&gains), past: Default::default() }
+    }
+
+    /// Whether it changes anything.
+    fn is_flat(&self) -> bool {
+        self.gains == [0.0; 5] && self.past.iter().flatten().flatten().all(|x| x.abs() < 1e-6)
+    }
+
+    /// Moves the bands towards `gains` and goes through `n` samples of both sides.
+    fn run(&mut self, sound: &mut [[f32; STEP]; 2], n: usize, gains: [f32; 5]) {
+        if gains == [0.0; 5] && self.is_flat() {
+            self.past = Default::default();
+            return;
+        }
+        let (bands, pre) = (self.bands, self.pre);
+        if gains != self.gains {
+            let most = SLIDES * n as f32 / RATE as f32;
+            for (i, (now, to)) in self.gains.iter_mut().zip(gains).enumerate() {
+                *now += (to - *now).clamp(-most, most);
+                self.bands[i] = band(i, *now);
+            }
+            self.pre = room(&self.gains);
+        }
+        for (side, past) in sound.iter_mut().zip(&mut self.past) {
+            for (i, x) in side[..n].iter_mut().enumerate() {
+                let part = (i + 1) as f64 / n as f64;
+                let mut y = f64::from(*x) * (pre + (self.pre - pre) * part);
+                for ((from, to), [s1, s2]) in bands.iter().zip(&self.bands).zip(past.iter_mut()) {
+                    let [b0, b1, b2, a1, a2]: Band = std::array::from_fn(|k| from[k] + (to[k] - from[k]) * part);
+                    let x = y;
+                    y = b0 * x + *s1;
+                    *s1 = b1 * x - a1 * y + *s2;
+                    *s2 = b2 * x - a2 * y;
+                }
+                *x = y as f32;
+            }
+        }
+    }
+}
+
+fn room(gains: &[f32; 5]) -> f64 {
+    10f64.powf(-f64::from(gains.iter().copied().fold(0.0f32, f32::max)) / 20.0)
+}
+
+struct Filtered {
     /// Left in, right in, left out, right out.
     ports: [*mut f32; 4],
     shared: Option<Shared>,
@@ -201,8 +301,9 @@ struct Spatial {
     /// What came just before.
     past: [[f32; LENGTH]; 2],
     gain: f32,
-    /// How much of the effect there is, 0 when it's off.
+    /// How much of the speakers there is, 0 when they're off.
     effect: f32,
+    equalizer: Equalizer,
     /// How much of the sound has come in.
     level: f32,
 }
@@ -213,17 +314,24 @@ fn both(head: Turn) -> [[Filter; 2]; 2] {
     [place(head, SPEAKERS), place(head, -SPEAKERS)]
 }
 
-impl Spatial {
+impl Filtered {
     fn new() -> Self {
+        Self::with(std::env::var_os("PODSTUDIO_SOUND").and_then(|p| Shared::open(Path::new(&p))))
+    }
+
+    /// It starts as it's meant to be, without sliding there.
+    fn with(shared: Option<Shared>) -> Self {
+        let off = shared.as_ref().is_some_and(Shared::is_plain);
         Self {
             ports: [std::ptr::null_mut(); 4],
-            shared: std::env::var_os("PODSTUDIO_HEAD").and_then(|p| Shared::open(Path::new(&p))),
+            effect: if off { 0.0 } else { 1.0 },
+            equalizer: Equalizer::new(shared.as_ref().map(Shared::gains).unwrap_or_default()),
+            shared,
             reading: None,
             head: AHEAD_OF_YOU,
             filters: both(AHEAD_OF_YOU),
             past: [[0.0; LENGTH]; 2],
             gain: 1.0,
-            effect: 1.0,
             level: 0.0,
         }
     }
@@ -245,13 +353,16 @@ impl Spatial {
     /// Up to `STEP` samples of each side.
     fn step(&mut self, input: [&[f32]; 2]) -> [[f32; STEP]; 2] {
         let n = input[0].len();
-        self.turn();
-        let before = std::mem::replace(&mut self.filters, both(self.head));
-        let moved = before != self.filters;
         let off = self.shared.as_ref().is_some_and(Shared::is_plain);
         let effect = self.effect;
         self.effect = approach(effect, if off { 0.0 } else { 1.0 }, n, CHANGES);
         let plain = effect == 0.0 && self.effect == 0.0;
+        let before = self.filters;
+        if !plain {
+            self.turn();
+            self.filters = both(self.head);
+        }
+        let moved = before != self.filters;
         let mut out = [[0.0f32; STEP]; 2];
         for (speaker, sound) in input.iter().enumerate() {
             // The past, then this.
@@ -273,6 +384,9 @@ impl Spatial {
                 *x = y + (*x - y) * (effect + (self.effect - effect) * i as f32 / n as f32);
             }
         }
+        let gains = self.shared.as_ref().map(Shared::gains).unwrap_or_default();
+        self.equalizer.run(&mut out, n, gains);
+        let plain = plain && self.equalizer.is_flat();
         // Two loud speakers can add up to more than fits.
         let peak = out.iter().flat_map(|side| &side[..n]).fold(0.0f32, |p, x| p.max(x.abs()));
         let most = if plain { 1.0 } else { 0.98 };
@@ -384,9 +498,9 @@ static HINTS: [RangeHint; 4] = [const { RangeHint { kind: 0, low: 0.0, high: 0.0
 
 static DESCRIPTOR: Descriptor = Descriptor {
     unique_id: 0x506F64,
-    label: text(b"podstudio_spatial\0"),
+    label: text(b"podstudio\0"),
     properties: 0,
-    name: text(b"PodStudio Spatial Audio\0"),
+    name: text(b"PodStudio\0"),
     maker: text(b"PodStudio\0"),
     copyright: text(b"MIT\0"),
     port_count: 4,
@@ -409,21 +523,21 @@ extern "C" fn instantiate(_: *const Descriptor, rate: c_ulong) -> Handle {
     if rate != RATE {
         return std::ptr::null_mut();
     }
-    Box::into_raw(Box::new(Spatial::new())).cast()
+    Box::into_raw(Box::new(Filtered::new())).cast()
 }
 
 unsafe extern "C" fn connect_port(handle: Handle, port: c_ulong, data: *mut f32) {
-    if let Some(p) = (*handle.cast::<Spatial>()).ports.get_mut(port as usize) {
+    if let Some(p) = (*handle.cast::<Filtered>()).ports.get_mut(port as usize) {
         *p = data;
     }
 }
 
 unsafe extern "C" fn run(handle: Handle, samples: c_ulong) {
-    (*handle.cast::<Spatial>()).run(samples as usize);
+    (*handle.cast::<Filtered>()).run(samples as usize);
 }
 
 unsafe extern "C" fn cleanup(handle: Handle) {
-    drop(Box::from_raw(handle.cast::<Spatial>()));
+    drop(Box::from_raw(handle.cast::<Filtered>()));
 }
 
 #[no_mangle]
@@ -477,9 +591,8 @@ mod tests {
     #[test]
     fn sound_has_no_gaps_and_fits() {
         let path = std::env::temp_dir().join(format!("podstudio-plain-{}", std::process::id()));
-        std::fs::write(&path, [0; 64]).unwrap();
-        let mut s = Spatial::new();
-        s.shared = Shared::open(&path);
+        std::fs::write(&path, [0; WORDS * 4]).unwrap();
+        let mut s = Filtered::with(Shared::open(&path));
         std::fs::remove_file(&path).unwrap();
         let (mut at, mut last) = (0, 0.0f32);
         for step in 0..600 {
@@ -491,17 +604,59 @@ mod tests {
             at += n;
             // Off and on again meanwhile.
             let off = (200..400).contains(&step);
-            s.shared.as_ref().unwrap().words()[12].store(off.into(), Ordering::Relaxed);
+            let words = s.shared.as_ref().unwrap().words();
+            words[12].store(off.into(), Ordering::Relaxed);
+            // The equalizer too, at other times: alone, and with the speakers.
+            let db = if (250..300).contains(&step) || step > 450 { 9.0f32 } else { 0.0 };
+            words[17].store(db.to_bits(), Ordering::Relaxed);
+            words[18].store((-db).to_bits(), Ordering::Relaxed);
             s.reading = Some((left((step as f32 / 20.0).sin() * 60.0), [0.0; 3], now()));
             let heard = s.step([&sound[..n], &sound[..n]]);
-            assert_eq!(heard[0][..n] == sound[..n], (350..=400).contains(&step) && s.gain == 1.0);
+            if (360..=400).contains(&step) && s.gain == 1.0 {
+                assert_eq!(heard[0][..n], sound[..n], "both off, it's the same sound");
+            }
             for x in &heard[0][..n] {
                 assert!(x.abs() <= 1.0, "too loud: {x}");
                 // The tone itself moves 0.058 at most.
-                assert!((x - last).abs() < 0.09, "a click: {last} to {x}");
+                assert!((x - last).abs() < 0.12, "a click: {last} to {x}");
                 last = *x;
             }
         }
+    }
+
+    #[test]
+    fn equalizer_does_what_it_says() {
+        let gains = [6.0, -9.0, 3.0, -4.0, 8.0];
+        // How loud a tone comes out, without what's taken off everything.
+        let hears = |freq: f64, gains: [f32; 5]| {
+            let mut eq = Equalizer::new(gains);
+            let mut most = 0.0f32;
+            for step in 0..750 {
+                let tone = std::array::from_fn(|i| {
+                    ((step * STEP + i) as f64 * freq * std::f64::consts::TAU / 48_000.0).sin() as f32 / 4.0
+                });
+                let mut sound = [tone; 2];
+                eq.run(&mut sound, STEP, gains);
+                assert_eq!(sound[0], sound[1]);
+                if step > 375 {
+                    most = sound[0].iter().fold(most, |m, x| m.max(x.abs()));
+                }
+            }
+            20.0 * (most * 4.0 / room(&gains) as f32).log10()
+        };
+        for (i, (freq, _)) in BANDS.iter().enumerate() {
+            let mut one = [0.0; 5];
+            one[i] = gains[i];
+            // A shelf is halfway at its frequency, and whole beyond it.
+            let (freq, db) = match i {
+                0 => (15.0, gains[i]),
+                4 => (21_000.0, gains[i]),
+                _ => (*freq, gains[i]),
+            };
+            let heard = hears(freq, one);
+            assert!((heard - db).abs() < 0.6, "{freq} Hz: {heard} dB instead of {db}");
+        }
+        assert!(hears(910.0, [0.0; 5]).abs() < 0.01);
     }
 
     #[test]

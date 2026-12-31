@@ -174,6 +174,9 @@ pub struct AppConfig {
     pub connect_on_wear: bool,
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// The window asks GitHub for the latest version.
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
     /// "dark", "light", or "auto"
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -219,6 +222,7 @@ impl Default for AppConfig {
             ble_open_lid_popup: true,
             connect_on_wear: true,
             notifications: true,
+            check_updates: true,
             theme: default_theme(),
             low_battery_warn: 20,
             case_battery_cache: HashMap::new(),
@@ -748,6 +752,7 @@ pub enum DaemonCommand {
     SetAutoPause { enabled: bool },
     SetPauseOnMic { enabled: bool },
     SetNotifications { enabled: bool },
+    SetCheckUpdates { enabled: bool },
     SetAutoPopup { enabled: bool },
     SetBleOpenLidPopup { enabled: bool },
     SetConnectOnWear { enabled: bool },

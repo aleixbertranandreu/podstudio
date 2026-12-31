@@ -12,7 +12,7 @@
         "Id": "io.github.aleixbertranandreu.podstudio",
         "License": "MIT",
         "Name": "PodStudio",
-        "Version": "3.2.1",
+        "Version": "3.3.0",
         "Website": "https://github.com/aleixbertranandreu/podstudio"
     },
     "X-Plasma-API-Minimum-Version": "6.0",
