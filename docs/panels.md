@@ -1,6 +1,7 @@
 # PodStudio in your desktop's panel
 
-The battery and the noise control in the bar you already have, with your desktop's own look.
+The battery and the noise control in the bar you already have, with a picture of the
+headphones you connect and your desktop's own look.
 They come with PodStudio 3.1 and later; each one only has to be turned on once. PodStudio has
 to be running, and while a panel shows your headphones its tray icon steps aside.
 
@@ -110,7 +111,8 @@ PodStudio starts or stops:
   "level": 79,
   "low": false,
   "batteries": [
-    { "id": "left", "label": "Left", "level": 82, "charging": false, "low": false, "old": false }
+    { "id": "left", "label": "Left", "level": 82, "charging": false, "low": false, "old": false,
+      "picture": "/usr/share/podstudio/devices/airpods_pro-left.png" }
   ],
   "modes": [{ "id": "adaptive", "label": "Adaptive", "active": true }],
   "strength": { "label": "Adaptive level", "less": "Less noise", "more": "More noise", "value": 40 },
@@ -126,6 +128,7 @@ PodStudio starts or stops:
   (PodStudio isn't running; then only `name`, `detail`, the empty lists and `labels.open` come).
 - `shape`: `buds` or `headphones`.
 - `level`: the lowest earbud, or `null`. `old` marks a level that is the last one known.
+- `picture`: a square PNG of that part of these headphones, to put over its battery, or `null`.
 - `modes`, `switches` and `strength` only have what these headphones can do now: draw what
   comes. `strength` is `null` outside Adaptive.
 - `label`s and `detail` are ready to show, in the user's language.
@@ -133,7 +136,8 @@ PodStudio starts or stops:
 `version` goes up if something here changes its meaning. New fields may come without that.
 
 To ask for things: `podstudio anc`, `transparency`, `adaptive`, `off`, `cycle`, `connect`,
-`disconnect`, `toggle`, `strength 0-100` and `switch conversation|personalized_volume on|off`.
+`disconnect`, `toggle`, `strength 0-100` and
+`switch conversation|personalized_volume|spatial on|off`.
 They fail with a message if it didn't work.
 
 With Quickshell, [`panels/quickshell`](../panels/quickshell) has the state, the icons and the
@@ -144,12 +148,14 @@ property, with its change signal, and the methods `Act`, `Switch`, `SetStrength`
 `ToggleWindow`. A panel that shows the headphones calls `ShowPanel`, so that the tray icon
 hides, and `HidePanel` when it goes. If it closes without saying so, the icon comes back.
 
+The pictures come from the app's own renders, with `python3 art/panels.py`.
+
 Your heart rate is never in any of this.
 
 ## Working on them
 
 ```sh
 panels/build.sh                              # puts them together in panels/dist/share
-dbus-run-session -- panels/dev/fake.py low   # stands in for PodStudio: ready, low, max, away, none
-                                             # `low long` shows the longest words
+dbus-run-session -- panels/dev/fake.py low   # stands in for PodStudio: ready, low, max, beats,
+                                             # away, none. `low long` shows the longest words
 ```

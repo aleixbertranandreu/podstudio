@@ -1,14 +1,17 @@
 /* Only what Cinnamon has nothing for. Colours come from the theme. */
-.podstudio-menu { min-width: 21em; }
+.podstudio-menu { min-width: 23em; }
 .podstudio-box { spacing: 12px; }
 .podstudio-header { spacing: 0; }
-.podstudio-title { font-weight: bold; }
+.podstudio-title { font-weight: bold; font-size: 1.1em; }
 .podstudio-small { font-size: 0.85em; }
-.podstudio-battery { spacing: 4px; }
-.podstudio-value { font-weight: bold; padding-right: 4px; }
-.podstudio-level { height: 4px; min-width: 40px; }
+.podstudio-battery { spacing: 3px; }
+.podstudio-value { font-weight: bold; padding-right: 3px; }
+.podstudio-level { width: 44px; height: 4px; }
 .podstudio-low { color: #e66100; }
-.podstudio-mode { spacing: 4px; }
+.podstudio-modes { padding: 3px; border-radius: 11px; background-color: rgba(128, 128, 128, 0.16); }
+.podstudio-mode { spacing: 5px; }
 .podstudio-mode-button { padding: 8px 2px; border-radius: 8px; }
-.podstudio-mode-button:hover { background-color: rgba(128, 128, 128, 0.2); }
-.podstudio-mode-button:checked { background-color: rgba(128, 128, 128, 0.35); }
+.podstudio-mode-button:hover, .podstudio-mode-button:focus { background-color: rgba(128, 128, 128, 0.2); }
+.podstudio-mode-button:checked { background-color: rgba(128, 128, 128, 0.42); }
+.podstudio-button { padding: 7px 10px; border-radius: 8px; background-color: rgba(128, 128, 128, 0.2); }
+.podstudio-button:hover, .podstudio-button:focus { background-color: rgba(128, 128, 128, 0.34); }

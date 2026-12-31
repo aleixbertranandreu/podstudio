@@ -11,7 +11,7 @@ import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js'
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {Client} from './client.js';
-import {Contents, row} from './contents.js';
+import {Contents, DIM, row} from './contents.js';
 
 const isHere = panel => ['connecting', 'ready'].includes(panel?.status);
 
@@ -31,8 +31,9 @@ class PodStudioIndicator extends PanelMenu.Button {
         box.add_child(this._level);
         this.add_child(box);
 
-        this._title = new St.Label({style_class: 'podstudio-title'});
-        this._detail = new St.Label({style_class: 'podstudio-detail'});
+        const x_align = Clutter.ActorAlign.CENTER;
+        this._title = new St.Label({style_class: 'podstudio-title', x_align});
+        this._detail = new St.Label({style_class: 'podstudio-small', opacity: DIM, x_align});
         const [header, lines] = row(true);
         lines.add_style_class_name('podstudio-header');
         lines.add_child(this._title);
@@ -41,9 +42,21 @@ class PodStudioIndicator extends PanelMenu.Button {
 
         this._contents = new Contents(client, icon);
         this.menu.addMenuItem(this._contents.section);
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        this._disconnect = this.menu.addAction('', () => client.act('disconnect'));
-        this._open = this.menu.addAction('', () => client.toggleWindow());
+        const [actions, buttons] = row();
+        buttons.add_style_class_name('podstudio-actions');
+        buttons.layout_manager.homogeneous = true;
+        const button = onClick => {
+            const b = new St.Button({style_class: 'button', can_focus: true, x_expand: true});
+            b.connect('clicked', () => {
+                this.menu.close();
+                onClick();
+            });
+            buttons.add_child(b);
+            return b;
+        };
+        this._disconnect = button(() => client.act('disconnect'));
+        this._open = button(() => client.toggleWindow());
+        this.menu.addMenuItem(actions);
         this.connect('destroy', () => this._contents.stop());
         this.hide();
     }
@@ -75,8 +88,8 @@ class PodStudioIndicator extends PanelMenu.Button {
         this._title.text = panel.name;
         this._detail.text = panel.detail;
         this._contents.update(panel);
-        this._disconnect.label.text = panel.labels.disconnect;
-        this._open.label.text = panel.labels.open;
+        this._disconnect.label = panel.labels.disconnect;
+        this._open.label = panel.labels.open;
     }
 });
 

@@ -34,10 +34,11 @@ ColumnLayout {
     component Press: Rectangle {
         id: press
         property bool on: false
+        readonly property bool pointed: area.containsMouse
         signal clicked()
         activeFocusOnTab: true
         radius: card.corner
-        color: Qt.alpha(card.ink, on ? 0.16 : area.containsMouse || activeFocus ? 0.08 : 0)
+        color: Qt.alpha(card.ink, pointed || activeFocus ? 0.08 : 0)
         Accessible.role: Accessible.Button
         Accessible.onPressAction: clicked()
         Keys.onSpacePressed: clicked()
@@ -61,25 +62,20 @@ ColumnLayout {
         Words { id: words; anchors.centerIn: parent }
     }
 
-    RowLayout {
-        spacing: card.size * 0.8
-        PodStudioIcon {
-            name: card.panel?.shape ?? "buds"
-            color: card.ink
-            size: card.size * 2
+    ColumnLayout {
+        spacing: 1
+        Words {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            text: card.panel?.name ?? "PodStudio"
+            font.bold: true
+            font.pixelSize: Math.round(card.size * 1.1)
         }
-        ColumnLayout {
-            spacing: 0
-            Words {
-                Layout.fillWidth: true
-                text: card.panel?.name ?? "PodStudio"
-                font.bold: true
-            }
-            Small {
-                Layout.fillWidth: true
-                text: card.podstudio.error || (card.panel?.detail ?? "")
-                color: card.podstudio.error ? card.warning : card.ink
-            }
+        Small {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            text: card.podstudio.error || (card.panel?.detail ?? "")
+            color: card.podstudio.error ? card.warning : card.ink
         }
     }
 
@@ -94,13 +90,23 @@ ColumnLayout {
             model: card.panel?.batteries.length ?? 0
             ColumnLayout {
                 id: battery
+                Layout.fillWidth: true
                 required property int index
                 readonly property var info: card.panel?.batteries[index]
                 readonly property color ink: info?.low ? card.warning : card.ink
                 spacing: 3
                 opacity: info?.old ? 0.6 : 1
-                Small { text: battery.info?.label ?? "" }
+                Image {
+                    Layout.alignment: Qt.AlignHCenter
+                    readonly property int side: Math.round(card.size * (batteries.count === 1 ? 7.4 : 4.9))
+                    visible: status === Image.Ready
+                    source: battery.info?.picture ? `file://${battery.info.picture}` : ""
+                    Layout.preferredWidth: side
+                    Layout.preferredHeight: side
+                    mipmap: true
+                }
                 RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
                     spacing: 3
                     Words {
                         text: `${battery.info?.old ? "~" : ""}${battery.info?.level ?? 0}%`
@@ -114,10 +120,12 @@ ColumnLayout {
                         size: card.size
                     }
                 }
-                Item {
-                    Layout.fillWidth: true
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: Math.round(card.size * 3.4)
                     implicitHeight: 4
-                    Rectangle { anchors.fill: parent; radius: 2; color: Qt.alpha(battery.ink, 0.2) }
+                    radius: 2
+                    color: Qt.alpha(battery.ink, 0.2)
                     Rectangle {
                         width: Math.max(parent.width * (battery.info?.level ?? 0) / 100, 4)
                         height: 4
@@ -126,43 +134,63 @@ ColumnLayout {
                         Behavior on width { NumberAnimation { duration: card.speed; easing.type: Easing.OutCubic } }
                     }
                 }
+                Small {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: battery.info?.label ?? ""
+                }
             }
         }
     }
 
-    RowLayout {
+    Rectangle {
         visible: modes.count > 0
-        spacing: 2
-        uniformCellSizes: true
-        Repeater {
-            id: modes
-            model: card.panel?.modes.length ?? 0
-            Press {
-                id: mode
-                required property int index
-                readonly property var info: card.panel?.modes[index]
-                Layout.fillWidth: true
-                implicitHeight: face.implicitHeight + card.size
-                on: info?.active ?? false
-                Accessible.name: info?.label ?? ""
-                Accessible.role: Accessible.RadioButton
-                Accessible.checked: on
-                onClicked: card.podstudio.act(info.id)
-                ColumnLayout {
-                    id: face
-                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
-                    spacing: 4
-                    PodStudioIcon {
-                        Layout.alignment: Qt.AlignHCenter
-                        name: mode.info?.id ?? "off"
-                        color: mode.on ? card.accent : card.ink
-                        size: Math.round(card.size * 1.6)
-                    }
-                    Small {
-                        Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignHCenter
-                        text: mode.info?.label ?? ""
-                        font.pixelSize: Math.round(card.size * 0.78)
+        Layout.fillWidth: true
+        implicitHeight: parts.implicitHeight + 6
+        radius: card.corner > 0 ? card.corner + 3 : 0
+        color: Qt.alpha(card.ink, 0.07)
+        RowLayout {
+            id: parts
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 3 }
+            spacing: 2
+            uniformCellSizes: true
+            Repeater {
+                id: modes
+                model: card.panel?.modes.length ?? 0
+                Press {
+                    id: mode
+                    required property int index
+                    readonly property var info: card.panel?.modes[index]
+                    // Whichever stands out over the accent.
+                    readonly property color face: on ? (card.accent.hslLightness > 0.6 ? "#101014" : "white") : card.ink
+                    Layout.fillWidth: true
+                    implicitHeight: look.implicitHeight + card.size
+                    on: info?.active ?? false
+                    color: on ? card.accent : Qt.alpha(card.ink, pointed || activeFocus ? 0.1 : 0)
+                    border.width: on && activeFocus ? 2 : 0
+                    border.color: card.ink
+                    Accessible.name: info?.label ?? ""
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.checked: on
+                    onClicked: card.podstudio.act(info.id)
+                    ColumnLayout {
+                        id: look
+                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                        spacing: 4
+                        PodStudioIcon {
+                            Layout.alignment: Qt.AlignHCenter
+                            name: mode.info?.id ?? "off"
+                            color: mode.face
+                            size: Math.round(card.size * 1.6)
+                        }
+                        Small {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: mode.info?.label ?? ""
+                            color: mode.face
+                            opacity: mode.on ? 1 : 0.8
+                            font.pixelSize: Math.round(card.size * 0.78)
+                        }
                     }
                 }
             }

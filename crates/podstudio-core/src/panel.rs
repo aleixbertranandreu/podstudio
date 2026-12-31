@@ -10,6 +10,9 @@ use crate::state::{
     MODE_OFF, MODE_TRANSPARENCY,
 };
 use serde::Serialize;
+use std::env;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 pub const VERSION: u32 = 1;
 
@@ -52,6 +55,8 @@ pub struct Battery {
     pub low: bool,
     /// The last level known, not the one now.
     pub old: bool,
+    /// A square PNG of that part of these headphones, if the panels' files are installed.
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -148,13 +153,52 @@ impl Panel {
                 value: aap.auto_anc_strength.min(100),
             }),
             modes,
-            switches: if controls { switches(dev, aap, lang) } else { Vec::new() },
+            switches: switches(dev, snap, controls, lang),
             labels,
         }
     }
 }
 
+/// Which of our pictures shows them. The same choice as the app's DeviceArt.tsx.
+fn family(product_id: &str, one_piece: bool) -> &'static str {
+    let id = product_id.trim_start_matches("0x").trim_start_matches("0X");
+    match u16::from_str_radix(id, 16).unwrap_or(0) {
+        0x2002 | 0x200F => "airpods",
+        0x2013 | 0x2019 | 0x201B | 0x2036 | 0x2030 => "airpods_open",
+        0x200E | 0x2014 | 0x2024 | 0x2027 => "airpods_pro",
+        0x200A | 0x201F | 0x202D => "airpods_max",
+        0x2012 | 0x202F => "beats_fit",
+        0x2011 | 0x2016 | 0x2026 => "beats_buds",
+        0x200B | 0x2028 | 0x201D => "powerbeats_pro",
+        0x2003 | 0x2005 | 0x200D | 0x2010 => "beats_wired",
+        0x2009 | 0x2017 => "beats_studio",
+        0x2006 | 0x200C | 0x2025 => "beats_solo",
+        _ if one_piece => "beats_studio",
+        _ => "airpods_pro",
+    }
+}
+
+/// Where the panels' pictures are, among the system's data folders and next to the program.
+fn pictures() -> Option<&'static PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let set = |var: &str| env::var_os(var).filter(|v| !v.is_empty());
+        let own = set("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| set("HOME").map(|home| PathBuf::from(home).join(".local/share")));
+        let near = env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("share")));
+        let system = set("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        own.into_iter()
+            .chain(near)
+            .chain(env::split_paths(&system))
+            .map(|dir| dir.join("podstudio/devices"))
+            .find(|dir| dir.is_absolute() && dir.is_dir())
+    })
+    .as_ref()
+}
+
 fn batteries(dev: &BTDevice, aap: &AAPState, warn: u8, lang: Lang) -> Vec<Battery> {
+    let family = family(&dev.product_id, dev.capabilities.single_battery);
     let battery = |id, label, info: &BatteryInfo| {
         info.level.map(|level| Battery {
             id,
@@ -163,6 +207,10 @@ fn batteries(dev: &BTDevice, aap: &AAPState, warn: u8, lang: Lang) -> Vec<Batter
             charging: info.charging,
             low: level <= warn && !info.charging,
             old: info.cached,
+            picture: pictures()
+                .map(|dir| dir.join(format!("{family}-{id}.png")))
+                .filter(|path| path.is_file())
+                .and_then(|path| path.into_os_string().into_string().ok()),
         })
     };
     if dev.capabilities.single_battery {
@@ -198,8 +246,8 @@ fn modes(dev: &BTDevice, aap: &AAPState, lang: Lang) -> Vec<Mode> {
         .collect()
 }
 
-fn switches(dev: &BTDevice, aap: &AAPState, lang: Lang) -> Vec<Switch> {
-    let caps = &dev.capabilities;
+fn switches(dev: &BTDevice, snap: &StateSnapshot, controls: bool, lang: Lang) -> Vec<Switch> {
+    let (caps, aap) = (&dev.capabilities, &snap.aap);
     // Until the headphones say how it is, there's nothing to show.
     let switch = |id, has: bool, label, on: Option<bool>| {
         on.filter(|_| has).map(|on| Switch { id, label, on })
@@ -207,15 +255,22 @@ fn switches(dev: &BTDevice, aap: &AAPState, lang: Lang) -> Vec<Switch> {
     [
         switch(
             "conversation",
-            caps.has_conversation_awareness,
+            controls && caps.has_conversation_awareness,
             lang.conversation(),
             aap.conversation_detect,
         ),
         switch(
             "personalized_volume",
-            caps.has_adaptive_volume,
+            controls && caps.has_adaptive_volume,
             lang.personalized_volume(),
             aap.adaptive_volume,
+        ),
+        // Made here, for any headphones.
+        switch(
+            "spatial",
+            dev.connected && snap.features.equalizer,
+            lang.spatial(),
+            Some(snap.config.spatial.enabled),
         ),
     ]
     .into_iter()
@@ -241,6 +296,7 @@ pub fn switch(id: &str, enabled: bool) -> Option<DaemonCommand> {
     match id {
         "conversation" => Some(DaemonCommand::SetConversation { enabled }),
         "personalized_volume" => Some(DaemonCommand::SetAdaptiveVolume { enabled }),
+        "spatial" => Some(DaemonCommand::SetSpatial { enabled: Some(enabled), follow: None }),
         _ => None,
     }
 }
@@ -311,12 +367,28 @@ mod tests {
     }
 
     #[test]
+    fn every_model_has_its_picture() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../panels/devices");
+        for model in crate::models::APPLE_ECOSYSTEM_CATALOG.iter() {
+            let id = format!("0x{:04X}", model.product_id);
+            let dev = snapshot(&id).device.unwrap();
+            let one = dev.capabilities.single_battery;
+            let family = family(&id, one);
+            for part in if one { &["headphones"][..] } else { &["left", "right", "case"] } {
+                let path = format!("{dir}/{family}-{part}.png");
+                assert!(std::path::Path::new(&path).is_file(), "{id}: {path}");
+            }
+        }
+    }
+
+    #[test]
     fn everything_shown_can_be_asked_for() {
         let mut snap = snapshot("0x2027");
         snap.aap.adaptive_volume = Some(false);
+        snap.features.equalizer = true;
         let p = Panel::new(&snap, Lang::En);
         assert!(p.modes.iter().all(|m| action(m.id).is_some()));
-        assert_eq!(p.switches.len(), 2);
+        assert_eq!(p.switches.len(), 3);
         assert!(p.switches.iter().all(|s| switch(s.id, true).is_some()));
         assert!(action("rename_device").is_none());
     }

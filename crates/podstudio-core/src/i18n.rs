@@ -90,6 +90,9 @@ impl Lang {
     pub fn personalized_volume(self) -> &'static str {
         self.pick("Personalized volume", "Volumen personalizado", "Volum personalitzat")
     }
+    pub fn spatial(self) -> &'static str {
+        self.pick("Spatial Audio", "Audio espacial", "Àudio espacial")
+    }
     pub fn not_running(self) -> &'static str {
         self.pick("PodStudio isn't running", "PodStudio no está abierto", "PodStudio no està obert")
     }

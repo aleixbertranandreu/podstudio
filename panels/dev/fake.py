@@ -2,7 +2,7 @@
 """Stands in for PodStudio, to work on the panels without headphones: on the session bus and,
 for the `podstudio` command, on its socket.
 
-    fake.py [ready|low|max|away|none]
+    fake.py [ready|low|max|beats|away|none]
 
 Never next to the real one: use another session, as in `dbus-run-session`, with a
 XDG_RUNTIME_DIR of its own.
@@ -42,7 +42,7 @@ LONG = {
     "Cancellation": "Cancel·lació", "Open PodStudio": "Obrir PodStudio", "Connect": "Conectar",
     "Disconnect": "Desconectar", "Left": "Izquierdo", "Right": "Derecho", "Case": "Estuche",
     "Conversation awareness": "Detección de conversación",
-    "Personalized volume": "Volumen personalizado", "Less noise": "Menos ruido",
+    "Personalized volume": "Volumen personalizado", "Spatial Audio": "Audio espacial", "Less noise": "Menos ruido",
     "More noise": "Menys soroll", "My AirPods": "AirPods Pro de Maria del Carme i Joan-Antoni",
 }
 
@@ -55,15 +55,19 @@ def longer(value):
     return LONG.get(value, value) if isinstance(value, str) else value
 
 
-def battery(id, label, level, charging=False, old=False):
+PICTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "devices")
+
+
+def battery(id, label, level, charging=False, old=False, family="airpods_pro"):
     return {"id": id, "label": label, "level": level, "charging": charging,
-            "low": level <= 20 and not charging, "old": old}
+            "low": level <= 20 and not charging, "old": old,
+            "picture": None if "plain" in sys.argv[2:] else f"{PICTURES}/{family}-{id}.png"}
 
 
 class Fake:
     def __init__(self, scene):
         self.scene, self.mode, self.strength = scene, "adaptive", 40
-        self.switches = {"conversation": True, "personalized_volume": False}
+        self.switches = {"conversation": True, "personalized_volume": False, "spatial": True}
         self.bus, self.watching, self.conns = None, [], []
         self.here = scene not in ("away", "none")
 
@@ -75,27 +79,30 @@ class Fake:
             return {"version": 1, "status": "none", "name": "PodStudio", "model": "", "shape": "buds",
                     "detail": "No headphones yet", "level": None, "low": False, "batteries": [],
                     "modes": [], "strength": None, "switches": [], "labels": LABELS}
-        one = self.scene == "max"
+        one, beats = self.scene == "max", self.scene == "beats"
         if one:
-            batteries = [battery("headphones", "Battery", 88, True)]
+            batteries = [battery("headphones", "Battery", 88, True, family="airpods_max")]
         else:
             right = 12 if self.scene == "low" else 79
-            batteries = [battery("left", "Left", 82), battery("right", "Right", right),
-                         battery("case", "Case", 60, not self.here, self.here)]
+            family = "beats_fit" if beats else "airpods_pro"
+            batteries = [battery("left", "Left", 82, family=family), battery("right", "Right", right, family=family),
+                         battery("case", "Case", 60, not self.here, self.here, family)]
         modes = [{"id": id, "label": label, "active": id == self.mode}
-                 for id, label in MODES.items() if self.here and not (one and id == "adaptive")]
+                 for id, label in MODES.items() if self.here and not ((one or beats) and id == "adaptive")]
         level = min(b["level"] for b in batteries if b["id"] != "case") if self.here else None
-        names = {"conversation": "Conversation awareness", "personalized_volume": "Personalized volume"}
+        names = {"conversation": "Conversation awareness", "personalized_volume": "Personalized volume",
+                 "spatial": "Spatial Audio"}
         return {
             "version": 1, "status": "ready" if self.here else "away",
-            "name": "AirPods Max" if one else "My AirPods", "model": "AirPods Max" if one else "AirPods Pro 3",
+            "name": "AirPods Max" if one else "Beats Fit Pro" if beats else "My AirPods",
+            "model": "AirPods Max" if one else "Beats Fit Pro" if beats else "AirPods Pro 3",
             "shape": "headphones" if one else "buds",
             "detail": MODES[self.mode] if self.here else "Not connected",
             "level": level, "low": level is not None and level <= 20, "batteries": batteries, "modes": modes,
             "strength": {"label": "Adaptive level", "less": "Less noise", "more": "More noise",
                          "value": self.strength} if self.here and self.mode == "adaptive" and not one else None,
             "switches": [{"id": id, "label": names[id], "on": on} for id, on in self.switches.items()
-                         if self.here and not one],
+                         if self.here and (id == "spatial" or not (one or beats))],
             "labels": LABELS,
         }
 
@@ -143,6 +150,7 @@ class Fake:
             case "connect" | "disconnect": self.do("Act", action)
             case "set_conversation": self.do("Switch", "conversation", line["enabled"])
             case "set_adaptive_volume": self.do("Switch", "personalized_volume", line["enabled"])
+            case "set_spatial": self.do("Switch", "spatial", line["enabled"])
             case "set_adaptive_strength": self.do("SetStrength", line["value"])
             case "toggle_popover": self.do("ToggleWindow")
         out.write_all(b'{"ok": true}\n', None)
@@ -173,7 +181,7 @@ class Fake:
 
 
 fake = Fake(sys.argv[1] if len(sys.argv) > 1 else "ready")
-if fake.scene == "max":
+if fake.scene in ("max", "beats"):
     fake.mode = "anc"
 Gio.bus_own_name(Gio.BusType.SESSION, NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE, fake.register, None,
                  lambda *_: sys.exit("PodStudio is already running"))
