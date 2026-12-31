@@ -25,11 +25,13 @@ podstudio-linux = { path = "../../../crates/podstudio-linux" }
 
 [target.'cfg(windows)'.dependencies]
 podstudio-windows = { path = "../../../crates/podstudio-windows" }
-# Under another name so that Tauri doesn't make the Linux packages ask for a tray library.
-tauri-tray = { package = "tauri", version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 window-vibrancy = "0.5"
 
+[features]
+# Windows needs it, and tauri.windows.conf.json turns it on. If it were a dependency of Windows,
+# Tauri would also make the Linux packages ask for a tray library.
+tray = ["tauri/tray-icon"]
 
 # Built on its own, not as part of the root workspace.
 [workspace]

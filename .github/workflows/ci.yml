@@ -84,4 +84,4 @@ jobs:
         run: npm ci && npm run build
       - name: Compile Tauri v2 Rust desktop binary
         working-directory: apps/desktop/src-tauri
-        run: cargo check --all-targets
+        run: cargo check --all-targets ${{ runner.os == 'Windows' && '--features tray' || '' }}
