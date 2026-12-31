@@ -42,8 +42,8 @@ async function start() {
   const source = new AudioBufferSourceNode(ctx, { buffer, loop: true });
 
   // Call mode as it usually is: one channel, and nothing above 7 kHz.
-  player.wide = new GainNode(ctx, { gain: player.call ? 0 : 1 });
-  player.narrow = new GainNode(ctx, { gain: player.call ? 1 : 0 });
+  player.wide = new GainNode(ctx, { gain: 1 });
+  player.narrow = new GainNode(ctx, { gain: 0 });
   const mono = new GainNode(ctx, { channelCount: 1, channelCountMode: 'explicit' });
   const steep = [0, 1, 2, 3].map(() => new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 6800, Q: 0.7 }));
   const thin = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 160 });
@@ -56,8 +56,40 @@ async function start() {
   player.narrow.connect(player.scope);
   player.scope.connect(player.gap).connect(new DynamicsCompressorNode(ctx, { threshold: -8, ratio: 8 }))
     .connect(new GainNode(ctx, { gain: 0.8 })).connect(ctx.destination);
+  // Two speakers at 30 degrees, each in front of its side.
+  const sides = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+  player.space = new GainNode(ctx, { gain: 0 });
+  player.speakers = [0, 1].map((side) => {
+    const speaker = new PannerNode(ctx, { panningModel: 'HRTF' });
+    sides.connect(speaker, side).connect(player.space);
+    return speaker;
+  });
+  source.connect(sides);
+  // As loud and as bright as without it, for a fair comparison.
+  player.space.connect(new BiquadFilterNode(ctx, { type: 'highshelf', frequency: 1800, gain: 5 })).connect(player.scope);
+  aim(Number($('#turn').value));
+  route(0);
   player.began = ctx.currentTime;
   source.start();
+}
+
+/** Which way the music goes to your ears: as it is, as a call, or from two speakers. */
+function route(slow = 0.015) {
+  if (!player.space) return;
+  const space = $('#t4').classList.contains('open') && $('#space-on').checked;
+  const set = (node, value) => (slow ? node.gain.setTargetAtTime(value, player.ctx.currentTime, slow) : (node.gain.value = value));
+  set(player.space, space ? 0.5 : 0);
+  set(player.narrow, !space && player.call ? 1 : 0);
+  set(player.wide, !space && !player.call ? 1 : 0);
+}
+
+/** Turns the head: each speaker goes the other way around it. */
+function aim(turn) {
+  player.speakers?.forEach((speaker, i) => {
+    const a = ((i ? 30 : -30) - turn) * (Math.PI / 180);
+    speaker.positionX.setTargetAtTime(Math.sin(a), player.ctx.currentTime, 0.02);
+    speaker.positionZ.setTargetAtTime(-Math.cos(a), player.ctx.currentTime, 0.02);
+  });
 }
 
 const hint = $('.hint');
@@ -88,7 +120,7 @@ function wear(b, worn) {
 async function play(on) {
   player.wanted = on;
   if (on) for (const b of $$('.bud')) wear(b, true);
-  if (on) { street(false); $('#film')?.pause(); }
+  if (on) $('#film')?.pause();
   settle();
   if (on) { await start(); settle(); }
 }
@@ -114,9 +146,7 @@ for (const b of $$('.bud')) b.addEventListener('click', () => {
   settle();
 });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
-  if (player.wanted) play(false);
-  street(false);
+  if (document.hidden && player.wanted) play(false);
 });
 
 // ── The stripes: four tracks of tape, from the computer to the iPhone ──────
@@ -273,6 +303,7 @@ function openTrack(el, toggle) {
     $('.panel', t).inert = !open;
     $('h3 button', t).setAttribute('aria-expanded', open);
   }
+  route();
   if (!on) return;
   if (el.id === 't1') wire(player.host);
   if (el.id === 't2') measureHeart();
@@ -323,10 +354,7 @@ for (const r of $$('input[name=way]')) r.addEventListener('change', () => {
   player.call = $('#way-call').checked;
   $('#way-say').textContent = player.call ? 'One channel, nothing above 7 kHz' : 'Two channels, everything still there';
   drawBars(true);
-  if (!player.wide) return;
-  const t = player.ctx.currentTime;
-  player.wide.gain.setTargetAtTime(player.call ? 0 : 1, t, 0.015);
-  player.narrow.gain.setTargetAtTime(player.call ? 1 : 0, t, 0.015);
+  route();
 });
 const COUNT = 56;
 const levels = new Float32Array(COUNT).map((_, i) => 0.25 + 0.5 * Math.abs(Math.sin(i * 0.55) * Math.cos(i * 0.21)) * (1 - i / 90));
@@ -360,49 +388,44 @@ function drawBars(force) {
 (function loop() { requestAnimationFrame(loop); if ($('#t3').classList.contains('open')) drawBars(false); })();
 new ResizeObserver(() => drawBars(true)).observe($('#bars'));
 
-// ── The street, an ear at a time ───────────────────────────────────────────
-const ears = $$('.sides input');
-let road = null;
-function street(on) {
-  const b = $('#street');
-  if (on === (b.getAttribute('aria-pressed') === 'true')) return;
-  b.setAttribute('aria-pressed', on);
-  b.lastElementChild.textContent = on ? 'Pause' : 'Play the street';
-  if (!on) return road?.ctx.suspend();
-  if (player.wanted) play(false);
-  $('#film')?.pause();
-  if (road) return road.ctx.resume();
-  // Traffic: low noise that swells as each car goes by, a moment apart in each ear.
-  const ctx = new AudioContext();
-  const join = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
-  const gain = ears.map((el, ear) => {
-    const long = ctx.sampleRate * 11;
-    const buffer = new AudioBuffer({ length: long, sampleRate: ctx.sampleRate });
-    const data = buffer.getChannelData(0);
-    let low = 0;
-    let mid = 0;
-    for (let i = 0; i < long; i++) {
-      const t = i / long;
-      const white = Math.random() * 2 - 1;
-      low += 0.018 * (white - low);
-      mid += 0.16 * (white - mid);
-      const car = Math.exp(-(((t - 0.3 - ear * 0.06) / 0.09) ** 2)) + 0.7 * Math.exp(-(((t - 0.72 + ear * 0.06) / 0.07) ** 2));
-      data[i] = low * (1.4 + 3.2 * car) + mid * (0.05 + 0.3 * car);
-    }
-    const g = new GainNode(ctx, { gain: (el.value / 100) ** 2 });
-    const source = new AudioBufferSourceNode(ctx, { buffer, loop: true });
-    source.connect(g).connect(join, 0, ear);
-    source.start();
-    return g;
+// ── Spatial Audio: the speakers stay, the head turns ───────────────────────
+{
+  const slider = $('#turn');
+  const beams = $$('.beam');
+  let turn = 0, mine = false, from = null;
+  const show = (angle) => {
+    turn = clamp(angle, -80, 80);
+    slider.value = turn;
+    slider.style.setProperty('--v', (turn + 80) / 160);
+    $('#head').setAttribute('transform', `rotate(${turn} 300 236)`);
+    // Without it, the speakers are inside the headphones and go wherever you look.
+    $('#speakers').setAttribute('transform', `rotate(${$('#space-on').checked ? 0 : turn} 300 236)`);
+    aim(turn);
+  };
+  const take = (angle) => { mine = true; show(angle); };
+  slider.addEventListener('input', () => take(Number(slider.value)));
+  const scene = $('#scene');
+  scene.addEventListener('pointerdown', (e) => { from = { x: e.clientX, turn }; scene.setPointerCapture(e.pointerId); });
+  scene.addEventListener('pointermove', (e) => { if (from) take(from.turn + ((e.clientX - from.x) / scene.clientWidth) * 200); });
+  for (const end of ['pointerup', 'pointercancel']) scene.addEventListener(end, () => { from = null; });
+  for (const r of $$('input[name=space]')) r.addEventListener('change', () => {
+    $('#space-say').textContent = $('#space-on').checked ? 'The speakers stay where they are' : 'The speakers turn with you';
+    show(turn);
+    route();
   });
-  join.connect(new DynamicsCompressorNode(ctx, { threshold: -10, ratio: 8 })).connect(ctx.destination);
-  road = { ctx, gain };
+  // Until somebody takes hold of it, it looks around on its own while the music plays.
+  let looked = 0, last = 0;
+  (function loop(now = 0) {
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (!$('#t4').classList.contains('open')) return;
+    const live = Boolean(sounding());
+    if (live && !mine && !calm.matches) show(48 * Math.sin((looked += dt) * 0.9));
+    beams.forEach((b, i) => { b.style.strokeWidth = 14 + (live && !calm.matches ? 34 * loudness(i ? 2 : 0, songTime()) : 0); });
+  })();
+  show(0);
 }
-$('#street').addEventListener('click', (e) => street(e.currentTarget.getAttribute('aria-pressed') !== 'true'));
-for (const el of ears) el.addEventListener('input', () => {
-  el.parentElement.style.setProperty('--v', el.value / 100);
-  road?.gain[el.dataset.ear].gain.setTargetAtTime((el.value / 100) ** 2, road.ctx.currentTime, 0.03);
-});
 
 // ── The film plays silently when you reach it; with sound, it's the only one ─
 {
@@ -428,7 +451,6 @@ for (const el of ears) el.addEventListener('input', () => {
     film.focus({ preventScroll: true });
     film.scrollIntoView({ block: 'center' });
     if (player.wanted) play(false);
-    street(false);
   });
   new IntersectionObserver(([e]) => {
     if (calm.matches) return;
@@ -436,9 +458,7 @@ for (const el of ears) el.addEventListener('input', () => {
     else if (!e.isIntersecting && mine) film.pause();
   }, { threshold: 0.55 }).observe(film);
   film.addEventListener('volumechange', () => {
-    if (film.muted || film.paused) return;
-    if (player.wanted) play(false);
-    street(false);
+    if (!film.muted && !film.paused && player.wanted) play(false);
   });
 }
 

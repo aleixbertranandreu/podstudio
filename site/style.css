@@ -131,14 +131,21 @@ nav .star:hover{background:var(--red);text-decoration:none}
 .ways canvas{grid-column:1/-1;width:100%;height:clamp(170px,17vw,250px);margin-top:26px;color:#fff}
 .ways p{grid-column:1/-1;margin-top:12px;font-weight:640;font-size:16px}
 
-.sides{display:grid;grid-template-columns:1fr 1fr;gap:clamp(16px,2.4vw,40px)}
-.sides label{font-weight:740}
-.sides b{display:block;margin-bottom:14px;padding:clamp(16px,1.8vw,28px) 0;border-radius:6px;background:linear-gradient(0deg,var(--red) calc(var(--v)*100%),#ffffff1f 0)}
-.sides img{display:block;height:clamp(120px,14vw,220px);width:auto;margin:auto}
-.sides label+label img{scale:-1 1}
-.sides input{display:block;appearance:none;width:100%;height:40px;margin:0;background:linear-gradient(90deg,var(--yellow) calc(var(--v)*100%),#ffffff3d 0) center/100% 8px no-repeat;cursor:grab}
-.sides input::-webkit-slider-thumb{appearance:none;width:18px;height:36px;border-radius:4px;background:#fff;border:0}
-.sides input::-moz-range-thumb{width:18px;height:36px;border-radius:4px;background:#fff;border:0}
+.navy .ways input:checked+span{color:var(--navy)}
+#scene{display:block;width:100%;height:auto;max-height:330px;margin-top:20px;cursor:grab;touch-action:pan-y;user-select:none}
+#scene:active{cursor:grabbing}
+.beam{stroke:var(--red);stroke-width:14;stroke-linecap:round}
+#speakers g+g .beam{stroke:var(--yellow)}
+.box{fill:#fff;stroke:#fff;stroke-width:8;stroke-linejoin:round}
+.cone{fill:#8f97b8}
+.skull{fill:#8f97b8}
+.hair{fill:#5a6596}
+#head .bud{fill:none;stroke:#fff;stroke-width:14;stroke-linecap:round;stroke-linejoin:round}
+.turn{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:center;font-weight:740}
+.turn input{display:block;appearance:none;width:100%;height:40px;margin:0;background:linear-gradient(90deg,var(--yellow) calc(var(--v,.5)*100%),#ffffff3d 0) center/100% 8px no-repeat;cursor:grab}
+.turn input::-webkit-slider-thumb{appearance:none;width:18px;height:36px;border-radius:4px;background:#fff;border:0}
+.turn input::-moz-range-thumb{width:18px;height:36px;border-radius:4px;background:#fff;border:0}
+#space-say{margin-top:8px;font-weight:640;font-size:16px}
 
 /* Film */
 .film{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.1fr);gap:clamp(24px,4.4vw,80px);align-items:center}

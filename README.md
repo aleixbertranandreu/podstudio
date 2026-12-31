@@ -9,8 +9,8 @@
 
 # Your AirPods don't need a Mac.
 
-They jump between your Linux computer and your iPhone, show your heart rate live,<br>
-and keep your music in stereo while you talk.
+They jump between your Linux computer and your iPhone, play Spatial Audio that<br>
+follows your head, and show your heart rate live.
 
 **PodStudio** is a tiny Rust app that lives in your tray. Free, open source, no account, no telemetry.
 
@@ -27,6 +27,8 @@ curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
 <br>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/handover-dark.svg"><img src="docs/readme/handover-light.svg" width="100%" alt="Press play on the computer or the iPhone, and the headphones move to it in about half a second"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/spatial-dark.svg"><img src="docs/readme/spatial-light.svg" width="100%" alt="Seen from above, a head with earbuds turns while two speakers stay in place"></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/heart-dark.svg"><img src="docs/readme/heart-light.svg" width="49%" alt="The heart rate card, measuring live"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/tuned-dark.svg"><img src="docs/readme/tuned-light.svg" width="49%" alt="Transparency tuned separately for the left and the right ear"></picture>
@@ -83,6 +85,20 @@ go to whichever starts playing; a call is never interrupted. Headphones only do 
 Apple devices, so your computer introduces itself as one to everything it connects to over
 Bluetooth. PodStudio asks for your password to change that, and can undo it. You pair your
 headphones with the computer once more, and the iPhone keeps them.
+
+</details>
+
+<details><summary><b>How Spatial Audio works</b></summary>
+
+Turn it on in Settings, in your desktop's panel or with `podstudio switch spatial on`. Any
+sound that goes to your headphones then comes from two speakers in front of you, worked out
+with how a real head hears them. With AirPods Pro, AirPods Max and AirPods 3 or later, they
+also stay there when you turn your head; on any other headphones they stay in front of you.
+
+It's made from stereo, so there's no Dolby Atmos and nothing behind you. Bluetooth takes a
+fifth of a second to reach your ears, so PodStudio works out where your head is going; a very
+quick turn can still arrive a moment late. It adds 0.1 ms of its own and takes about 1% of
+one processor core. Following your head has only been tried on AirPods Pro 3 so far.
 
 </details>
 
