@@ -24,24 +24,37 @@ pub fn config_file() -> PathBuf {
     config_dir().join("config.json")
 }
 
+fn var(name: &str) -> Option<PathBuf> {
+    env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+fn cache_dir() -> PathBuf {
+    var("XDG_CACHE_HOME")
+        .or_else(|| var("HOME").map(|home| home.join(".cache")))
+        // Nowhere: it fails to be created, instead of ending up in /tmp, where others could
+        // have left one ready.
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"))
+}
+
 pub fn runtime_dir() -> PathBuf {
-    if let Ok(xdg) = env::var("XDG_RUNTIME_DIR") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("podstudio");
-        }
+    match var("XDG_RUNTIME_DIR") {
+        Some(dir) => dir.join("podstudio"),
+        None => cache_dir().join("podstudio/run"),
     }
-    PathBuf::from("/tmp/podstudio")
+}
+
+/// Creates it, and fails if others can write there.
+pub fn make_runtime_dir() -> io::Result<PathBuf> {
+    let dir = runtime_dir();
+    make_private(&dir)?;
+    Ok(dir)
 }
 
 /// Where to leave code that will run: never in a folder that others can write to.
 pub fn private_dir(name: &str) -> PathBuf {
-    let set = |var: &str| env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from);
-    set("XDG_RUNTIME_DIR")
+    var("XDG_RUNTIME_DIR")
         .filter(|dir| is_private(dir) && lets_run(dir))
-        .or_else(|| set("XDG_CACHE_HOME"))
-        .or_else(|| set("HOME").map(|home| home.join(".cache")))
-        // Nowhere: it fails to be created, instead of ending up in /tmp.
-        .unwrap_or_else(|| PathBuf::from("/nonexistent"))
+        .unwrap_or_else(cache_dir)
         .join("podstudio")
         .join(name)
 }

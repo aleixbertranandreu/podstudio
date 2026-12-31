@@ -27,8 +27,9 @@ impl LinuxPodStudioService {
             mpris::pause_players(&playing).await;
         }
 
-        let tmp_wav = config::runtime_dir().join("mic_test.wav");
-        let _ = fs::create_dir_all(config::runtime_dir());
+        let tmp_wav = config::make_runtime_dir()
+            .map_err(|_| Failure::MicFailed)?
+            .join("mic_test.wav");
         let events = self.events.clone();
         let _busy = self.audio_lock.lock().await;
         let source = {

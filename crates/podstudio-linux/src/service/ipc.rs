@@ -28,8 +28,10 @@ impl LinuxPodStudioService {
     }
 
     pub(super) async fn serve_ipc(self: Arc<Self>) {
-        let dir = config::runtime_dir();
-        let _ = fs::create_dir_all(&dir);
+        if let Err(e) = config::make_runtime_dir() {
+            eprintln!("No commands: {}: {e}", config::runtime_dir().display());
+            return;
+        }
         let sock_path = config::sock_file();
         let _ = fs::remove_file(&sock_path);
 

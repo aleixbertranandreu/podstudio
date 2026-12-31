@@ -308,8 +308,7 @@ impl Source {
     fn new(name: &str) -> io::Result<Self> {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let id = format!("{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
-        let dir = crate::config::runtime_dir();
-        std::fs::create_dir_all(&dir)?;
+        let dir = crate::config::make_runtime_dir()?;
         clean_up(&dir);
         let pipe_path = dir.join(format!("mic-{id}.pipe"));
         let config_path = dir.join(format!("mic-{id}.conf"));

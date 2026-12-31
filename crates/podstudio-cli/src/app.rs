@@ -38,7 +38,7 @@ pub fn run(icon: bool, open: bool) -> ExitCode {
 
 /// Held while running: two at once would fight over the headphones.
 fn lock() -> Option<File> {
-    let _ = std::fs::create_dir_all(config::runtime_dir());
+    let _ = config::make_runtime_dir();
     let path = config::runtime_dir().join("app.lock");
     let file = OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
     // One from before 3.3 holds nothing, but it answers.

@@ -510,8 +510,7 @@ impl LinuxPodStudioService {
             changed
         });
         self.publish_panel(&snap);
-        let dir = config::runtime_dir();
-        if fs::create_dir_all(&dir).is_ok() {
+        if config::make_runtime_dir().is_ok() {
             let mut state = json!(snap);
             hide_heart(&mut state);
             suit_old_command(&mut state);
