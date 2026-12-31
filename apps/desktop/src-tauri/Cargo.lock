@@ -2572,6 +2572,7 @@ dependencies = [
 name = "podstudio-desktop"
 version = "3.2.1"
 dependencies = [
+ "libc",
  "podstudio-core",
  "podstudio-linux",
  "podstudio-windows",

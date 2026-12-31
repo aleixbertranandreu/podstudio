@@ -17,7 +17,7 @@ pub mod bluez;
 #[cfg(target_os = "linux")]
 pub mod config;
 #[cfg(target_os = "linux")]
-pub mod eq;
+pub mod hyprland;
 #[cfg(target_os = "linux")]
 pub mod keys;
 #[cfg(target_os = "linux")]
@@ -33,7 +33,7 @@ pub mod returning;
 #[cfg(target_os = "linux")]
 pub mod service;
 #[cfg(target_os = "linux")]
-pub mod spatial;
+pub mod sound;
 #[cfg(target_os = "linux")]
 pub mod system_battery;
 
@@ -46,5 +46,16 @@ pub fn release_memory() {
     #[cfg(target_env = "gnu")]
     unsafe {
         libc::malloc_trim(0);
+    }
+}
+
+/// For a program that's always there: threads share the memory they free instead of each one
+/// keeping its own. Call it first.
+#[cfg(target_os = "linux")]
+pub fn keep_memory_small() {
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 128 * 1024);
     }
 }

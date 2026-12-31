@@ -3,7 +3,7 @@ name = "podstudio-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Sub-5ms CLI for Waybar JSON status, Hyprland keybinds, and headless PodStudio daemon"
+description = "PodStudio in the tray, and its commands for bars, shortcuts and scripts"
 
 [[bin]]
 name = "podstudio"
@@ -14,5 +14,7 @@ podstudio-core.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ksni = "0.3"
 podstudio-linux.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
+libc = "0.2"

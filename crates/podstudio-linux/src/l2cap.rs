@@ -10,7 +10,7 @@ use podstudio_core::aap::{
 };
 use crate::mic::StereoMic;
 use podstudio_core::heart::{self, Ready};
-use crate::spatial::Head;
+use crate::sound::Head;
 use podstudio_core::motion::Tracker;
 use podstudio_core::sharing::{Activity, Address, Turns};
 use podstudio_core::proximity::{self, ProximityKeys};

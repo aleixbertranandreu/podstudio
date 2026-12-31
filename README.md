@@ -323,7 +323,7 @@ LibrePods, and sharing with an iPhone on LibrePods and
 [airpods-linux](https://github.com/RSLLES/airpods-linux).
 
 How each direction sounds in Spatial Audio comes from
-[measurements of a KEMAR dummy head](crates/podstudio-linux/spatial/README.md) by Bill Gardner and
+[measurements of a KEMAR dummy head](crates/podstudio-linux/sound/README.md) by Bill Gardner and
 Keith Martin, MIT Media Lab, 1994.
 
 The pictures are renders of [our own 3D models](art/README.md), not product photos.

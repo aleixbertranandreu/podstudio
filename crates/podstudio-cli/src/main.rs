@@ -1,4 +1,12 @@
-//! `podstudio` — Sub-5ms CLI companion for Waybar, Hyprland/Sway keybinds, scripts, and headless daemon.
+//! `podstudio`: the app itself (`podstudio app`), and the commands for bars, shortcuts and
+//! scripts, which ask it for things.
+
+#[cfg(target_os = "linux")]
+mod app;
+#[cfg(target_os = "linux")]
+mod tray;
+#[cfg(target_os = "linux")]
+mod window;
 
 use podstudio_core::{
     listening_mode_name, panel, Lang, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
@@ -30,6 +38,12 @@ fn send_ipc(payload: &Value) -> Option<Value> {
 #[cfg(not(target_os = "linux"))]
 fn send_ipc(_payload: &Value) -> Option<Value> {
     None
+}
+
+/// Whether the app is there, even if it's busy.
+#[cfg(target_os = "linux")]
+fn is_running() -> bool {
+    std::os::unix::net::UnixStream::connect(podstudio_linux::config::sock_file()).is_ok()
 }
 
 #[cfg(target_os = "linux")]
@@ -146,9 +160,11 @@ fn print_waybar_status() {
     }
 }
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn print_help() {
     println!(
-        "PodStudio v2 CLI\n\n\
+        "PodStudio {VERSION}\n\n\
          Usage: podstudio <command>\n\n\
          Commands:\n  \
            status [--genmon]          What a bar shows: JSON for Waybar, or for Xfce's Generic Monitor\n  \
@@ -160,7 +176,8 @@ fn print_help() {
            connect | disconnect       Connect/disconnect active AirPods/Beats\n  \
            rename <name>              Write new name on-chip via AAP 0x1A\n  \
            popup                      Show the battery pop-up\n  \
-           daemon                     Run headless Linux D-Bus/L2CAP service"
+           app [--hidden]             Start PodStudio in the tray, and show its window\n  \
+           daemon                     The same without the tray icon"
     );
 }
 
@@ -181,19 +198,7 @@ fn main() -> ExitCode {
             if send_ipc(&json!({ "action": "toggle_popover" })).is_some() {
                 return ExitCode::SUCCESS;
             }
-            // Auto-launch the desktop app if it isn't running yet
-            let spawned = std::process::Command::new("podstudio-desktop")
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .is_ok();
-            if spawned {
-                ExitCode::SUCCESS
-            } else {
-                eprintln!("PodStudio desktop app is not running and podstudio-desktop was not found in PATH");
-                ExitCode::FAILURE
-            }
+            launch()
         }
         "watch" | "--watch" => watch(args.iter().any(|a| a == "--waybar")),
         "switch" => {
@@ -242,15 +247,11 @@ fn main() -> ExitCode {
             run(&json!({ "action": "rename_device", "name": name }))
         }
         #[cfg(target_os = "linux")]
-        "daemon" => {
-            let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-            rt.block_on(async {
-                let svc = podstudio_linux::LinuxPodStudioService::start(
-                    tokio::runtime::Handle::current(),
-                );
-                let _ = tokio::signal::ctrl_c().await;
-                svc.shutdown();
-            });
+        "app" => app::run(true, !args.iter().any(|a| a == "--hidden")),
+        #[cfg(target_os = "linux")]
+        "daemon" => app::run(false, false),
+        "version" | "--version" | "-V" => {
+            println!("podstudio {VERSION}");
             ExitCode::SUCCESS
         }
         _ => {
@@ -258,6 +259,35 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
     }
+}
+
+/// Starts the app, on its own: it stays when whoever asked is gone.
+#[cfg(target_os = "linux")]
+fn launch() -> ExitCode {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let started = env::current_exe().and_then(|me| {
+        Command::new(me)
+            .arg("app")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+    });
+    match started {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("PodStudio couldn't start: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn launch() -> ExitCode {
+    eprintln!("PodStudio isn't running");
+    ExitCode::FAILURE
 }
 
 fn usage(text: &str) -> ExitCode {

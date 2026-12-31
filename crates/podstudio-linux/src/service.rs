@@ -11,13 +11,12 @@ use crate::returning::{Left, Returning};
 use crate::audio;
 use crate::bluez::{self, BluezSignal, Scanner};
 use crate::config;
-use crate::eq::{self, Equalizer};
 use crate::keys::{self, Keyring};
 use crate::l2cap::{L2capAapClient, PacketLog};
 use crate::mic;
 use crate::mpris;
 use crate::panels;
-use crate::spatial::Spatial;
+use crate::sound::{self, Sound};
 use crate::system_battery;
 use podstudio_core::ble::OpenLidDetector;
 use podstudio_core::sharing::Activity;
@@ -60,6 +59,7 @@ pub enum PodStudioEvent {
     OpenLidPopup(BleProximityEvent),
     MicTest(MicTestProgress),
     TogglePopover,
+    OpenPopover,
     /// A desktop panel shows the headphones, so the tray icon would repeat it.
     PanelInUse(bool),
 }
@@ -397,8 +397,7 @@ pub struct LinuxPodStudioService {
     /// the client reports changes while its caller still holds the lock.
     aap: Mutex<L2capAapClient>,
     packet_log: PacketLog,
-    eq: Equalizer,
-    spatial: Spatial,
+    sound: Sound,
     mic_test_running: AtomicBool,
     /// Held while changing profile, output or microphone: two changes at once get mixed up.
     audio_lock: Arc<tokio::sync::Mutex<()>>,
@@ -598,8 +597,7 @@ impl LinuxPodStudioService {
                 PacketLog::default(),
             )),
             packet_log: PacketLog::default(),
-            eq: Equalizer::new(config::runtime_dir().join("eq.conf")),
-            spatial: Spatial::new(config::private_dir("spatial"), {
+            sound: Sound::new(config::private_dir("sound"), {
                 let weak = weak.clone();
                 move |on| {
                     if let Some(s) = weak.upgrade() {
@@ -840,7 +838,7 @@ impl LinuxPodStudioService {
         });
         *self.aap.lock().unwrap() =
             L2capAapClient::new(on_change, on_keys, self.packet_log.clone())
-                .with_head(self.spatial.head.clone());
+                .with_head(self.sound.head.clone());
     }
 
     pub fn shutdown(&self) {
@@ -901,7 +899,7 @@ impl LinuxPodStudioService {
                 connect: true,
                 microphone: true,
                 codec: true,
-                equalizer: eq::is_available(),
+                equalizer: sound::is_available(),
                 notifications: true,
                 beta: false,
             },
@@ -1288,7 +1286,7 @@ impl LinuxPodStudioService {
                 }
 
                 self.open_link(&dev, &au);
-                self.sync_filters().await;
+                self.sync_sound().await;
                 self.publish_state();
                 if want_notify {
                     let title = dev.display_name();
@@ -1335,7 +1333,7 @@ impl LinuxPodStudioService {
             };
             s.aap_state = AAPState::default();
         }
-        self.sync_filters().await;
+        self.sync_sound().await;
         self.publish_state();
     }
 
@@ -1388,7 +1386,7 @@ impl LinuxPodStudioService {
         self.open_link(&dev, &au);
         if changed {
             self.playing_changed.notify_one();
-            self.sync_filters().await;
+            self.sync_sound().await;
             self.publish_state();
         }
     }
@@ -1399,22 +1397,14 @@ impl LinuxPodStudioService {
         (!s.audio.in_mic_profile()).then(|| s.audio.sink_name.clone())
     }
 
-    /// Runs the equalizer on it.
-    async fn sync_eq(&self) -> bool {
+    /// Runs the equalizer and Spatial Audio on it.
+    async fn sync_sound(&self) -> bool {
         let sink = self.stereo_output();
-        let cfg = self.shared.lock().unwrap().cfg.eq.clone();
-        tokio::task::block_in_place(|| self.eq.apply(sink.as_deref(), &cfg))
-    }
-
-    async fn sync_spatial(&self) -> bool {
-        let sink = self.stereo_output();
-        let cfg = self.shared.lock().unwrap().cfg.spatial;
-        tokio::task::block_in_place(|| self.spatial.apply(sink.as_deref(), cfg))
-    }
-
-    async fn sync_filters(&self) {
-        self.sync_eq().await;
-        self.sync_spatial().await;
+        let (eq, spatial) = {
+            let s = self.shared.lock().unwrap();
+            (s.cfg.eq.clone(), s.cfg.spatial)
+        };
+        tokio::task::block_in_place(|| self.sound.apply(sink.as_deref(), &eq, spatial))
     }
 
     /// Changes the settings, saves them and reports the new state.
@@ -1703,22 +1693,22 @@ impl LinuxPodStudioService {
                 self.transparency(dev_opt, Some(config)).await
             }
             DaemonCommand::SetEq { config: eq } => {
-                if eq.enabled && !eq::is_available() {
+                if eq.enabled && !sound::is_available() {
                     return self.reply(Err(Failure::Unsupported));
                 }
                 self.update_config(|cfg| cfg.eq = eq);
-                let ok = self.sync_eq().await;
+                let ok = self.sync_sound().await;
                 self.reply(ok.then_some(()).ok_or(Failure::EqFailed))
             }
             DaemonCommand::SetSpatial { enabled, follow } => {
-                if enabled == Some(true) && !eq::is_available() {
+                if enabled == Some(true) && !sound::is_available() {
                     return self.reply(Err(Failure::Unsupported));
                 }
                 self.update_config(|cfg| {
                     cfg.spatial.enabled = enabled.unwrap_or(cfg.spatial.enabled);
                     cfg.spatial.follow = follow.unwrap_or(cfg.spatial.follow);
                 });
-                let ok = self.sync_spatial().await;
+                let ok = self.sync_sound().await;
                 self.reply(ok.then_some(()).ok_or(Failure::SpatialFailed))
             }
             DaemonCommand::SetPauseOnMic { enabled } => {
@@ -2012,7 +2002,10 @@ impl LinuxPodStudioService {
     /// Answers a line another program sent.
     async fn answer(self: &Arc<Self>, line: &str) -> Value {
         let mut out = if line.contains("\"toggle_popover\"") {
-            let _ = self.events.send(PodStudioEvent::TogglePopover);
+            self.toggle_window();
+            json!({ "ok": true })
+        } else if line.contains("\"open_popover\"") {
+            let _ = self.events.send(PodStudioEvent::OpenPopover);
             json!({ "ok": true })
         } else if line.contains("\"show_popup\"") {
             self.reply(self.show_popup())

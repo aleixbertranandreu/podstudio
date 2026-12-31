@@ -3,7 +3,10 @@
 use podstudio_core::AppConfig;
 use std::env;
 use std::fs;
+use std::ffi::CString;
 use std::io;
+use std::mem::MaybeUninit;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -34,7 +37,7 @@ pub fn runtime_dir() -> PathBuf {
 pub fn private_dir(name: &str) -> PathBuf {
     let set = |var: &str| env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from);
     set("XDG_RUNTIME_DIR")
-        .filter(|dir| is_private(dir))
+        .filter(|dir| is_private(dir) && lets_run(dir))
         .or_else(|| set("XDG_CACHE_HOME"))
         .or_else(|| set("HOME").map(|home| home.join(".cache")))
         // Nowhere: it fails to be created, instead of ending up in /tmp.
@@ -47,6 +50,16 @@ pub fn private_dir(name: &str) -> PathBuf {
 fn is_private(dir: &Path) -> bool {
     let ours = |m: fs::Metadata| m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0;
     fs::metadata(dir).is_ok_and(ours)
+}
+
+/// Some systems don't let anything run from there.
+fn lets_run(dir: &Path) -> bool {
+    let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else { return false };
+    let mut info = MaybeUninit::<libc::statvfs>::uninit();
+    unsafe {
+        libc::statvfs(path.as_ptr(), info.as_mut_ptr()) == 0
+            && info.assume_init().f_flag & libc::ST_NOEXEC == 0
+    }
 }
 
 /// Creates it for this user only, and makes sure that it is.

@@ -12,6 +12,10 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+/// Titles of the windows in `tauri.conf.json`, which is how Hyprland knows them.
+pub const WINDOW: &str = "PodStudio";
+pub const POPUP: &str = "PodStudio Proximity";
+
 fn socket() -> Option<PathBuf> {
     let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
     let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
