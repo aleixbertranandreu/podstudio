@@ -3,7 +3,9 @@
 use podstudio_core::AppConfig;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
 
 pub fn config_dir() -> PathBuf {
     if let Ok(xdg) = env::var("XDG_CONFIG_HOME") {
@@ -26,6 +28,29 @@ pub fn runtime_dir() -> PathBuf {
         }
     }
     PathBuf::from("/tmp/podstudio")
+}
+
+/// Where to leave code that will run: never in a folder that others can write to.
+pub fn private_dir(name: &str) -> PathBuf {
+    let set = |var: &str| env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from);
+    set("XDG_RUNTIME_DIR")
+        .or_else(|| set("XDG_CACHE_HOME"))
+        .or_else(|| set("HOME").map(|home| home.join(".cache")))
+        // Nowhere: it fails to be created, instead of ending up in /tmp.
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"))
+        .join("podstudio")
+        .join(name)
+}
+
+/// Creates it for this user only, and makes sure that it is.
+pub fn make_private(dir: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let there = fs::symlink_metadata(dir)?;
+    let ours = there.is_dir() && there.uid() == unsafe { libc::geteuid() };
+    if !ours || there.mode() & 0o022 != 0 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "others can write there"));
+    }
+    Ok(())
 }
 
 pub fn state_file() -> PathBuf {

@@ -5,6 +5,7 @@
 //! inside, and both share a small file: PodStudio writes where the head points, and the plugin,
 //! when something last sounded. The headphones only measure while something does.
 
+use crate::config::make_private;
 use crate::eq::{end, start_filter, FILTER_BASE};
 use podstudio_core::motion::{Speed, Turn};
 use podstudio_core::SpatialConfig;
@@ -155,7 +156,7 @@ pub struct Spatial {
 }
 
 impl Spatial {
-    /// `dir` is where its files go.
+    /// `dir` is where its files go, the plugin among them: one from `private_dir`.
     pub fn new(dir: PathBuf, follow: impl Fn(bool) + Send + 'static) -> Self {
         let head = Arc::new(Head::new(dir.join("head")));
         let (requests, rx) = mpsc::channel();
@@ -235,7 +236,7 @@ impl Worker {
     }
 
     fn start(&self, sink: &str) -> io::Result<Child> {
-        fs::create_dir_all(&self.dir)?;
+        make_private(&self.dir)?;
         let plugin = self.dir.join("spatial.so");
         unpack(&plugin)?;
         self.head.open()?;
@@ -263,7 +264,7 @@ mod tests {
 
     fn dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("podstudio-{name}-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        make_private(&dir).unwrap();
         dir
     }
 
@@ -291,6 +292,19 @@ mod tests {
         assert!(head.is_fresh() && head.is_sounding());
         head.write([1.0, 0.0, 0.0, 0.0], [0.0; 3]);
         assert!(head.is_sounding(), "each one keeps to its part");
+    }
+
+    #[test]
+    fn does_not_load_code_from_where_others_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let mine = dir("private");
+        assert!(make_private(&mine).is_ok());
+        let link = mine.join("link");
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&mine, &link).unwrap();
+        assert!(make_private(&link).is_err(), "someone's link");
+        fs::set_permissions(&mine, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(make_private(&mine).is_err());
     }
 
     /// Needs a running PipeWire and an output named `ps_test_sink`:

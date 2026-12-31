@@ -599,7 +599,7 @@ impl LinuxPodStudioService {
             )),
             packet_log: PacketLog::default(),
             eq: Equalizer::new(config::runtime_dir().join("eq.conf")),
-            spatial: Spatial::new(config::runtime_dir(), {
+            spatial: Spatial::new(config::private_dir("spatial"), {
                 let weak = weak.clone();
                 move |on| {
                     if let Some(s) = weak.upgrade() {
