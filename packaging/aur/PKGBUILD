@@ -1,29 +1,24 @@
 pkgname=podstudio-bin
-pkgver=3.2.1
+pkgver=3.3.0
 pkgrel=1
 pkgdesc="Noise control, battery, live heart rate and iPhone switching for AirPods and Beats"
 arch=('x86_64' 'aarch64')
 url="https://github.com/aleixbertranandreu/podstudio"
 license=('MIT')
-depends=('webkit2gtk-4.1' 'gtk3' 'libappindicator' 'bluez' 'pipewire' 'libpulse' 'wireplumber')
+depends=('webkit2gtk-4.1' 'gtk3' 'bluez' 'pipewire' 'libpulse' 'wireplumber')
 optdepends=('pipewire-pulse: audio controls when PulseAudio is not used'
             'libfdk-aac: AirPods microphone without leaving stereo')
 provides=('podstudio')
 conflicts=('podstudio')
 options=('!strip')
 source=("LICENSE-$pkgver::https://raw.githubusercontent.com/aleixbertranandreu/podstudio/v$pkgver/LICENSE")
-source_x86_64=("$pkgname-$pkgver-x86_64.deb::$url/releases/download/v$pkgver/PodStudio_${pkgver}_amd64.deb"
-               "$pkgname-cli-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/podstudio-cli-linux-x86_64.tar.gz")
-source_aarch64=("$pkgname-$pkgver-aarch64.deb::$url/releases/download/v$pkgver/PodStudio_${pkgver}_arm64.deb"
-                "$pkgname-cli-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/podstudio-cli-linux-aarch64.tar.gz")
+source_x86_64=("$pkgname-$pkgver-x86_64.deb::$url/releases/download/v$pkgver/PodStudio_${pkgver}_amd64.deb")
+source_aarch64=("$pkgname-$pkgver-aarch64.deb::$url/releases/download/v$pkgver/PodStudio_${pkgver}_arm64.deb")
 sha256sums=('f3fb4b3ad2e75deac2a616ca3cdfb08739213f868fcfb013e71f60e66e5f48a5')
-sha256sums_x86_64=('12eb68cd206982201a22e90fc9f7006df66a93b1c235cac8366655a54a85b83d'
-                   'f2dbef78f97f85254a784fb99da31e5642bb87290c09919d2f9ad2f042ef3044')
-sha256sums_aarch64=('c02880126267ac6dbfcbc8b3c50af86ad24fd60733de177a6cbcccac09056c33'
-                    'd777c75acbba9054ef77ae96d3110053dd030327f0a02f1da48e819a97b3a8c7')
+sha256sums_x86_64=('cde0cd15651eb5f1ee7db02a87219dd79862b324fc1b49fe3d74426ab5eca2da')
+sha256sums_aarch64=('f2135bb41108c267f52b6f2101a4c70321aed9f2746194193b68f50b43e9ffc0')
 
 package() {
   tar -xf data.tar.* -C "$pkgdir"
-  install -Dm755 podstudio "$pkgdir/usr/bin/podstudio"
   install -Dm644 "LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
