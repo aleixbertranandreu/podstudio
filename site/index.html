@@ -41,7 +41,7 @@
     <div class="pair"><button class="bud" type="button" data-side="left" aria-pressed="false" aria-label="Take the left earbud out"><img src="bud.webp" alt="" width="628" height="900"></button><button class="bud right" type="button" data-side="right" aria-pressed="false" aria-label="Take the right earbud out"><img src="bud.webp" alt="" width="628" height="900"></button></div>
     <div class="phone"><span>Your iPhone</span><button class="key" type="button" data-host="phone" aria-pressed="false" aria-label="Play on the iPhone"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l12.5-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button></div>
   </div>
-  <div class="label"><h2>Install</h2><div class="cmd" data-copy><code>curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh</code></div><p>8 MB, written in Rust. <br><a href="install.sh">Read the script</a> or <a href="#install">pick a package</a></p></div>
+  <div class="label"><h2>Install</h2><div class="cmd" data-copy><code>curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh</code></div><p>6 MB, written in Rust. <br><a href="install.sh">Read the script</a> or <a href="#install">pick a package</a></p></div>
 </header>
 
 <main>
@@ -105,7 +105,7 @@
       <div><dt>Ear detection</dt><dd>Take one out and the music waits</dd></div>
       <div><dt>Equalizer</dt><dd>Five bands that only touch your headphones</dd></div>
       <div><dt>Command line</dt><dd><code>podstudio cycle</code> for your keyboard, <code>podstudio status</code> for <a href="https://github.com/aleixbertranandreu/podstudio/blob/main/docs/hyprland.md">Waybar</a></dd></div>
-      <div><dt>Weight</dt><dd>8 MB to download, 0.35 s to open, 87 MB of memory in the tray</dd></div>
+      <div><dt>Weight</dt><dd>6 MB to download, half a second to open, 7 MB of memory in the tray</dd></div>
       <div><dt>Price</dt><dd>None. MIT licence, no account, no telemetry</dd></div>
     </dl>
     <p>Apple never documented how any of this works. <a href="https://github.com/aleixbertranandreu/podstudio/blob/main/docs/protocol.md">Read our notes on the protocol</a>, built on the work of <a href="https://github.com/librepods-org/librepods">LibrePods</a>, <a href="https://github.com/FPNDev/wpods">WPods</a> and <a href="https://github.com/DriftDeV/linpods">linpods</a>.</p>
@@ -123,15 +123,15 @@
   <div class="cmd" data-copy><code>curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh</code></div>
   <p>It finds your distribution, installs the right package and adds the <code>podstudio</code> command. Run it again to update. You need BlueZ and PipeWire, on a 64-bit PC or ARM, and your headphones already paired.</p>
   <div class="other">
-    <details><summary>Fedora</summary><div class="cmd" data-copy><code>sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.1/PodStudio-3.2.1-1.x86_64.rpm</code></div></details>
-    <details><summary>Debian and Ubuntu</summary><div class="cmd" data-copy><code>curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.1/PodStudio_3.2.1_amd64.deb
-sudo apt install ./PodStudio_3.2.1_amd64.deb</code></div></details>
+    <details><summary>Fedora</summary><div class="cmd" data-copy><code>sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v3.3.0/PodStudio-3.3.0-1.x86_64.rpm</code></div></details>
+    <details><summary>Debian and Ubuntu</summary><div class="cmd" data-copy><code>curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v3.3.0/PodStudio_3.3.0_amd64.deb
+sudo apt install ./PodStudio_3.3.0_amd64.deb</code></div></details>
     <details><summary>Arch</summary><div class="cmd" data-copy><code>git clone https://github.com/aleixbertranandreu/podstudio
 cd podstudio/packaging/aur
 makepkg -si</code></div></details>
-    <details><summary>Any other distribution</summary><div class="cmd" data-copy><code>curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.1/PodStudio_3.2.1_amd64.AppImage
-chmod +x PodStudio_3.2.1_amd64.AppImage
-./PodStudio_3.2.1_amd64.AppImage</code></div></details>
+    <details><summary>Any other distribution</summary><div class="cmd" data-copy><code>curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v3.3.0/PodStudio_3.3.0_amd64.AppImage
+chmod +x PodStudio_3.3.0_amd64.AppImage
+./PodStudio_3.3.0_amd64.AppImage</code></div></details>
     <details><summary>Windows 10 and 11, beta</summary><p>Battery, volume and auto-pause, without noise control. It isn't signed and hasn't been tried on a real PC yet. <a href="https://github.com/aleixbertranandreu/podstudio/releases/latest">Get the installer</a></p></details>
   </div>
 </section>

@@ -26,20 +26,25 @@ install_command() {
     tar -xzf "$TMP/cli.tar.gz" -C "$TMP" podstudio
 }
 
+# Packages bring the command since 3.3. Before, this script left it here, where it's found first.
+update_old_command() {
+    [ -e /usr/local/bin/podstudio ] || return 0
+    install_command
+    root install -Dm755 "$TMP/podstudio" /usr/local/bin/podstudio
+}
+
 debian() {
     fetch "$FILES/PodStudio_${VERSION}_$DEB_ARCH.deb" "$TMP/podstudio.deb"
-    install_command
     # apt reads the package as its own user.
     chmod 755 "$TMP"
     root apt-get update -q
     root apt-get install -y "$TMP/podstudio.deb"
-    root install -Dm755 "$TMP/podstudio" /usr/local/bin/podstudio
+    update_old_command
 }
 
 fedora() {
-    install_command
     root dnf install -y "$FILES/PodStudio-$VERSION-1.$ARCH.rpm"
-    root install -Dm755 "$TMP/podstudio" /usr/local/bin/podstudio
+    update_old_command
 }
 
 arch() {
@@ -67,7 +72,7 @@ appimage() {
 Type=Application
 Name=PodStudio
 Comment=Battery, noise control and equalizer for AirPods and Beats
-Exec="$bin/podstudio-desktop"
+Exec="$bin/podstudio" app
 Icon=audio-headphones
 Categories=AudioVideo;Audio;
 EOF
