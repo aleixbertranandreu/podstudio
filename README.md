@@ -187,14 +187,14 @@ curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
 **Fedora**
 
 ```sh
-sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.0/PodStudio-3.2.0-1.x86_64.rpm
+sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.1/PodStudio-3.2.1-1.x86_64.rpm
 ```
 
 **Debian and Ubuntu**
 
 ```sh
-curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.0/PodStudio_3.2.0_amd64.deb
-sudo apt install ./PodStudio_3.2.0_amd64.deb
+curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.1/PodStudio_3.2.1_amd64.deb
+sudo apt install ./PodStudio_3.2.1_amd64.deb
 ```
 
 **Arch**
@@ -243,7 +243,7 @@ The `podstudio` command controls the running app. The installer and the Arch
 package include it; with the other packages, add it with:
 
 ```sh
-curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.0/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
+curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.1/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
 ```
 
 ```sh
