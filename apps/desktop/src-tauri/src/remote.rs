@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -117,85 +116,18 @@ fn say(what: &Value) {
 
 /// Becomes `podstudio app`. This program carries a web engine, too much to stay in the tray.
 pub fn hand_over() -> ! {
-    let mut tried = None;
-    for (path, outside) in candidates() {
-        let mut app = Command::new(&path);
-        app.arg("app").args(std::env::args_os().skip(1));
-        if outside {
-            leave_appimage(&mut app);
-        }
-        // Only comes back if it couldn't.
-        tried = Some(format!("{}: {}", path.display(), app.exec()));
-    }
-    eprintln!("PodStudio needs its `podstudio` command, which comes with it. {}", tried.unwrap_or_default());
+    // It comes with this one, in the same folder.
+    let beside = std::env::current_exe().ok().map(|me| me.with_file_name("podstudio"));
+    let path = beside.filter(|p| p.exists()).unwrap_or_else(|| "podstudio".into());
+    // Only comes back if it couldn't.
+    let err = Command::new(&path).arg("app").args(std::env::args_os().skip(1)).exec();
+    eprintln!("PodStudio needs its `podstudio` command, which comes with it. {}: {err}", path.display());
     std::process::exit(1)
-}
-
-/// Where `podstudio` may be, and whether it's out of the AppImage this is running from.
-fn candidates() -> Vec<(PathBuf, bool)> {
-    let beside = |program: PathBuf| program.with_file_name("podstudio");
-    let mut found = Vec::new();
-    // Next to the AppImage it needs nothing from it, so it isn't kept mounted. An AppImage
-    // doesn't update what's next to it: only if it's from the same version.
-    if let Some(path) = std::env::var_os("APPIMAGE").map(|a| beside(a.into())) {
-        if is_this_version(&path) {
-            found.push((path, true));
-        }
-    }
-    if let Some(path) = std::env::current_exe().ok().map(beside).filter(|p| p.exists()) {
-        found.push((path, false));
-    }
-    found.push(("podstudio".into(), false));
-    found
-}
-
-fn is_this_version(path: &Path) -> bool {
-    let version = concat!("podstudio ", env!("CARGO_PKG_VERSION"));
-    Command::new(path)
-        .arg("version")
-        .output()
-        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim() == version)
-}
-
-/// Takes out of the environment what the AppImage put there for itself, and lets go of it.
-fn leave_appimage(app: &mut Command) {
-    let Some(mount) = std::env::var("APPDIR").ok().filter(|dir| !dir.is_empty()) else { return };
-    for (name, value) in std::env::vars_os() {
-        let Some(value) = value.to_str().filter(|v| v.contains(&mount)) else { continue };
-        match without(value, &mount) {
-            Some(rest) => app.env(name, rest),
-            None => app.env_remove(name),
-        };
-    }
-    for name in ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GDK_BACKEND"] {
-        app.env_remove(name);
-    }
-    unsafe {
-        app.pre_exec(|| {
-            // Its mount lasts while something it opened is open.
-            libc::close_range(3, libc::c_uint::MAX, 0);
-            Ok(())
-        });
-    }
-}
-
-/// A list of paths without the ones in `dir`. None if there are no others.
-fn without(paths: &str, dir: &str) -> Option<String> {
-    let rest: Vec<&str> = paths.split(':').filter(|p| !p.is_empty() && !p.contains(dir)).collect();
-    (!rest.is_empty()).then(|| rest.join(":"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn leaves_the_appimage_out_of_the_paths() {
-        let mount = "/tmp/.mount_PodStuAb";
-        let path = format!("{mount}/usr/bin:/usr/bin:/bin");
-        assert_eq!(without(&path, mount).as_deref(), Some("/usr/bin:/bin"));
-        assert_eq!(without(&format!("{mount}/usr/lib:"), mount), None);
-    }
 
     #[test]
     fn answers_reach_whoever_asked() {

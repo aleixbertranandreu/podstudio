@@ -3,7 +3,8 @@ import { ReactNode, useEffect, useRef, useState } from "react";
 import pkg from "../../package.json";
 import { Button, Group, IconButton, Row, Segmented, Slider, Switch, Tag, Value, cx } from "../components/ui";
 import { t } from "../lib/i18n";
-import { openProjectPage } from "../lib/system";
+import { TRANSPORT, buildReport } from "../lib/report";
+import { openDeviceForm, openProjectPage } from "../lib/system";
 import {
   CommandResult,
   EqPreset,
@@ -381,8 +382,22 @@ export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup 
             </Button>
           )}
         </Toggle>
+        <Toggle
+          label={t.checkUpdates}
+          detail={t.checkUpdatesDetail}
+          checked={config.check_updates}
+          onChange={(enabled) => dispatch({ action: "set_check_updates", enabled })}
+        />
       </Group>
       <Group>
+        {device && (
+          <Row
+            label={t.tellUs}
+            detail={t.tellUsDetail(device.model_name)}
+            onClick={() => openDeviceForm(snapshot)}
+            chevron
+          />
+        )}
         <Row label={t.advanced} detail={features.controls && t.advancedDetail} onClick={() => go("advanced")} chevron />
       </Group>
     </Page>
@@ -849,33 +864,6 @@ export function EqPage({ snapshot, notice, dispatch, back }: PageProps) {
 }
 
 /* ── Diagnostics ─────────────────────────────────────── */
-
-const TRANSPORT: Record<StateSnapshot["driver_status"], string> = {
-  native_linux_l2cap: "AAP / L2CAP 0x1001",
-  windows_ble_only: "Bluetooth LE",
-  unavailable: "—",
-};
-
-/** Handshake, battery, ears, settings, notifications, speech, features. */
-const REPORT_OPCODES = new Set(["01", "04", "06", "09", "0f", "4b", "4d"]);
-
-/** For bug reports. Leaves out the address, the serial number and names. */
-function buildReport({ aap, audio, device, driver_status, platform, packet_log }: StateSnapshot) {
-  const secret = [device?.mac, aap.serial, device?.name, aap.device_name].filter(Boolean) as string[];
-  // Other packets can carry the name, serial number or pairing keys.
-  const packets = packet_log.filter((line) => REPORT_OPCODES.has(line.split(" ")[5]));
-  const report = [
-    `PodStudio ${pkg.version} · ${platform} · ${TRANSPORT[driver_status]}`,
-    `Model: ${device?.model_name ?? "none"} (${device?.product_id ?? "—"})`,
-    `Firmware: ${aap.firmware || "—"}`,
-    `Connected: ${device?.connected ?? false} · controls: ${aap.aap_connected}`,
-    `Profile: ${audio.active_profile || "—"}`,
-    `Last error: ${aap.last_error || "none"}`,
-    "",
-    ...packets,
-  ].join("\n");
-  return secret.reduce((text, s) => text.split(s).join("[hidden]"), report);
-}
 
 export function DiagnosticsPage({ snapshot, notice, back }: PageProps) {
   const { aap, device, packet_log } = snapshot;

@@ -404,6 +404,7 @@ export function makeDemoSnapshot(
       ble_open_lid_popup: true,
       connect_on_wear: true,
       notifications: true,
+      check_updates: true,
       theme,
       low_battery_warn: 20,
       eq: {
@@ -495,6 +496,8 @@ function emptySnapshot(): StateSnapshot {
   const none = { level: null, status: 0, charging: false, available: false };
   return {
     ...demo,
+    // Asks nobody until it knows what the user chose.
+    config: { ...demo.config, check_updates: false },
     devices: [],
     device: null,
     active_mac: "",
@@ -770,6 +773,9 @@ export function usePodStudio() {
           break;
         case "set_notifications":
           next.config.notifications = Boolean(cmd.enabled);
+          break;
+        case "set_check_updates":
+          next.config.check_updates = Boolean(cmd.enabled);
           break;
         case "set_conversation":
           next.aap.conversation_detect = Boolean(cmd.enabled);

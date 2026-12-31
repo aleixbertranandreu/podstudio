@@ -1,9 +1,26 @@
 {
-  "build": { "beforeBundleCommand": "sh ../../panels/build.sh" },
+  "build": {
+    "beforeBundleCommand": "sh ../../panels/build.sh && cd ../.. && cargo build --release -p podstudio-cli --target-dir target"
+  },
   "bundle": {
     "linux": {
-      "deb": { "files": { "/usr/share": "../../../panels/dist/share" } },
-      "rpm": { "files": { "/usr/share": "../../../panels/dist/share" } }
+      "deb": {
+        "files": {
+          "/usr/share": "../../../panels/dist/share",
+          "/usr/bin/podstudio": "../../../target/release/podstudio"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/share": "../../../panels/dist/share",
+          "/usr/bin/podstudio": "../../../target/release/podstudio"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/bin/podstudio": "../../../target/release/podstudio"
+        }
+      }
     }
   }
 }

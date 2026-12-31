@@ -18,5 +18,5 @@ body:
     id: report
     attributes:
       label: Report
-      description: Settings → Diagnostics → Copy report.
+      description: Already here if you came from the app. If not, Settings → More → Advanced → Diagnostics → Copy report.
       render: text

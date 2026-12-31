@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronDown, Mic, MicOff, Settings, Volume1, Volume2, VolumeX } from "lucide-react";
+import { Check, ChevronDown, Mic, MicOff, Settings, Volume1, Volume2, VolumeX, X } from "lucide-react";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { artFamily } from "../components/DeviceArt";
 import { HeartCard } from "../components/HeartCard";
@@ -7,7 +7,9 @@ import { Hero } from "../components/Hero";
 import { ModeIcon } from "../components/ModeIcon";
 import { Button, IconButton, Segmented, Slider, Tag, cx, ease } from "../components/ui";
 import { t } from "../lib/i18n";
-import { openBluetoothSettings } from "../lib/system";
+import { askedHowItGoes, asksHowItGoes } from "../lib/report";
+import { openBluetoothSettings, openDeviceForm, openProjectPage } from "../lib/system";
+import { useUpdate } from "../lib/updates";
 import {
   BTDevice,
   CommandResult,
@@ -169,6 +171,54 @@ function LinkStatus({ failed, dispatch }: { failed: boolean; dispatch: Dispatch 
         </Button>
       )}
     </div>
+  );
+}
+
+/** Something to say that can wait: one at a time, below everything, until it's closed. */
+function News({ snapshot }: { snapshot: StateSnapshot }) {
+  const { device, config } = snapshot;
+  const update = useUpdate(config.check_updates);
+  const [asks, setAsks] = useState(false);
+  const due = asksHowItGoes(snapshot);
+  useEffect(() => setAsks(due), [due, device?.product_id]);
+
+  const done = () => {
+    if (device) askedHowItGoes(device);
+    setAsks(false);
+  };
+  const news = update.version
+    ? {
+        text: t.updateOut(update.version),
+        action: t.seeUpdate,
+        act: () => openProjectPage("latest"),
+        close: update.close,
+      }
+    : asks && device
+      ? {
+          text: t.howIsIt(device.model_name),
+          action: t.tell,
+          act: () => {
+            openDeviceForm(snapshot);
+            done();
+          },
+          close: done,
+        }
+      : null;
+
+  return (
+    <Reveal show={news !== null}>
+      {news && (
+        <div className="flex items-center gap-1 pl-1">
+          <span className="min-w-0 flex-1 text-small text-fg-2">{news.text}</span>
+          <Button variant="plain" size="sm" onClick={news.act}>
+            {news.action}
+          </Button>
+          <IconButton label={t.close} onClick={news.close} className="-mr-1.5">
+            <X size={14} />
+          </IconButton>
+        </div>
+      )}
+    </Reveal>
   );
 }
 
@@ -475,6 +525,8 @@ export function MainView({
       ) : (
         <ConnectPanel snapshot={snapshot} dispatch={dispatch} />
       )}
+
+      <News snapshot={snapshot} />
 
       <AnimatePresence>
         {notice && (

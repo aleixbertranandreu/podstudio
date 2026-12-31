@@ -274,6 +274,9 @@ impl WindowsPodStudioService {
             DaemonCommand::SetBleOpenLidPopup { enabled } => {
                 self.update_config(|cfg| cfg.ble_open_lid_popup = enabled)
             }
+            DaemonCommand::SetCheckUpdates { enabled } => {
+                self.update_config(|cfg| cfg.check_updates = enabled)
+            }
             _ => self.reply(Err(Failure::Unsupported)),
         }
     }

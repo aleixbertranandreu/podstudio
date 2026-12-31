@@ -280,17 +280,34 @@ fn refit_main_if_known(win: &WebviewWindow) {
 
 const REPO_URL: &str = "https://github.com/aleixbertranandreu/podstudio";
 
-/// Opens the project page, or its issue form when `page` is "issues".
+/// Opens the project page, its issue form ("issues") or the last version ("latest").
 #[tauri::command]
 fn open_project_page(app: AppHandle, page: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     let url = match page.as_str() {
         "issues" => format!("{REPO_URL}/issues/new/choose"),
+        "latest" => format!("{REPO_URL}/releases/latest"),
         _ => REPO_URL.to_string(),
     };
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+/// Opens the form about a model of headphones, filled in with what's known. The user reads it
+/// and sends it, or not.
+#[tauri::command]
+fn open_device_form(app: AppHandle, device: String, report: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let mut url = tauri::Url::parse(&format!("{REPO_URL}/issues/new")).map_err(|e| e.to_string())?;
+    // GitHub doesn't take very long ones.
+    let short = |text: &str| text.chars().take(1500).collect::<String>();
+    url.query_pairs_mut()
+        .append_pair("template", "device.yml")
+        .append_pair("title", &short(&device))
+        .append_pair("device", &short(&device))
+        .append_pair("report", &short(&report));
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Opens the system's Bluetooth settings. False when none was found.
@@ -589,6 +606,7 @@ pub fn run() {
             system_accent,
             fit_window,
             open_project_page,
+            open_device_form,
             open_bluetooth_settings
         ])
         .build(tauri::generate_context!())

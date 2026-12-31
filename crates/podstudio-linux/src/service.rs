@@ -1720,6 +1720,9 @@ impl LinuxPodStudioService {
             DaemonCommand::SetNotifications { enabled } => {
                 self.update_config(|cfg| cfg.notifications = enabled)
             }
+            DaemonCommand::SetCheckUpdates { enabled } => {
+                self.update_config(|cfg| cfg.check_updates = enabled)
+            }
             DaemonCommand::SetAutoPopup { enabled } => {
                 self.update_config(|cfg| cfg.auto_popup = enabled)
             }
