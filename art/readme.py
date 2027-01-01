@@ -250,7 +250,7 @@ def tuned(c):
 
 def light(c):
     """Opening the window from the tray, at the speed it really takes."""
-    T, w, h, took = 5, 1000, 330, .35
+    T, w, h, took = 5, 1000, 330, .45
     click = 30
     there = click + took / T * 100
     css = (keys("win", "opacity", [(0, 0), (there - .01, 0), (there, 1), (92, 1), (93, 0), (100, 0)]) + f".win{{animation:win {T}s linear infinite}}"
@@ -268,13 +268,13 @@ def light(c):
             f'<text class="b" x="674" y="102" font-size="15">AirPods Pro</text>{trio(809, 190, c, 92, .92)}'
             f'<rect x="672" y="244" width="274" height="38" rx="8" fill="{c["fill"]}"/><rect x="741" y="246" width="67" height="34" rx="7" fill="{c["thumb"]}"/>'
             + "".join(f'<g transform="translate({706 + k * 68.500 - 10:.1f} 253) scale(.84)" fill="{col}" color="{col}">{icon}</g>' for k, icon in enumerate(ICONS) for col in (c["accent"] if k == 1 else c["fg2"],)) + "</g>"
-            f'<g transform="translate({x0} 160)"><text class="b" x="0" y="0" font-size="30" letter-spacing="-.6">0.35 s</text><text class="s" x="0" y="24" font-size="13">to open, at real speed</text>'
+            f'<g transform="translate({x0} 160)"><text class="b" x="0" y="0" font-size="30" letter-spacing="-.6">0.45 s</text><text class="s" x="0" y="24" font-size="13">to open, at real speed</text>'
             f'<rect x="0" y="42" width="196" height="5" rx="2.500" fill="{c["fill"]}"/><rect class="run" x="0" y="42" width="196" height="5" rx="2.500" fill="{c["accent"]}"/></g>'
             f'<g class="cur"><path d="M915 50v17.500l4.300-3.900 2.900 6.600 3-1.300-2.900-6.500 5.700-.5Z" fill="#fff" stroke="#000" stroke-width="1.200" stroke-linejoin="round"/></g>'
             '<text class="h" x="36" y="124" style="font-size:32px">Rust inside.</text><text class="h" x="36" y="162" style="font-size:32px">You won’t notice it.</text>'
-            '<text class="p" x="36" y="198" style="font-size:15px">An 8 MB download, 87 MB of memory in the</text><text class="p" x="36" y="220" style="font-size:15px">tray, and no window until you want one.</text>')
+            '<text class="p" x="36" y="198" style="font-size:15px">A 6 MB download, 7 MB of memory in the</text><text class="p" x="36" y="220" style="font-size:15px">tray, and no window until you want one.</text>')
     css += ".o{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}"
-    return svg("light", w, h, body, css, "The window opens 0.35 seconds after clicking the tray icon", c)
+    return svg("light", w, h, body, css, "The window opens 0.45 seconds after clicking the tray icon", c)
 
 
 def heart(c):

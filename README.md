@@ -43,7 +43,7 @@ curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/equalizer-dark.svg"><img src="docs/readme/equalizer-light.svg" width="49%" alt="A five-band equalizer moving between presets"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/terminal-dark.svg"><img src="docs/readme/terminal-light.svg" width="49%" alt="podstudio anc, podstudio transparency, podstudio toggle"></picture>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/light-dark.svg"><img src="docs/readme/light-light.svg" width="100%" alt="The window opens 0.35 seconds after clicking the tray icon. An 8 MB download, 87 MB of memory in the tray."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/light-dark.svg"><img src="docs/readme/light-light.svg" width="100%" alt="The window opens 0.45 seconds after clicking the tray icon. A 6 MB download, 7 MB of memory in the tray."></picture>
 
 <br>
 
@@ -110,6 +110,17 @@ for them. It isn't a medical device.
 
 </details>
 
+<details><summary><b>What it sends over the internet</b></summary>
+
+One question a day to GitHub, when you open the window: which version is the latest. If yours is
+older, a line in the window says so. You can turn it off in Settings, under More settings.
+
+"Tell us how it goes", in the same place, opens a form on GitHub with your model and a technical
+report already written, without your name, addresses or serial numbers. You read it there, and
+nothing is sent until you press the button.
+
+</details>
+
 <details><summary><b>How the microphone stays in stereo</b></summary>
 
 Over Bluetooth, using a headset's microphone normally drops
@@ -131,9 +142,12 @@ mode. So far it's only been tried on AirPods Pro 3.
 
 <details><summary><b>How light it is, measured</b></summary>
 
-Measured on a Fedora laptop: 87 MB of memory in the tray after you log
-in, about 170 MB once you've opened the window and closed it, and 0.5% of one processor core
-with the headphones connected. The window only exists while you use it.
+Measured on a Fedora laptop, waiting for the headphones: 7 MB of memory in the tray and 0.2% of one
+processor core. The equalizer and Spatial Audio share one filter, which adds about 4 MB while it's on.
+
+The window is another program, with a web engine inside. It takes about 90 MB while it's open, and
+half a minute after you close it, it's gone. Opening it takes 0.45 seconds, or a full second
+the first time.
 
 </details>
 
@@ -187,14 +201,14 @@ curl -fsSL https://aleixbertranandreu.github.io/podstudio/install.sh | sh
 **Fedora**
 
 ```sh
-sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.1/PodStudio-3.2.1-1.x86_64.rpm
+sudo dnf install https://github.com/aleixbertranandreu/podstudio/releases/download/v3.3.0/PodStudio-3.3.0-1.x86_64.rpm
 ```
 
 **Debian and Ubuntu**
 
 ```sh
-curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.1/PodStudio_3.2.1_amd64.deb
-sudo apt install ./PodStudio_3.2.1_amd64.deb
+curl -LO https://github.com/aleixbertranandreu/podstudio/releases/download/v3.3.0/PodStudio_3.3.0_amd64.deb
+sudo apt install ./PodStudio_3.3.0_amd64.deb
 ```
 
 **Arch**
@@ -239,11 +253,11 @@ one of Bluetooth devices show yours. With two earbuds, it's the lower one.
 
 ### Hyprland and scripts
 
-The `podstudio` command controls the running app. The installer and the Arch
-package include it; with the other packages, add it with:
+The `podstudio` command controls the running app, and comes with every package. If you downloaded
+the `.AppImage` yourself, add it with:
 
 ```sh
-curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v3.2.1/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
+curl -L https://github.com/aleixbertranandreu/podstudio/releases/download/v3.3.0/podstudio-cli-linux-x86_64.tar.gz | sudo tar xz -C /usr/local/bin podstudio
 ```
 
 ```sh
