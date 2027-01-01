@@ -19,7 +19,7 @@ pub fn accent_color() -> Option<[u8; 3]> {
 /// True when Windows apps are using dark mode (`AppsUseLightTheme == 0`).
 #[cfg(windows)]
 pub fn is_dark_theme() -> bool {
-    read_personalize_dword("AppsUseLightTheme").is_none_or(|v| v == 0)
+    read_personalize_dword("AppsUseLightTheme") == Some(0)
 }
 
 #[cfg(not(windows))]

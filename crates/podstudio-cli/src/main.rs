@@ -272,6 +272,11 @@ fn main() -> ExitCode {
         "app" => app_win::run(true, !args.iter().any(|a| a == "--hidden")),
         #[cfg(windows)]
         "daemon" => app_win::run(false, false),
+        // The app starts it as administrator.
+        #[cfg(windows)]
+        "setup" if podstudio_windows::setup::run(&args[1..]) => ExitCode::SUCCESS,
+        #[cfg(windows)]
+        "setup" => ExitCode::FAILURE,
         "version" | "--version" | "-V" => {
             println!("podstudio {VERSION}");
             ExitCode::SUCCESS

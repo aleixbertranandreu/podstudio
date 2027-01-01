@@ -12,6 +12,7 @@ pub mod motion;
 pub mod opentrack;
 pub mod panel;
 pub mod proximity;
+pub mod returning;
 pub mod sharing;
 pub mod state;
 pub mod transparency;

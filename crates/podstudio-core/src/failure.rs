@@ -23,6 +23,8 @@ pub enum Failure {
     PairingFailed,
     /// The headphones didn't show or take their Transparency settings.
     TransparencyFailed,
+    /// Windows refused, or the user said no when it asked for permission.
+    SystemFailed,
     Unsupported,
 }
 
@@ -42,6 +44,7 @@ impl Failure {
             Self::SharingFailed => "sharing_failed",
             Self::PairingFailed => "pairing_failed",
             Self::TransparencyFailed => "transparency_failed",
+            Self::SystemFailed => "system_failed",
             Self::Unsupported => "unsupported",
         }
     }
@@ -61,6 +64,7 @@ impl Failure {
             Self::PairingFailed => "The headphones didn't show up ready to pair",
             Self::TransparencyFailed => "The headphones didn't answer about Transparency",
             Self::LowEnergyFailed => "Bluetooth LE wasn't turned on",
+            Self::SystemFailed => "Windows didn't accept the change",
             Self::Unsupported => "Not available on this system",
         }
     }

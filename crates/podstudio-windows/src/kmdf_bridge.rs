@@ -10,9 +10,6 @@
 
 use podstudio_core::AAP_PSM;
 
-/// Legacy fallback Win32 symbolic link.
-pub const PODSTUDIO_DEVICE_LINK: &str = r"\\.\PodStudioAAP";
-
 /// Device interface GUID (`{8F4B9A21-7C3E-4D1F-A82E-51C0D94A1001}`).
 pub const PODSTUDIO_INTERFACE_GUID: &str = "{8F4B9A21-7C3E-4D1F-A82E-51C0D94A1001}";
 
@@ -123,7 +120,8 @@ pub fn enumerate_device_interfaces() -> Vec<String> {
                 continue;
             }
 
-            let mut buf = vec![0u8; required as usize];
+            // Aligned for the structure at its start, which a Vec<u8> isn't.
+            let mut buf = vec![0u64; (required as usize).div_ceil(8)];
             let detail = buf.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
             (*detail).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
             if SetupDiGetDeviceInterfaceDetailW(
@@ -159,61 +157,16 @@ pub fn enumerate_device_interfaces() -> Vec<String> {
     Vec::new()
 }
 
-/// Selects the best matching KMDF device interface path for `mac` (or the first available one).
-#[cfg(windows)]
+/// The driver's interface for the headphones with this address. Their path has it in it.
 pub fn find_device_path_for_mac(mac: &str) -> Option<String> {
-    let paths = enumerate_device_interfaces();
-    let mac_hex: String = mac
-        .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .collect::<String>()
-        .to_ascii_lowercase();
-    if mac_hex.len() == 12 {
-        if let Some(exact) = paths
-            .iter()
-            .find(|p| p.to_ascii_lowercase().contains(&mac_hex))
-        {
-            return Some(exact.clone());
-        }
-    }
-    paths.into_iter().next()
+    enumerate_device_interfaces()
+        .into_iter()
+        .find(|path| crate::audio::matches_mac_in_string(path, mac))
 }
 
-/// Check if the PodStudio KMDF L2CAP driver is installed and has an active device interface.
-#[cfg(windows)]
-pub fn is_kmdf_driver_present() -> bool {
-    if !enumerate_device_interfaces().is_empty() {
-        return true;
-    }
-    use windows::core::HSTRING;
-    use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-    };
-
-    let path = HSTRING::from(PODSTUDIO_DEVICE_LINK);
-    unsafe {
-        match CreateFileW(
-            &path,
-            0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            None,
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            None,
-        ) {
-            Ok(h) if h != INVALID_HANDLE_VALUE => {
-                let _ = CloseHandle(h);
-                true
-            }
-            _ => false,
-        }
-    }
-}
-
-#[cfg(not(windows))]
-pub fn is_kmdf_driver_present() -> bool {
-    false
+/// Whether the driver is running for these headphones.
+pub fn is_driver_on(mac: &str) -> bool {
+    find_device_path_for_mac(mac).is_some()
 }
 
 /// Overlapped user-mode handle to a single L2CAP channel through `PodStudioAAP.sys`.
@@ -240,7 +193,7 @@ impl KmdfL2capChannel {
         };
 
         let target = find_device_path_for_mac(mac)
-            .unwrap_or_else(|| PODSTUDIO_DEVICE_LINK.to_string());
+            .ok_or("The PodStudio driver isn't running for these headphones")?;
         let path = HSTRING::from(target);
         let handle = unsafe {
             CreateFileW(
@@ -252,17 +205,13 @@ impl KmdfL2capChannel {
                 FILE_FLAG_OVERLAPPED,
                 None,
             )
-            .map_err(|e| format!("Failed to open PodStudio KMDF driver: {e}"))?
+            .map_err(|e| format!("Couldn't open the PodStudio driver: {e}"))?
         };
         Ok(Self { handle })
     }
 
-    pub fn open() -> Result<Self, String> {
-        Self::open_for_mac("")
-    }
-
-    /// Executes an overlapped `DeviceIoControl` with an optional wait timeout (ms).
-    /// Returns `Ok(bytes_transferred)` or `Err(TimedOut / error string)`.
+    /// Runs an IOCTL, and gives up after `timeout_ms`. It only returns once Windows is done
+    /// with the buffers.
     fn ioctl_overlapped(
         &self,
         code: u32,
@@ -270,9 +219,9 @@ impl KmdfL2capChannel {
         out_buf: Option<&mut [u8]>,
         timeout_ms: u32,
     ) -> Result<usize, IoctlError> {
+        use windows::core::HRESULT;
         use windows::Win32::Foundation::{
-            CloseHandle, GetLastError, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, WAIT_OBJECT_0,
-            WAIT_TIMEOUT,
+            CloseHandle, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, WAIT_OBJECT_0,
         };
         use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
         use windows::Win32::System::IO::{
@@ -286,7 +235,6 @@ impl KmdfL2capChannel {
                 hEvent: event,
                 ..Default::default()
             };
-            let mut bytes = 0u32;
             let (in_ptr, in_len) = match in_buf {
                 Some(b) => (Some(b.as_ptr().cast()), b.len() as u32),
                 None => (None, 0),
@@ -295,52 +243,38 @@ impl KmdfL2capChannel {
                 Some(b) => (Some(b.as_mut_ptr().cast()), b.len() as u32),
                 None => (None, 0),
             };
-
-            let res = DeviceIoControl(
-                self.handle,
-                code,
-                in_ptr,
-                in_len,
-                out_ptr,
-                out_len,
-                Some(&mut bytes),
-                Some(&mut ov),
+            let started = DeviceIoControl(
+                self.handle, code, in_ptr, in_len, out_ptr, out_len, None, Some(&mut ov),
             );
 
-            let final_res = match res {
-                Ok(()) => Ok(bytes as usize),
-                Err(err) => {
-                    if GetLastError() == ERROR_IO_PENDING {
-                        let wait = WaitForSingleObject(event, timeout_ms);
-                        if wait == WAIT_OBJECT_0 {
-                            match GetOverlappedResult(self.handle, &ov, &mut bytes, false) {
-                                Ok(()) => Ok(bytes as usize),
-                                Err(e) => {
-                                    if GetLastError() == ERROR_OPERATION_ABORTED {
-                                        Err(IoctlError::Cancelled)
-                                    } else {
-                                        Err(IoctlError::Other(e.to_string()))
-                                    }
-                                }
-                            }
-                        } else if wait == WAIT_TIMEOUT {
-                            let _ = CancelIoEx(self.handle, Some(&ov));
-                            let _ = GetOverlappedResult(self.handle, &ov, &mut bytes, true);
-                            Err(IoctlError::TimedOut)
-                        } else {
-                            let _ = CancelIoEx(self.handle, Some(&ov));
-                            Err(IoctlError::Cancelled)
+            let result = match started {
+                Err(err) if err.code() != HRESULT::from_win32(ERROR_IO_PENDING.0) => Err(err),
+                _ => {
+                    let in_time = WaitForSingleObject(event, timeout_ms) == WAIT_OBJECT_0;
+                    if !in_time {
+                        let _ = CancelIoEx(self.handle, Some(&ov));
+                    }
+                    // Waits for the cancelled ones too: until then, the driver has the buffers.
+                    // One may have finished in the meantime, and then it counts.
+                    let mut bytes = 0u32;
+                    match GetOverlappedResult(self.handle, &ov, &mut bytes, true) {
+                        Ok(()) => Ok(bytes as usize),
+                        Err(_) if !in_time => {
+                            let _ = CloseHandle(event);
+                            return Err(IoctlError::TimedOut);
                         }
-                    } else if GetLastError() == ERROR_OPERATION_ABORTED {
-                        Err(IoctlError::Cancelled)
-                    } else {
-                        Err(IoctlError::Other(err.to_string()))
+                        Err(err) => Err(err),
                     }
                 }
             };
-
             let _ = CloseHandle(event);
-            final_res
+            result.map_err(|err| {
+                if err.code() == HRESULT::from_win32(ERROR_OPERATION_ABORTED.0) {
+                    IoctlError::Cancelled
+                } else {
+                    IoctlError::Other(err.message())
+                }
+            })
         }
     }
 
@@ -358,29 +292,35 @@ impl KmdfL2capChannel {
         };
         self.ioctl_overlapped(IOCTL_PODSTUDIO_CONNECT_L2CAP, Some(bytes), None, 6_000)
             .map(|_| ())
-            .map_err(|e| format!("KMDF L2CAP connect failed: {e:?}"))
+            .map_err(|e| format!("The headphones didn't accept the connection: {e}"))
     }
 
     pub fn send_aap(&self, pkt: &[u8]) -> Result<(), String> {
         self.ioctl_overlapped(IOCTL_PODSTUDIO_SEND_AAP, Some(pkt), None, 4_000)
             .map(|_| ())
-            .map_err(|e| format!("KMDF send failed: {e:?}"))
+            .map_err(|e| format!("Couldn't send to the headphones: {e}"))
     }
 
     pub fn recv_aap(&self, buf: &mut [u8], timeout_ms: u32) -> Result<usize, IoctlError> {
         self.ioctl_overlapped(IOCTL_PODSTUDIO_RECV_AAP, None, Some(buf), timeout_ms)
     }
 
-    pub fn cancel_pending(&self) {
-        use windows::Win32::System::IO::CancelIoEx;
-        unsafe {
-            let _ = CancelIoEx(self.handle, None);
-        }
-    }
-
+    /// Closes the channel. The driver wakes whoever is receiving.
     pub fn disconnect(&self) {
-        self.cancel_pending();
         let _ = self.ioctl_overlapped(IOCTL_PODSTUDIO_DISCONNECT_L2CAP, None, None, 2_000);
+    }
+}
+
+#[cfg(windows)]
+impl crate::l2cap::Channel for KmdfL2capChannel {
+    fn send(&self, pkt: &[u8]) -> Result<(), String> {
+        self.send_aap(pkt)
+    }
+    fn recv(&self, buf: &mut [u8], timeout: std::time::Duration) -> Result<usize, IoctlError> {
+        self.recv_aap(buf, timeout.as_millis() as u32)
+    }
+    fn close(&self) {
+        self.disconnect();
     }
 }
 
@@ -391,10 +331,20 @@ pub enum IoctlError {
     Other(String),
 }
 
+impl std::fmt::Display for IoctlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TimedOut => "no answer",
+            Self::Cancelled => "cancelled",
+            Self::Other(why) => why,
+        })
+    }
+}
+
 #[cfg(windows)]
 impl Drop for KmdfL2capChannel {
     fn drop(&mut self) {
-        self.disconnect();
+        // The driver closes the channel with its handle.
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(self.handle);
         }

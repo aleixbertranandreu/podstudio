@@ -1,13 +1,16 @@
-//! Unified native Windows orchestrator with automatic KMDF L2CAP upgrade,
-//! BLE Continuity fallback, WASAPI audio + Mic Test, SMTC auto-pause, APO Spatial/EQ bridge,
-//! Windows Toast notifications, and Named Pipe IPC.
+//! PodStudio on Windows: what's known about the headphones, and what to do with it.
+//!
+//! Without the driver there's battery, pop-up, connection, sound and media. With it, also
+//! everything that's asked of the headphones themselves.
 
 use crate::{audio, ble, components, config, devices, ipc, keys, kmdf_bridge, l2cap, notify, smtc, sound};
 use podstudio_core::ble::OpenLidDetector;
+use podstudio_core::returning::Returning;
+use podstudio_core::sharing::Activity;
 use podstudio_core::{
-    listening_mode_name, AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo,
-    BleProximityEvent, CachedBattery, DaemonCommand, DriverStatus, Failure, HotkeyConfig, Lang,
-    MicTestProgress, PlatformFeatures, ProximityKeys, Reading, StateSnapshot, BROADCAST_MIN_RSSI,
+    AAPState, AppConfig, AudioStatus, BTDevice, BatteryInfo, BleProximityEvent, CachedBattery,
+    DaemonCommand, DriverStatus, Failure, HotkeyConfig, Lang, MicTestProgress, PlatformFeatures,
+    ProximityKeys, Reading, StateSnapshot, WindowsComponentsStatus, BROADCAST_MIN_RSSI,
     USUAL_PRESS_MODES,
 };
 use serde::{Deserialize, Serialize};
@@ -15,15 +18,17 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
-/// Background safety poll interval (Bluetooth events & audio are also event-driven).
+/// How often to look at the connection and the sound.
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// How often to look for headphones paired meanwhile, in case Windows doesn't say so.
+const PAIRED_INTERVAL: Duration = Duration::from_secs(30);
 /// Readings older than this are marked as cached/stale.
 const FRESH_SECS: f64 = 150.0;
-/// Minimum RSSI for `connect_on_wear` to avoid connecting across rooms.
+/// Connecting needs them closer than the pop-up does.
 const WEAR_MIN_RSSI: i16 = -62;
 
 fn now_ts() -> f64 {
@@ -50,17 +55,21 @@ struct SharedWinState {
     devices: Vec<BTDevice>,
     audio: AudioStatus,
     aap_state: AAPState,
-    kmdf_active: bool,
+    /// The driver is running for the chosen headphones.
+    driver_on: bool,
+    components: WindowsComponentsStatus,
     /// Last battery seen per device: left, right, case.
     battery: HashMap<String, [Reading; 3]>,
     lid_detector: OpenLidDetector,
-    paused_sessions: Vec<String>,
-    mic_paused_sessions: Vec<String>,
+    returning: Returning,
+    was_connected: bool,
+    /// Apps paused when a bud came out, and when something started to record.
+    paused: Vec<String>,
+    mic_paused: Vec<String>,
     prev_in_ear: Option<u8>,
-    prev_mic_active: bool,
+    mic_in_use: bool,
     warned_low_bat: bool,
     warned_low_case: bool,
-    last_wear_connect_ts: f64,
 }
 
 impl SharedWinState {
@@ -70,6 +79,50 @@ impl SharedWinState {
             .find(|d| d.mac.eq_ignore_ascii_case(&self.cfg.preferred_mac))
             .or_else(|| self.devices.iter().find(|d| d.connected))
             .or_else(|| self.devices.first())
+    }
+
+    /// What to do with the media when the number of buds in the ears changes.
+    fn on_ears(&mut self, count: u8) -> Option<Media> {
+        let prev = self.prev_in_ear.replace(count)?;
+        if count < prev {
+            return Some(Media::PauseForEars);
+        }
+        if count == prev || self.paused.is_empty() {
+            return None;
+        }
+        let apps = std::mem::take(&mut self.paused);
+        if self.mic_in_use {
+            // Not over a recording: when it ends.
+            self.mic_paused.extend(apps);
+            return None;
+        }
+        Some(Media::Resume(apps))
+    }
+
+    /// An app started or stopped recording with the headphones' microphone.
+    fn on_mic(&mut self, in_use: bool, connected: bool) -> Option<Media> {
+        if std::mem::replace(&mut self.mic_in_use, in_use) == in_use {
+            return None;
+        }
+        if in_use {
+            return self.cfg.pause_on_mic.then_some(Media::PauseForMic);
+        }
+        let apps = std::mem::take(&mut self.mic_paused);
+        // Without the headphones, it would play on the speakers.
+        (connected && !apps.is_empty()).then_some(Media::Resume(apps))
+    }
+
+    /// The level to warn about, if the case is low.
+    fn low_case(&mut self, case: &BatteryInfo) -> Option<u8> {
+        let level = case.level.filter(|_| case.available)?;
+        let threshold = self.cfg.low_battery_warn;
+        if case.charging || level > threshold.saturating_add(5) {
+            self.warned_low_case = false;
+        } else if level <= threshold && self.cfg.notifications && !self.warned_low_case {
+            self.warned_low_case = true;
+            return Some(level);
+        }
+        None
     }
 
     fn take_battery(&mut self, mac: &str, new: [&BatteryInfo; 3], exact: [bool; 3]) -> bool {
@@ -99,24 +152,25 @@ impl SharedWinState {
         changed
     }
 
+    /// Whose broadcast this is, and whether their keys prove it. Without keys there's only the
+    /// model, and anyone can have the same.
     fn broadcast_owner(&self, ev: &BleProximityEvent) -> Option<(BTDevice, bool)> {
-        // First check proven ownership via stored proximity keys
-        for dev in &self.devices {
-            if let Some(k) = self.keys.get(&dev.mac) {
-                if k.owns(&ev.address) {
-                    return Some((dev.clone(), true));
-                }
-            }
+        let proven = |d: &&BTDevice| self.keys.get(&d.mac).is_some_and(|k| k.owns(&ev.address));
+        if let Some(dev) = self.devices.iter().find(proven) {
+            return Some((dev.clone(), true));
         }
-        // Fallback: match active or paired device by model + RSSI
+        let guess = |d: &&BTDevice| !self.keys.contains_key(&d.mac) && d.matches_broadcast(ev);
         self.active()
-            .filter(|d| d.matches_broadcast(ev))
-            .or_else(|| self.devices.iter().find(|d| d.matches_broadcast(ev)))
+            .filter(guess)
+            .or_else(|| self.devices.iter().find(guess))
             .map(|d| (d.clone(), false))
     }
 }
 
-enum MediaAction {
+enum Media {
+    PauseForEars,
+    PauseForMic,
+    /// Another device took the headphones: it waits for the user to press play again.
     Pause,
     Resume(Vec<String>),
 }
@@ -129,12 +183,13 @@ pub struct WindowsPodStudioService {
     events: broadcast::Sender<PodStudioWinEvent>,
     mic_test_running: AtomicBool,
     connecting: AtomicBool,
+    /// Held while looking at the system, which several threads ask for.
+    paired: Mutex<devices::Paired>,
     stop: Arc<AtomicBool>,
-    rt_handle: Option<tokio::runtime::Handle>,
 }
 
 impl WindowsPodStudioService {
-    fn build(cfg: AppConfig, rt_handle: Option<tokio::runtime::Handle>) -> Arc<Self> {
+    fn build(cfg: AppConfig) -> Arc<Self> {
         let (events, _) = broadcast::channel(128);
         let head = sound::Head::new();
         let _ = head.apply(&cfg.eq, cfg.spatial);
@@ -148,23 +203,24 @@ impl WindowsPodStudioService {
             };
         }
 
-        let kmdf_active = kmdf_bridge::is_kmdf_driver_present();
         let shared = Arc::new(Mutex::new(SharedWinState {
             cfg,
             keys: keys::load(),
             devices: Vec::new(),
             audio: AudioStatus::default(),
             aap_state: AAPState::default(),
-            kmdf_active,
+            driver_on: false,
+            components: WindowsComponentsStatus::default(),
             battery,
             lid_detector: OpenLidDetector::new(BROADCAST_MIN_RSSI, 8.0),
-            paused_sessions: Vec::new(),
-            mic_paused_sessions: Vec::new(),
+            returning: Returning::default(),
+            was_connected: false,
+            paused: Vec::new(),
+            mic_paused: Vec::new(),
             prev_in_ear: None,
-            prev_mic_active: false,
+            mic_in_use: false,
             warned_low_bat: false,
             warned_low_case: false,
-            last_wear_connect_ts: 0.0,
         }));
 
         let packet_log = l2cap::PacketLog::default();
@@ -182,8 +238,8 @@ impl WindowsPodStudioService {
             events,
             mic_test_running: AtomicBool::new(false),
             connecting: AtomicBool::new(false),
+            paired: Mutex::default(),
             stop: Arc::new(AtomicBool::new(false)),
-            rt_handle,
         });
 
         let weak_aap = Arc::downgrade(&svc);
@@ -206,52 +262,48 @@ impl WindowsPodStudioService {
     }
 
     pub fn start(rt_handle: tokio::runtime::Handle) -> Arc<Self> {
-        let mut cfg = config::load_config();
-        cfg.autostart = config::is_autostart_enabled();
-        let svc = Self::build(cfg, Some(rt_handle.clone()));
+        let svc = Self::build(config::load_config());
+        notify::register();
 
-        // WinRT BLE Continuity 0x004C watcher
         let on_ble = svc.clone();
-        let _ = ble::start_ble_watcher(move |ev| on_ble.on_ble_event(ev));
+        if let Err(err) = ble::start_ble_watcher(move |ev| on_ble.on_ble_event(ev)) {
+            eprintln!("[bluetooth] can't listen to broadcasts: {err}");
+        }
 
-        // Real-time Bluetooth pairing/connection watcher
-        let on_bt = svc.clone();
-        let _ = devices::start_device_watcher(move || on_bt.refresh());
-
-        // Background poller: audio volume/default sync, pause_on_mic, KMDF hotplug, spatial IMU gate
+        let (wake, woken) = mpsc::sync_channel(1);
+        let _ = devices::start_device_watcher(move || {
+            let _ = wake.try_send(());
+        });
         let poll = svc.clone();
-        let stop_poll = svc.stop.clone();
         std::thread::spawn(move || {
-            let mut following_sound = false;
-            while !stop_poll.load(Ordering::Relaxed) {
-                poll.refresh();
-                poll.check_mic_activity();
-
-                // Enable head-tracking IMU for Spatial Audio only while APO reports audio playing
-                let want_follow = {
-                    let s = poll.shared.lock().unwrap();
-                    s.kmdf_active
-                        && s.aap_state.aap_connected
-                        && s.cfg.spatial.enabled
-                        && s.cfg.spatial.follow
-                        && poll.head.is_sounding()
-                };
-                if want_follow != following_sound {
-                    following_sound = want_follow;
-                    poll.aap.lock().unwrap().follow_for_sound(want_follow);
+            let mut searched: Option<Instant> = None;
+            while !poll.stop.load(Ordering::Relaxed) {
+                let search = searched.is_none_or(|at| at.elapsed() > PAIRED_INTERVAL);
+                if search {
+                    searched = Some(Instant::now());
                 }
-
-                std::thread::sleep(POLL_INTERVAL);
+                poll.look(search);
+                match woken.recv_timeout(POLL_INTERVAL) {
+                    Ok(()) => {
+                        // They come in groups: one look is enough for all.
+                        std::thread::sleep(Duration::from_millis(200));
+                        while woken.try_recv().is_ok() {}
+                        searched = None;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    // Nobody is watching: only the time counts.
+                    Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(POLL_INTERVAL),
+                }
             }
         });
 
-        // Named Pipe IPC server (`\\.\pipe\podstudio`) for `podstudio.exe` CLI
+        // The `podstudio` command.
         let svc_ipc = svc.clone();
         let stop_ipc = svc.stop.clone();
         rt_handle.spawn(async move {
             ipc::serve_pipe(stop_ipc, move |req| {
                 let s = svc_ipc.clone();
-                async move { s.handle_ipc_request(req).await }
+                async move { s.answer(req).await }
             })
             .await;
         });
@@ -262,6 +314,9 @@ impl WindowsPodStudioService {
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::Relaxed);
         self.aap.lock().unwrap().stop();
+        // Otherwise it would go on sounding like that without the app.
+        self.head.leave();
+        let _ = fs::remove_file(config::state_file());
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<PodStudioWinEvent> {
@@ -278,10 +333,12 @@ impl WindowsPodStudioService {
 
     fn publish(&self) {
         let snap = self.snapshot();
-        // Write atomic state.json for `podstudio.exe status`
+        // For `podstudio status`.
         let dir = config::runtime_dir();
         if fs::create_dir_all(&dir).is_ok() {
-            if let Ok(raw) = serde_json::to_string(&snap) {
+            let mut state = json!(snap);
+            hide_heart(&mut state);
+            if let Ok(raw) = serde_json::to_string(&state) {
                 let target = config::state_file();
                 let tmp = target.with_extension("json.tmp");
                 if fs::write(&tmp, raw).is_ok() {
@@ -302,222 +359,238 @@ impl WindowsPodStudioService {
         }
     }
 
-    pub fn refresh(&self) {
-        let found = devices::list_paired_devices();
-        let kmdf_now = kmdf_bridge::is_kmdf_driver_present();
-
-        let (active_opt, need_publish) = {
+    /// Looks at the connection, the sound and the components. `search` looks for newly paired
+    /// headphones too, which takes longer.
+    fn look(&self, search: bool) {
+        let mut paired = self.paired.lock().unwrap();
+        let found = paired.list(search);
+        let key = |list: &[BTDevice]| -> Vec<(String, String, bool)> {
+            list.iter().map(|d| (d.mac.clone(), d.name.clone(), d.connected)).collect()
+        };
+        let (active, mut changed) = {
             let mut s = self.shared.lock().unwrap();
-            let list = found.unwrap_or_else(|_| s.devices.clone());
-            let active_now = list
-                .iter()
-                .find(|d| d.mac.eq_ignore_ascii_case(&s.cfg.preferred_mac))
-                .or_else(|| list.iter().find(|d| d.connected))
-                .or_else(|| list.first())
-                .cloned();
-            let (mac, name) = active_now
-                .as_ref()
-                .map(|d| (d.mac.as_str(), d.display_name()))
-                .unwrap_or(("", String::new()));
-            let au = audio::get_audio_status(mac, &name);
+            let changed = found.as_ref().is_some_and(|list| key(list) != key(&s.devices));
+            if let Some(list) = found {
+                s.devices = list;
+            }
+            (s.active().cloned(), changed)
+        };
+        let connected = active.as_ref().is_some_and(|d| d.connected);
+        let (mac, name) =
+            active.as_ref().map(|d| (d.mac.clone(), d.display_name())).unwrap_or_default();
 
-            let key = |v: &[BTDevice]| -> Vec<(String, String, bool)> {
-                v.iter()
-                    .map(|d| (d.mac.clone(), d.name.clone(), d.connected))
-                    .collect()
-            };
-            let diff = key(&list) != key(&s.devices) || au != s.audio || kmdf_now != s.kmdf_active;
+        // Nothing is locked while the system answers.
+        let audio = audio::get_audio_status(&mac, &name);
+        let driver_on = !mac.is_empty() && kmdf_bridge::is_driver_on(&mac);
+        let output = match audio.sink_name.as_str() {
+            "" if !mac.is_empty() => audio::output_of(&mac, &name),
+            sink => sink.to_string(),
+        };
+        let components = components::status(&output, driver_on);
+        let plays = connected && audio::is_in_use(&audio.sink_name);
+        let mic_in_use = connected
+            && !self.mic_test_running.load(Ordering::Relaxed)
+            && audio::is_in_use(&audio.source_name);
 
-            s.devices = list;
-            s.audio = au;
-            s.kmdf_active = kmdf_now;
-
-            let connected = active_now.as_ref().is_some_and(|d| d.connected);
+        let (media, follow) = {
+            let mut s = self.shared.lock().unwrap();
+            changed |= audio != s.audio
+                || driver_on != s.driver_on
+                || components != s.components
+                || mic_in_use != s.mic_in_use;
+            s.audio = audio;
+            s.driver_on = driver_on;
+            s.components = components;
+            let media = s.on_mic(mic_in_use, connected);
+            if connected && !s.was_connected {
+                s.returning.arrived(&mac);
+                s.warned_low_bat = false;
+            } else if !connected && s.was_connected {
+                // Windows doesn't say why they left. If it was on purpose, they'd come right
+                // back: they have to be taken off first.
+                s.returning.left(&mac, false);
+            }
+            s.was_connected = connected;
             if !connected {
                 s.prev_in_ear = None;
-                s.paused_sessions.clear();
-                s.mic_paused_sessions.clear();
-                s.warned_low_bat = false;
+                s.paused.clear();
+                s.mic_paused.clear();
                 s.aap_state = AAPState::default();
             }
-            (active_now, diff)
+            (media, s.cfg.spatial.enabled && s.cfg.spatial.follow && plays)
         };
+        if let Some(media) = media {
+            self.media(media);
+        }
 
-        // Manage KMDF L2CAP AAP connection lifecycle
-        if let Some(dev) = active_opt {
-            if dev.connected && kmdf_now {
-                let mut aap = self.aap.lock().unwrap();
-                if aap.mac() != Some(dev.mac.as_str()) {
-                    aap.start(&dev.mac, dev.capabilities.requires_off_mode_unlock);
-                }
-            } else {
-                let mut aap = self.aap.lock().unwrap();
-                if aap.mac().is_some() {
-                    aap.stop();
-                }
-            }
-        } else {
+        {
             let mut aap = self.aap.lock().unwrap();
-            if aap.mac().is_some() {
-                aap.stop();
+            match &active {
+                Some(dev) if connected && driver_on => {
+                    if aap.mac() != Some(dev.mac.as_str()) {
+                        aap.start(&dev.mac, dev.capabilities.requires_off_mode_unlock);
+                    }
+                    aap.set_activity(if mic_in_use {
+                        Activity::CALL
+                    } else if plays {
+                        Activity::MEDIA
+                    } else {
+                        Activity::IDLE
+                    });
+                    // Measuring where the head points takes battery: only while it's of use.
+                    aap.follow_for_sound(follow);
+                }
+                _ if aap.mac().is_some() => aap.stop(),
+                _ => {}
             }
         }
 
-        if need_publish {
+        if changed {
             self.publish();
         }
     }
 
-    fn check_mic_activity(&self) {
-        let (pause_on_mic, source_id, was_active) = {
-            let s = self.shared.lock().unwrap();
-            if !s.active().is_some_and(|d| d.connected) {
-                return;
+    /// Pauses or resumes apps. On its own: some take a while to answer.
+    fn media(&self, what: Media) {
+        let shared = self.shared.clone();
+        std::thread::spawn(move || match what {
+            Media::Resume(apps) => {
+                smtc::resume_sessions(&apps);
             }
-            (s.cfg.pause_on_mic, s.audio.source_name.clone(), s.prev_mic_active)
-        };
-        if !pause_on_mic || source_id.is_empty() {
-            return;
-        }
-        let active_now = audio::is_capture_endpoint_active(&source_id);
-        if active_now == was_active {
-            return;
-        }
-        self.shared.lock().unwrap().prev_mic_active = active_now;
-        if active_now {
-            let paused = smtc::pause_playing_sessions();
-            if !paused.is_empty() {
-                self.shared.lock().unwrap().mic_paused_sessions = paused;
+            Media::Pause => {
+                smtc::pause_playing_sessions();
             }
-        } else {
-            let to_resume = std::mem::take(&mut self.shared.lock().unwrap().mic_paused_sessions);
-            if !to_resume.is_empty() {
-                let _ = smtc::resume_sessions(&to_resume);
+            Media::PauseForEars | Media::PauseForMic => {
+                let apps = smtc::pause_playing_sessions();
+                if apps.is_empty() {
+                    return;
+                }
+                let mut s = shared.lock().unwrap();
+                if matches!(what, Media::PauseForEars) {
+                    s.paused = apps;
+                } else if s.mic_in_use {
+                    s.mic_paused = apps;
+                } else {
+                    // The recording ended in the meantime.
+                    drop(s);
+                    smtc::resume_sessions(&apps);
+                }
             }
-        }
+        });
     }
 
     fn on_aap_state(&self, st: AAPState) {
-        let mut media: Option<MediaAction> = None;
-        let mut low_notify: Option<(String, String)> = None;
-
+        let mut media = Vec::new();
+        let mut warnings = Vec::new();
+        let mut opened = None;
         {
             let mut s = self.shared.lock().unwrap();
             let active = s.active().cloned();
-            if let Some(ref dev) = active {
+            if let Some(dev) = &active {
                 s.take_battery(&dev.mac, [&st.left, &st.right, &st.case], [true; 3]);
-
-                // Low battery notifications
-                if s.cfg.notifications {
-                    let threshold = s.cfg.low_battery_warn;
-                    if let Some(min_b) = st.min_bud_battery() {
-                        if min_b <= threshold
-                            && !s.warned_low_bat
-                            && !(st.left.charging && st.right.charging)
-                        {
-                            s.warned_low_bat = true;
-                            low_notify =
-                                Some((dev.display_name(), Lang::system().low_battery(min_b)));
-                        } else if min_b > threshold.saturating_add(5) {
-                            s.warned_low_bat = false;
-                        }
-                    }
-                    if st.case.available {
-                        if let Some(case_lvl) = st.case.level {
-                            if case_lvl <= threshold && !st.case.charging && !s.warned_low_case {
-                                s.warned_low_case = true;
-                                low_notify =
-                                    Some((dev.display_name(), Lang::system().low_case(case_lvl)));
-                            } else if case_lvl > threshold.saturating_add(5) {
-                                s.warned_low_case = false;
-                            }
-                        }
+                let threshold = s.cfg.low_battery_warn;
+                if let Some(level) = st.min_bud_battery().filter(|_| s.cfg.notifications) {
+                    if level > threshold.saturating_add(5) {
+                        s.warned_low_bat = false;
+                    } else if level <= threshold
+                        && !s.warned_low_bat
+                        && !(st.left.charging && st.right.charging)
+                    {
+                        s.warned_low_bat = true;
+                        warnings.push((dev.display_name(), Lang::system().low_battery(level)));
                     }
                 }
+                if let Some(level) = s.low_case(&st.case) {
+                    warnings.push((dev.display_name(), Lang::system().low_case(level)));
+                }
             }
-
+            if st.sharing.lost > s.aap_state.sharing.lost {
+                s.paused.clear();
+                s.mic_paused.clear();
+                media.push(Media::Pause);
+            }
             if s.cfg.auto_pause && st.ear_data_received {
-                let count = st.in_ear_count();
-                if let Some(prev) = s.prev_in_ear {
-                    if count < prev {
-                        media = Some(MediaAction::Pause);
-                    } else if count > prev && !s.paused_sessions.is_empty() {
-                        let list = std::mem::take(&mut s.paused_sessions);
-                        media = Some(MediaAction::Resume(list));
-                    }
-                }
-                s.prev_in_ear = Some(count);
+                media.extend(s.on_ears(st.in_ear_count()));
             }
-
+            // The case reports its battery only while it's open.
+            if st.case.available
+                && !s.aap_state.case.available
+                && s.lid_detector.trigger(now_ts())
+                && s.cfg.ble_open_lid_popup
+            {
+                opened = active;
+            }
             s.aap_state = st;
         }
-
-        match media {
-            Some(MediaAction::Pause) => {
-                let paused = smtc::pause_playing_sessions();
-                if !paused.is_empty() {
-                    self.shared.lock().unwrap().paused_sessions = paused;
-                }
-            }
-            Some(MediaAction::Resume(ids)) => {
-                let _ = smtc::resume_sessions(&ids);
-            }
-            None => {}
+        for what in media {
+            self.media(what);
         }
-        if let Some((title, body)) = low_notify {
+        for (title, body) in warnings {
             notify::send_toast(&title, &body);
+        }
+        if let Some(dev) = opened {
+            self.popup(&dev);
         }
         self.publish();
     }
 
+    /// Shows the battery pop-up with the best there is.
+    fn popup(&self, dev: &BTDevice) {
+        let st = self.snapshot().aap;
+        let _ = self.events.send(PodStudioWinEvent::OpenLidPopup(BleProximityEvent {
+            address: dev.mac.clone(),
+            product_id: u16::from_str_radix(dev.product_id.trim_start_matches("0x"), 16)
+                .unwrap_or(0),
+            model_name: dev.model_name.clone(),
+            asset_key: dev.asset_key.clone(),
+            form_factor: dev.form_factor,
+            left: st.left,
+            right: st.right,
+            case_bat: st.case,
+            lid_open: true,
+            connected: dev.connected,
+            timestamp: now_ts(),
+            ..Default::default()
+        }));
+    }
+
+    /// Handles a nearby broadcast. Only the user's own headphones count: everyone's broadcast
+    /// the same way.
     pub(crate) fn on_ble_event(self: &Arc<Self>, mut ev: BleProximityEvent) {
-        let (changed, popup, media, connect_mac) = {
+        let (changed, popup, media, connect, low_case) = {
             let mut s = self.shared.lock().unwrap();
-            let Some((dev, proven)) = s.broadcast_owner(&ev) else {
+            let Some((dev, _)) = s.broadcast_owner(&ev) else {
                 return;
             };
             let exact = s.keys.get(&dev.mac).map_or([false; 3], |k| ev.unlock(k));
-            let using_aap = dev.connected && s.aap_state.aap_connected;
 
-            let mut changed = false;
-            if !using_aap {
+            let (mut changed, mut media, mut connect, mut low_case) = (false, None, None, None);
+            // With the driver, they say it themselves and better.
+            if !(dev.connected && s.aap_state.aap_connected) {
                 changed = s.take_battery(&dev.mac, [&ev.left, &ev.right, &ev.case_bat], exact);
-            }
-
-            // Ear detection auto-pause via BLE when AAP isn't connected
-            let mut media = None;
-            if s.cfg.auto_pause && dev.connected && !using_aap {
-                let count = u8::from(ev.left_in_ear) + u8::from(ev.right_in_ear);
-                if let Some(prev) = s.prev_in_ear {
-                    if count < prev {
-                        media = Some(MediaAction::Pause);
-                    } else if count > prev && !s.paused_sessions.is_empty() {
-                        let list = std::mem::take(&mut s.paused_sessions);
-                        media = Some(MediaAction::Resume(list));
-                    }
+                low_case = s.low_case(&ev.case_bat).map(|level| (dev.display_name(), level));
+                if s.cfg.auto_pause && dev.connected {
+                    media = s.on_ears(u8::from(ev.left_in_ear) + u8::from(ev.right_in_ear));
                 }
-                s.prev_in_ear = Some(count);
+            }
+            if !dev.connected {
+                let now = now_ts();
+                let due = s.returning.heard(&dev.mac, ev.is_worn(), now)
+                    && !ev.in_use
+                    && ev.rssi >= WEAR_MIN_RSSI
+                    && s.cfg.connect_on_wear
+                    && !s.devices.iter().any(|d| d.connected)
+                    && !self.connecting.load(Ordering::Relaxed);
+                if due {
+                    s.returning.tried(&dev.mac, now);
+                    connect = Some(dev.mac.clone());
+                }
             }
 
-            // Connect on wear when disconnected, worn nearby, and not busy elsewhere
-            let now = now_ts();
-            let connect_mac = if !dev.connected
-                && s.cfg.connect_on_wear
-                && ev.is_worn()
-                && !ev.in_use
-                && (proven || ev.rssi >= WEAR_MIN_RSSI)
-                && (now - s.last_wear_connect_ts) > 15.0
-                && !self.connecting.load(Ordering::Relaxed)
-            {
-                s.last_wear_connect_ts = now;
-                Some(dev.mac.clone())
-            } else {
-                None
-            };
-
-            // Hydrate popup event with the paired Classic MAC & best-known battery readings
+            // The broadcast's address is random: what follows needs the paired one.
             ev.address = dev.mac.clone();
             ev.connected = dev.connected;
+            // The best there is of each part, not only what this broadcast says.
             if let Some(known) = s.battery.get(&dev.mac) {
                 for (reading, shown) in
                     known.iter().zip([&mut ev.left, &mut ev.right, &mut ev.case_bat])
@@ -529,34 +602,21 @@ impl WindowsPodStudioService {
                     }
                 }
             }
-
             let opened = s.lid_detector.observe(&ev);
             let popup = opened && s.cfg.ble_open_lid_popup && !dev.connected;
-            (changed, popup, media, connect_mac)
+            (changed, popup, media, connect, low_case)
         };
 
-        match media {
-            Some(MediaAction::Pause) => {
-                let paused = smtc::pause_playing_sessions();
-                if !paused.is_empty() {
-                    self.shared.lock().unwrap().paused_sessions = paused;
-                }
-            }
-            Some(MediaAction::Resume(ids)) => {
-                let _ = smtc::resume_sessions(&ids);
-            }
-            None => {}
+        if let Some(media) = media {
+            self.media(media);
         }
-
-        if let Some(mac) = connect_mac {
+        if let Some((name, level)) = low_case {
+            notify::send_toast(&name, &Lang::system().low_case(level));
+        }
+        if let Some(mac) = connect {
             let me = self.clone();
-            if let Some(ref rt) = self.rt_handle {
-                rt.spawn(async move {
-                    let _ = me.execute(DaemonCommand::Connect { mac: Some(mac) }).await;
-                });
-            }
+            std::thread::spawn(move || me.run(DaemonCommand::Connect { mac: Some(mac) }));
         }
-
         if popup {
             let _ = self.events.send(PodStudioWinEvent::OpenLidPopup(ev));
         }
@@ -586,8 +646,9 @@ impl WindowsPodStudioService {
             }
         }
 
-        let win_comp = components::status(&s.audio.sink_name, s.kmdf_active);
-        let driver_status = if s.kmdf_active {
+        aap.mic_in_use = s.mic_in_use;
+
+        let driver_status = if s.driver_on {
             DriverStatus::WindowsKmdfActive
         } else {
             DriverStatus::WindowsBleOnly
@@ -598,16 +659,16 @@ impl WindowsPodStudioService {
             platform: "windows".into(),
             driver_status,
             features: PlatformFeatures {
-                controls: s.kmdf_active,
+                controls: s.driver_on,
                 connect: true,
                 microphone: true,
                 codec: false,
-                equalizer: win_comp.apo_installed || win_comp.apo_attached,
+                equalizer: s.components.apo_attached,
                 nearby: true,
                 can_enable_nearby: false,
                 sharing: None,
                 notifications: true,
-                beta: false,
+                beta: true,
             },
             config: s.cfg.clone(),
             devices: s.devices.clone(),
@@ -617,7 +678,7 @@ impl WindowsPodStudioService {
             aap,
             ble_proximity: None,
             packet_log: self.packet_log.last(40),
-            windows_components: Some(win_comp),
+            windows_components: Some(s.components.clone()),
         }
     }
 
@@ -630,10 +691,6 @@ impl WindowsPodStudioService {
         out
     }
 
-    fn sent(&self, ok: bool) -> Value {
-        self.reply(ok.then_some(()).ok_or(Failure::NotReady))
-    }
-
     fn update_config(&self, change: impl FnOnce(&mut AppConfig)) -> Value {
         {
             let mut s = self.shared.lock().unwrap();
@@ -644,8 +701,9 @@ impl WindowsPodStudioService {
         self.reply(Ok(()))
     }
 
-    async fn handle_ipc_request(&self, req: Value) -> Value {
-        match req["action"].as_str() {
+    /// Answers another program.
+    async fn answer(self: &Arc<Self>, req: Value) -> Value {
+        let mut out = match req["action"].as_str() {
             Some("toggle_popover") => {
                 self.toggle_window();
                 json!({ "ok": true })
@@ -654,38 +712,24 @@ impl WindowsPodStudioService {
                 self.open_window();
                 json!({ "ok": true })
             }
-            Some("show_popup") => {
-                let snap = self.snapshot();
-                if let Some(dev) = snap.device {
-                    let ev = BleProximityEvent {
-                        address: dev.mac.clone(),
-                        product_id: u16::from_str_radix(
-                            dev.product_id.trim_start_matches("0x"),
-                            16,
-                        )
-                        .unwrap_or(0),
-                        model_name: dev.model_name.clone(),
-                        asset_key: dev.asset_key.clone(),
-                        form_factor: dev.form_factor,
-                        left: snap.aap.left.clone(),
-                        right: snap.aap.right.clone(),
-                        case_bat: snap.aap.case.clone(),
-                        lid_open: true,
-                        connected: dev.connected,
-                        timestamp: now_ts(),
-                        ..Default::default()
-                    };
-                    let _ = self.events.send(PodStudioWinEvent::OpenLidPopup(ev));
+            Some("show_popup") => match self.snapshot().device {
+                Some(dev) => {
+                    self.popup(&dev);
                     json!({ "ok": true })
-                } else {
-                    Failure::NoDevice.to_json()
                 }
-            }
+                None => Failure::NoDevice.to_json(),
+            },
             _ => match serde_json::from_value::<DaemonCommand>(req) {
+                // Only whoever is looking at the app measures.
+                Ok(DaemonCommand::SetHeartRate { .. }) => self.reply(Err(Failure::Unsupported)),
                 Ok(cmd) => self.execute(cmd).await,
                 Err(e) => json!({ "ok": false, "error": e.to_string() }),
             },
+        };
+        if let Some(state) = out.get_mut("state") {
+            hide_heart(state);
         }
+        out
     }
 
     pub async fn run_mic_test(&self) -> Result<(), Failure> {
@@ -723,194 +767,173 @@ impl WindowsPodStudioService {
         }
     }
 
-    pub async fn execute(&self, cmd: DaemonCommand) -> Value {
-        let (dev_opt, audio_now, cfg_now) = {
+    /// Runs a command. Windows and the headphones may take a while to answer.
+    pub async fn execute(self: &Arc<Self>, cmd: DaemonCommand) -> Value {
+        let me = self.clone();
+        tokio::task::spawn_blocking(move || me.run(cmd))
+            .await
+            .unwrap_or_else(|_| json!({ "ok": false }))
+    }
+
+    /// Asks the headphones for something.
+    fn tell(&self, ask: impl FnOnce(&l2cap::WinL2capAapClient) -> bool) -> Value {
+        let ok = ask(&self.aap.lock().unwrap());
+        self.reply(ok.then_some(()).ok_or(Failure::NotReady))
+    }
+
+    /// Looks again at what a command changed.
+    fn after(&self, ok: bool, otherwise: Failure) -> Value {
+        self.look(false);
+        self.reply(ok.then_some(()).ok_or(otherwise))
+    }
+
+    fn run(&self, cmd: DaemonCommand) -> Value {
+        let (dev, audio_now, cfg) = {
             let s = self.shared.lock().unwrap();
             (s.active().cloned(), s.audio.clone(), s.cfg.clone())
+        };
+        let active_mac = dev.as_ref().map(|d| d.mac.clone());
+        let name_of = |mac: &str| {
+            let s = self.shared.lock().unwrap();
+            s.devices.iter().find(|d| d.mac == mac).map(|d| d.display_name()).unwrap_or_default()
+        };
+        let output = || {
+            let (mac, name) =
+                dev.as_ref().map(|d| (d.mac.clone(), d.display_name())).unwrap_or_default();
+            match audio_now.sink_name.as_str() {
+                "" if !mac.is_empty() => audio::output_of(&mac, &name),
+                sink => sink.to_string(),
+            }
+        };
+        let mic = || {
+            if audio_now.mic_on_headphones && !audio_now.source_name.is_empty() {
+                audio_now.source_name.clone()
+            } else {
+                audio_now.default_source.clone()
+            }
         };
 
         match cmd {
             DaemonCommand::GetState => self.reply(Ok(())),
             DaemonCommand::Refresh => {
-                let me_refresh = {
-                    let s = self.shared.lock().unwrap();
-                    s.kmdf_active
-                };
-                let _ = me_refresh;
-                self.refresh();
+                self.look(true);
                 self.reply(Ok(()))
             }
             DaemonCommand::SelectDevice { mac } => {
-                let up = mac.to_ascii_uppercase();
                 {
                     let mut s = self.shared.lock().unwrap();
-                    s.cfg.preferred_mac = up;
+                    s.cfg.preferred_mac = mac.to_ascii_uppercase();
                     s.prev_in_ear = None;
                     config::save_config(&s.cfg);
                 }
                 self.aap.lock().unwrap().stop();
-                self.refresh();
+                self.shared.lock().unwrap().aap_state = AAPState::default();
+                self.look(true);
                 self.reply(Ok(()))
             }
             DaemonCommand::Connect { mac } => {
-                let target = mac
-                    .or_else(|| dev_opt.as_ref().map(|d| d.mac.clone()))
-                    .unwrap_or_default();
-                if target.is_empty() {
+                let Some(mac) = mac.or(active_mac) else {
                     return self.reply(Err(Failure::NoDevice));
+                };
+                if self.connecting.swap(true, Ordering::AcqRel) {
+                    return self.reply(Ok(()));
                 }
-                self.connecting.store(true, Ordering::Relaxed);
-                let m = target.clone();
-                let res = tokio::task::spawn_blocking(move || devices::connect_device(&m)).await;
-                self.connecting.store(false, Ordering::Relaxed);
-                self.refresh();
-                match res {
-                    Ok(Ok(())) => self.reply(Ok(())),
-                    _ => self.reply(Err(Failure::ConnectFailed)),
+                let done = devices::connect_device(&mac, &name_of(&mac));
+                self.connecting.store(false, Ordering::Release);
+                if let Err(err) = &done {
+                    eprintln!("[bluetooth] {err}");
                 }
+                self.after(done.is_ok(), Failure::ConnectFailed)
             }
             DaemonCommand::Disconnect { mac } => {
-                let target = mac
-                    .or_else(|| dev_opt.as_ref().map(|d| d.mac.clone()))
-                    .unwrap_or_default();
-                if target.is_empty() {
+                let Some(mac) = mac.or(active_mac) else {
                     return self.reply(Err(Failure::NoDevice));
-                }
+                };
+                // Put on, they'd connect again right away.
+                self.shared.lock().unwrap().returning.left(&mac, false);
                 self.aap.lock().unwrap().stop();
-                let m = target.clone();
-                let _ = tokio::task::spawn_blocking(move || devices::disconnect_device(&m)).await;
-                self.refresh();
-                self.reply(Ok(()))
+                let done = devices::disconnect_device(&mac, &name_of(&mac));
+                self.after(done.is_ok(), Failure::ConnectFailed)
             }
 
-            /* ── AAP Control Commands (via PodStudioAAP.sys) ── */
-            DaemonCommand::SetMode { mode } => {
-                let ok = self.aap.lock().unwrap().set_listening_mode(mode);
-                self.sent(ok)
-            }
+            // What's asked of the headphones, through the driver.
+            DaemonCommand::SetMode { mode } => self.tell(|aap| aap.set_listening_mode(mode)),
             DaemonCommand::CycleMode => {
-                let mask = dev_opt
-                    .as_ref()
-                    .and_then(|d| cfg_now.press_modes.get(&d.mac).copied())
+                let mask = active_mac
+                    .and_then(|mac| cfg.press_modes.get(&mac).copied())
                     .unwrap_or(USUAL_PRESS_MODES);
-                let nxt = self.aap.lock().unwrap().cycle_listening_mode(mask);
-                if let (Some(m), Some(dev)) = (nxt, &dev_opt) {
-                    if cfg_now.notifications {
-                        notify::send_toast(&dev.display_name(), listening_mode_name(m));
-                    }
+                let next = self.aap.lock().unwrap().cycle_listening_mode(mask);
+                if let (Some(mode), Some(dev), true) = (next, &dev, cfg.notifications) {
+                    notify::send_toast(&dev.display_name(), Lang::system().mode(mode));
                 }
-                let mut out = self.sent(nxt.is_some());
-                if let Some(m) = nxt {
-                    out["mode"] = json!(m);
+                let mut out = self.reply(next.map(|_| ()).ok_or(Failure::NotReady));
+                if let Some(mode) = next {
+                    out["mode"] = json!(mode);
                 }
                 out
             }
             DaemonCommand::SetPressModes { mask } => {
-                let clean = mask & 0x0F;
-                if clean.count_ones() < 2 {
+                let mask = mask & 0x0F;
+                if mask.count_ones() < 2 {
                     return self.reply(Err(Failure::InvalidValue));
                 }
-                let ok = self.aap.lock().unwrap().set_press_modes(clean);
-                if ok {
-                    if let Some(dev) = dev_opt {
-                        self.update_config(|cfg| {
-                            cfg.press_modes.insert(dev.mac, clean);
-                        });
-                    }
+                let ok = self.aap.lock().unwrap().set_press_modes(mask);
+                match active_mac.filter(|_| ok) {
+                    Some(mac) => self.update_config(|cfg| {
+                        cfg.press_modes.insert(mac, mask);
+                    }),
+                    None => self.reply(Err(Failure::NotReady)),
                 }
-                self.sent(ok)
             }
             DaemonCommand::SetAdaptiveStrength { value } => {
-                self.sent(self.aap.lock().unwrap().set_auto_anc_strength(value))
+                self.tell(|aap| aap.set_auto_anc_strength(value))
             }
-            DaemonCommand::SetChimeVolume { value } => {
-                self.sent(self.aap.lock().unwrap().set_chime_volume(value))
-            }
+            DaemonCommand::SetChimeVolume { value } => self.tell(|aap| aap.set_chime_volume(value)),
             DaemonCommand::SetConversation { enabled } => {
-                self.sent(self.aap.lock().unwrap().set_conversation_detect(enabled))
+                self.tell(|aap| aap.set_conversation_detect(enabled))
             }
             DaemonCommand::SetAdaptiveVolume { enabled } => {
-                self.sent(self.aap.lock().unwrap().set_adaptive_volume(enabled))
+                self.tell(|aap| aap.set_adaptive_volume(enabled))
             }
-            DaemonCommand::SetOneBudAnc { enabled } => {
-                self.sent(self.aap.lock().unwrap().set_one_bud_anc(enabled))
-            }
-            DaemonCommand::SetMicMode { mode } => {
-                self.sent(self.aap.lock().unwrap().set_mic_mode(mode))
-            }
+            DaemonCommand::SetOneBudAnc { enabled } => self.tell(|aap| aap.set_one_bud_anc(enabled)),
+            DaemonCommand::SetMicMode { mode } => self.tell(|aap| aap.set_mic_mode(mode)),
             DaemonCommand::SetCrownDirection { direction } => {
-                self.sent(self.aap.lock().unwrap().set_crown_direction(direction))
+                self.tell(|aap| aap.set_crown_direction(direction))
             }
-            DaemonCommand::RenameDevice { name } => {
-                self.sent(self.aap.lock().unwrap().rename_device(&name))
-            }
+            DaemonCommand::RenameDevice { name } => self.tell(|aap| aap.rename_device(&name)),
             DaemonCommand::SetHeadTracking { enabled } => {
-                self.sent(self.aap.lock().unwrap().set_head_tracking(enabled))
+                self.tell(|aap| aap.set_head_tracking(enabled))
             }
-            DaemonCommand::SetHeartRate { enabled } => {
-                self.sent(self.aap.lock().unwrap().set_heart_rate(enabled))
-            }
+            DaemonCommand::SetHeartRate { enabled } => self.tell(|aap| aap.set_heart_rate(enabled)),
             DaemonCommand::SetOpenTrack { enabled, target } => {
-                if let Some(ref t) = target {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.opentrack_target = t.clone();
-                    config::save_config(&s.cfg);
+                let target = target.unwrap_or(cfg.opentrack_target);
+                if !self.aap.lock().unwrap().set_opentrack(enabled, Some(&target)) {
+                    return self.reply(Err(Failure::InvalidValue));
                 }
-                let ok = self
-                    .aap
-                    .lock()
-                    .unwrap()
-                    .set_opentrack(enabled, target.as_deref());
-                self.reply(ok.then_some(()).ok_or(Failure::InvalidValue))
+                self.update_config(|cfg| cfg.opentrack_target = target)
             }
 
-            /* ── Spatial Audio & Equalizer (PodStudioAPO.dll shared memory) ── */
+            // Spatial Audio and the equalizer, in Windows' own audio engine.
             DaemonCommand::SetEq { config: eq } => {
-                let spatial = {
-                    let mut s = self.shared.lock().unwrap();
-                    s.cfg.eq = eq.clone();
-                    config::save_config(&s.cfg);
-                    s.cfg.spatial
-                };
-                let ok = self.head.apply(&eq, spatial);
-                self.publish();
-                self.reply(ok.then_some(()).ok_or(Failure::EqFailed))
+                let ok = self.head.apply(&eq, cfg.spatial);
+                let out = self.update_config(|cfg| cfg.eq = eq);
+                if ok { out } else { self.reply(Err(Failure::EqFailed)) }
             }
             DaemonCommand::SetSpatial { enabled, follow } => {
-                let (eq, spatial) = {
-                    let mut s = self.shared.lock().unwrap();
-                    if let Some(e) = enabled {
-                        s.cfg.spatial.enabled = e;
-                    }
-                    if let Some(f) = follow {
-                        s.cfg.spatial.follow = f;
-                    }
-                    config::save_config(&s.cfg);
-                    (s.cfg.eq.clone(), s.cfg.spatial)
-                };
-                let ok = self.head.apply(&eq, spatial);
-                if !(spatial.enabled && spatial.follow) {
-                    self.aap.lock().unwrap().follow_for_sound(false);
-                }
-                self.publish();
-                self.reply(ok.then_some(()).ok_or(Failure::SpatialFailed))
+                let mut spatial = cfg.spatial;
+                spatial.enabled = enabled.unwrap_or(spatial.enabled);
+                spatial.follow = follow.unwrap_or(spatial.follow);
+                let ok = self.head.apply(&cfg.eq, spatial);
+                self.update_config(|cfg| cfg.spatial = spatial);
+                self.after(ok, Failure::SpatialFailed)
             }
 
-            /* ── Audio & Microphone (WASAPI + IPolicyConfig) ── */
             DaemonCommand::SetDefaultSink => {
-                let sink = audio_now.sink_name.clone();
-                let ok = tokio::task::spawn_blocking(move || audio::set_default_endpoint(&sink))
-                    .await
-                    .unwrap_or(false);
-                self.refresh();
-                self.reply(ok.then_some(()).ok_or(Failure::AudioFailed))
+                let ok = audio::set_default_endpoint(&audio_now.sink_name);
+                self.after(ok, Failure::AudioFailed)
             }
             DaemonCommand::SetVolume { value } => {
-                let sink = audio_now.sink_name.clone();
-                let ok =
-                    tokio::task::spawn_blocking(move || audio::set_master_volume(&sink, value))
-                        .await
-                        .unwrap_or(false);
+                let ok = audio::set_master_volume(&audio_now.sink_name, value);
                 if ok {
                     self.shared.lock().unwrap().audio.volume_pct = value.min(100);
                     self.publish();
@@ -918,60 +941,24 @@ impl WindowsPodStudioService {
                 self.reply(ok.then_some(()).ok_or(Failure::AudioFailed))
             }
             DaemonCommand::ToggleMute => {
-                let sink = audio_now.sink_name.clone();
-                let ok = tokio::task::spawn_blocking(move || audio::toggle_master_mute(&sink))
-                    .await
-                    .unwrap_or(false);
-                if ok {
-                    let mut s = self.shared.lock().unwrap();
-                    s.audio.muted = !s.audio.muted;
-                    drop(s);
-                    self.publish();
-                }
-                self.reply(ok.then_some(()).ok_or(Failure::AudioFailed))
+                let ok = audio::toggle_master_mute(&audio_now.sink_name);
+                self.after(ok, Failure::AudioFailed)
             }
             DaemonCommand::SetMicTarget { target } => {
                 let endpoint = if target == "airpods" {
-                    audio_now.source_name.clone()
+                    &audio_now.source_name
                 } else {
-                    audio_now.laptop_source_name.clone()
+                    &audio_now.laptop_source_name
                 };
-                if endpoint.is_empty() {
-                    return self.reply(Err(Failure::MicFailed));
-                }
-                let ok =
-                    tokio::task::spawn_blocking(move || audio::set_default_endpoint(&endpoint))
-                        .await
-                        .unwrap_or(false);
-                self.refresh();
-                self.reply(ok.then_some(()).ok_or(Failure::MicFailed))
+                self.after(audio::set_default_endpoint(endpoint), Failure::MicFailed)
             }
             DaemonCommand::SetMicVolume { value } => {
-                let src = if audio_now.mic_on_headphones && !audio_now.source_name.is_empty() {
-                    audio_now.source_name.clone()
-                } else {
-                    audio_now.default_source.clone()
-                };
-                let ok = tokio::task::spawn_blocking(move || audio::set_mic_volume(&src, value))
-                    .await
-                    .unwrap_or(false);
-                self.refresh();
-                self.reply(ok.then_some(()).ok_or(Failure::MicFailed))
+                self.after(audio::set_mic_volume(&mic(), value), Failure::MicFailed)
             }
             DaemonCommand::ToggleMicMute => {
-                let src = if audio_now.mic_on_headphones && !audio_now.source_name.is_empty() {
-                    audio_now.source_name.clone()
-                } else {
-                    audio_now.default_source.clone()
-                };
-                let ok = tokio::task::spawn_blocking(move || audio::toggle_mic_mute(&src))
-                    .await
-                    .unwrap_or(false);
-                self.refresh();
-                self.reply(ok.then_some(()).ok_or(Failure::MicFailed))
+                self.after(audio::toggle_mic_mute(&mic()), Failure::MicFailed)
             }
 
-            /* ── App Preferences & Windows System Components ── */
             DaemonCommand::SetTheme { theme } => self.update_config(|cfg| cfg.theme = theme),
             DaemonCommand::SetAutoPause { enabled } => {
                 self.update_config(|cfg| cfg.auto_pause = enabled)
@@ -995,48 +982,45 @@ impl WindowsPodStudioService {
                 self.update_config(|cfg| cfg.connect_on_wear = enabled)
             }
             DaemonCommand::SetAutostart { enabled } => {
-                let ok = config::set_autostart(enabled);
-                if ok {
-                    self.update_config(|cfg| cfg.autostart = enabled)
-                } else {
-                    self.reply(Err(Failure::AudioFailed))
-                }
+                self.after(config::set_autostart(enabled), Failure::SystemFailed)
             }
             DaemonCommand::SetHotkeys { hotkeys } => {
-                let hk = hotkeys.clone();
-                let res = self.update_config(|cfg| cfg.hotkeys = hotkeys);
-                let _ = self.events.send(PodStudioWinEvent::HotkeysChanged(hk));
-                res
+                let out = self.update_config(|cfg| cfg.hotkeys = hotkeys.clone());
+                let _ = self.events.send(PodStudioWinEvent::HotkeysChanged(hotkeys));
+                out
             }
+            // These open a window of their own, and go on after answering.
             DaemonCommand::InstallWindowsDriver => {
-                let ok = tokio::task::spawn_blocking(components::install_driver_elevated)
-                    .await
-                    .unwrap_or(false);
-                self.refresh();
-                self.reply(ok.then_some(()).ok_or(Failure::SharingFailed))
+                self.after(components::install_driver(), Failure::SystemFailed)
+            }
+            DaemonCommand::UninstallWindowsDriver => {
+                self.after(components::uninstall_driver(), Failure::SystemFailed)
             }
             DaemonCommand::InstallWindowsApo => {
-                let sink = audio_now.sink_name.clone();
-                let ok =
-                    tokio::task::spawn_blocking(move || components::install_apo_elevated(&sink))
-                        .await
-                        .unwrap_or(false);
-                self.refresh();
-                self.reply(ok.then_some(()).ok_or(Failure::EqFailed))
+                self.after(components::install_apo(&output()), Failure::SystemFailed)
             }
             DaemonCommand::UninstallWindowsApo => {
-                let sink = audio_now.sink_name.clone();
-                let ok =
-                    tokio::task::spawn_blocking(move || components::uninstall_apo_elevated(&sink))
-                        .await
-                        .unwrap_or(false);
-                self.refresh();
-                self.reply(ok.then_some(()).ok_or(Failure::EqFailed))
+                self.after(components::uninstall_apo(), Failure::SystemFailed)
             }
 
-            _ => self.reply(Err(Failure::Unsupported)),
+            // Codecs are Windows' business. The rest needs the computer to introduce itself as
+            // Apple's, which hasn't been done on Windows yet: see `tools/windows-sdp-poc`.
+            DaemonCommand::SetCodec { .. }
+            | DaemonCommand::SetAntiHfp { .. }
+            | DaemonCommand::EnableLowEnergy
+            | DaemonCommand::SetSharing { .. }
+            | DaemonCommand::PairAgain
+            | DaemonCommand::GetLoudSounds
+            | DaemonCommand::SetLoudSounds { .. }
+            | DaemonCommand::GetTransparency
+            | DaemonCommand::SetTransparency { .. } => self.reply(Err(Failure::Unsupported)),
         }
     }
+}
+
+/// The heart rate stays in the app: other programs get the state without it.
+fn hide_heart(state: &mut Value) {
+    state["aap"]["heart"] = json!(podstudio_core::heart::HeartRate::default());
 }
 
 #[cfg(test)]
@@ -1045,7 +1029,7 @@ mod tests {
     use podstudio_core::{BatteryInfo, FormFactor};
 
     fn service(connected: bool) -> Arc<WindowsPodStudioService> {
-        let svc = WindowsPodStudioService::build(AppConfig::default(), None);
+        let svc = WindowsPodStudioService::build(AppConfig::default());
         let mut dev = BTDevice {
             mac: "AA:BB:CC:DD:EE:03".into(),
             name: "Renamed".into(),
@@ -1113,5 +1097,45 @@ mod tests {
                 assert_eq!(ev.address, "AA:BB:CC:DD:EE:03");
             }
         }
+    }
+
+    #[test]
+    fn heart_rate_stays_in_the_app() {
+        let svc = service(true);
+        svc.shared.lock().unwrap().aap_state.heart.bpm = Some(72);
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let out = rt.block_on(svc.answer(json!({ "action": "get_state" })));
+        assert_eq!(out["ok"], true);
+        assert!(out["state"]["aap"]["heart"]["bpm"].is_null());
+        assert_eq!(svc.snapshot().aap.heart.bpm, Some(72));
+        let ask = json!({ "action": "set_heart_rate", "enabled": true });
+        assert_eq!(rt.block_on(svc.answer(ask))["code"], "unsupported");
+    }
+
+    #[test]
+    fn disconnecting_them_on_purpose_lasts() {
+        let svc = service(false);
+        let worn = broadcast("AirPods Pro 3");
+        {
+            let mut s = svc.shared.lock().unwrap();
+            s.returning.arrived("AA:BB:CC:DD:EE:03");
+            s.returning.left("AA:BB:CC:DD:EE:03", false);
+            assert!(!s.returning.heard("AA:BB:CC:DD:EE:03", worn.is_worn(), now_ts()));
+        }
+        svc.on_ble_event(worn);
+        assert!(!svc.connecting.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn recordings_and_ears_take_turns() {
+        let svc = service(true);
+        let mut s = svc.shared.lock().unwrap();
+        assert!(s.on_ears(2).is_none());
+        assert!(matches!(s.on_ears(1), Some(Media::PauseForEars)));
+        s.paused = vec!["music".into()];
+        assert!(matches!(s.on_mic(true, true), Some(Media::PauseForMic)));
+        // Back in the ear during a call: it waits.
+        assert!(s.on_ears(2).is_none());
+        assert!(matches!(s.on_mic(false, true), Some(Media::Resume(apps)) if apps == ["music"]));
     }
 }

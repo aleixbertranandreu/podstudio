@@ -1,17 +1,24 @@
-//! Inspection and 1-click UAC installation of optional Windows components:
-//! - `PodStudioAAP.sys` (KMDF Bluetooth L2CAP driver for full AAP control)
-//! - `PodStudioAPO.dll` (Core Audio APO for Spatial Audio + 5-band EQ)
-//! - Windows Test-Signing detection (`TESTSIGNING` in `SystemStartOptions`)
+//! Which of the optional parts are there, and starting `podstudio setup` to change that.
 
 use crate::config;
 use podstudio_core::WindowsComponentsStatus;
 
-/// COM CLSID of `PodStudioAPO.dll` (`drivers/windows-apo`).
+/// The sound component in `drivers/windows-apo`.
 pub const PODSTUDIO_APO_CLSID: &str = "{8F4B9A21-7C3E-4D1F-A82E-51C0D94A2001}";
+
+/// Where an output says which effect goes over everything it plays: `PKEY_FX_ModeEffectClsid`.
+pub const APO_MODE_EFFECT: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6";
+
+/// Whether a file came with the app. The installers without the optional parts don't have them.
+fn comes_with_app(path: &str) -> bool {
+    std::env::current_exe().is_ok_and(|me| me.with_file_name(path).exists())
+}
 
 /// Returns the status of all Windows system components for the Settings UI.
 pub fn status(active_endpoint_id: &str, kmdf_active: bool) -> WindowsComponentsStatus {
     WindowsComponentsStatus {
+        kmdf_available: comes_with_app(r"driver\PodStudioAAP.inf"),
+        apo_available: comes_with_app(r"apo\PodStudioAPO.dll"),
         kmdf_installed: kmdf_active || is_kmdf_service_registered(),
         kmdf_active,
         apo_installed: is_apo_registered(),
@@ -65,19 +72,8 @@ pub fn is_apo_attached_to(endpoint_id: &str) -> bool {
     let fx_key = format!(
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{guid}\FxProperties"
     );
-    // PKEY_FX_StreamEffectClsid = {D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},5
-    // PKEY_FX_ModeEffectClsid   = {D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},6
-    for val in [
-        "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5",
-        "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6",
-    ] {
-        if read_hklm_sz(&fx_key, val)
-            .is_some_and(|v| v.eq_ignore_ascii_case(PODSTUDIO_APO_CLSID))
-        {
-            return true;
-        }
-    }
-    false
+    read_hklm_sz(&fx_key, APO_MODE_EFFECT)
+        .is_some_and(|v| v.eq_ignore_ascii_case(PODSTUDIO_APO_CLSID))
 }
 
 #[cfg(not(windows))]
@@ -85,64 +81,43 @@ pub fn is_apo_attached_to(_endpoint_id: &str) -> bool {
     false
 }
 
-/// Launches the bundled elevated PowerShell helper script via UAC (`ShellExecuteW("runas")`).
+/// Runs `podstudio setup` as administrator. Windows asks the user first, and it goes on in a
+/// window of its own.
 #[cfg(windows)]
-pub fn run_helper_script(script_name: &str, extra_args: &str) -> bool {
-    use std::path::PathBuf;
-    use windows::core::HSTRING;
+fn set_up(what: &str) -> bool {
+    use windows::core::{w, HSTRING};
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    let script_path = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("scripts").join(script_name)))
-        .filter(|p| p.exists())
-        .or_else(|| {
-            let p = PathBuf::from("scripts").join(script_name);
-            p.exists().then_some(p)
-        });
-    let Some(script) = script_path else {
-        return false;
+    let Ok(me) = std::env::current_exe() else { return false };
+    let args = HSTRING::from(format!("setup {what}"));
+    let started = unsafe {
+        ShellExecuteW(None, w!("runas"), &HSTRING::from(me.as_path()), &args, None, SW_SHOWNORMAL)
     };
-    let params = format!(
-        "-NoProfile -ExecutionPolicy Bypass -File \"{}\" {}",
-        script.display(),
-        extra_args
-    );
-    let verb = HSTRING::from("runas");
-    let file = HSTRING::from("powershell.exe");
-    let args = HSTRING::from(params);
-    unsafe {
-        let h = ShellExecuteW(None, &verb, &file, &args, None, SW_SHOWNORMAL);
-        (h.0 as isize) > 32
-    }
+    started.0 as isize > 32
 }
 
 #[cfg(not(windows))]
-pub fn run_helper_script(_script_name: &str, _extra_args: &str) -> bool {
+fn set_up(_what: &str) -> bool {
     false
 }
 
-pub fn install_driver_elevated() -> bool {
-    run_helper_script("install-driver.ps1", "")
+pub fn install_driver() -> bool {
+    set_up("driver")
 }
 
-pub fn install_apo_elevated(endpoint_id: &str) -> bool {
-    let arg = if endpoint_id.is_empty() {
-        String::new()
-    } else {
-        format!("-EndpointId \"{}\"", endpoint_id.replace('"', ""))
-    };
-    run_helper_script("install-apo.ps1", &arg)
+pub fn uninstall_driver() -> bool {
+    set_up("driver remove")
 }
 
-pub fn uninstall_apo_elevated(endpoint_id: &str) -> bool {
-    let arg = if endpoint_id.is_empty() {
-        "-Uninstall".to_string()
-    } else {
-        format!("-Uninstall -EndpointId \"{}\"", endpoint_id.replace('"', ""))
-    };
-    run_helper_script("install-apo.ps1", &arg)
+/// Puts the sound component in this output, and only in this one.
+pub fn install_apo(endpoint_id: &str) -> bool {
+    !endpoint_id.is_empty() && set_up(&format!("sound {endpoint_id}"))
+}
+
+/// Takes it out of wherever it was put.
+pub fn uninstall_apo() -> bool {
+    set_up("sound remove")
 }
 
 #[cfg(windows)]

@@ -9,7 +9,7 @@ use podstudio_core::ble::{
 };
 use podstudio_core::{BTDevice, BleProximityEvent, Failure};
 use crate::attention::Listen;
-use crate::returning::Left;
+use podstudio_core::returning::Left;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

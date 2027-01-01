@@ -3,7 +3,7 @@ name = "podstudio-windows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Full native Windows 10/11 backend (WinRT BT/BLE, WASAPI, SMTC, KMDF L2CAP AAP, APO DSP bridge, Named Pipe IPC)"
+description = "PodStudio's side of Windows 10 and 11"
 
 [dependencies]
 podstudio-core.workspace = true

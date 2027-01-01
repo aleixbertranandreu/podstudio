@@ -81,27 +81,22 @@ pub struct MicTestProgress {
     pub progress: f32,
 }
 
-/// Global keyboard shortcuts (Windows `RegisterHotKey`). Empty string disables the shortcut.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Keyboard shortcuts that work in any app, such as `Ctrl+Alt+P` (Windows). None until the user
+/// chooses them: on many keyboards, Ctrl+Alt is how letters' third symbols are typed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct HotkeyConfig {
     pub toggle_popover: String,
     pub cycle_mode: String,
 }
 
-impl Default for HotkeyConfig {
-    fn default() -> Self {
-        Self {
-            toggle_popover: "Ctrl+Alt+P".into(),
-            cycle_mode: "Ctrl+Alt+M".into(),
-        }
-    }
-}
-
 /// Status of optional Windows system components (KMDF L2CAP driver, Spatial/EQ APO, autostart).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct WindowsComponentsStatus {
+    /// They came with the app, and can be installed.
+    pub kmdf_available: bool,
+    pub apo_available: bool,
     pub kmdf_installed: bool,
     pub kmdf_active: bool,
     pub apo_installed: bool,
@@ -816,6 +811,7 @@ pub enum DaemonCommand {
     SetAutostart { enabled: bool },
     SetHotkeys { hotkeys: HotkeyConfig },
     InstallWindowsDriver,
+    UninstallWindowsDriver,
     InstallWindowsApo,
     UninstallWindowsApo,
 }

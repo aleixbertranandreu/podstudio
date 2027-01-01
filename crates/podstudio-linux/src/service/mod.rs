@@ -20,7 +20,7 @@ use shared::*;
 use crate::att;
 use crate::away::{self, Away};
 use crate::attention::{Attention, Listen};
-use crate::returning::{Left, Returning};
+use podstudio_core::returning::{Left, Returning};
 use crate::audio;
 use crate::bluez::{self, BluezSignal, Scanner};
 use crate::config;

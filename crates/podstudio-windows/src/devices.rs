@@ -89,24 +89,56 @@ mod registry {
     }
 }
 
-/// Paired AirPods and Beats, connected ones first.
+/// Paired AirPods and Beats. Finding them takes a while, so they're kept: whether they're
+/// connected can then be asked often.
+#[derive(Default)]
+pub struct Paired {
+    #[cfg(windows)]
+    known: Vec<(BTDevice, windows::Devices::Bluetooth::BluetoothDevice)>,
+}
+
+impl Paired {
+    /// Connected ones first. `again` looks for new ones too. None if Bluetooth doesn't answer.
+    #[cfg(windows)]
+    pub fn list(&mut self, again: bool) -> Option<Vec<BTDevice>> {
+        use windows::Devices::Bluetooth::BluetoothConnectionStatus;
+
+        if again {
+            self.known = find_paired().ok()?;
+        }
+        for (dev, bt) in &mut self.known {
+            dev.connected = bt.ConnectionStatus().ok() == Some(BluetoothConnectionStatus::Connected);
+            if let Ok(name) = bt.Name() {
+                dev.name = name.to_string();
+            }
+        }
+        let mut list: Vec<_> = self.known.iter().map(|(dev, _)| dev.clone()).collect();
+        list.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
+        Some(list)
+    }
+
+    #[cfg(not(windows))]
+    pub fn list(&mut self, _again: bool) -> Option<Vec<BTDevice>> {
+        None
+    }
+}
+
 #[cfg(windows)]
-pub fn list_paired_devices() -> windows::core::Result<Vec<BTDevice>> {
-    use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice};
+fn find_paired(
+) -> windows::core::Result<Vec<(BTDevice, windows::Devices::Bluetooth::BluetoothDevice)>> {
+    use windows::Devices::Bluetooth::BluetoothDevice;
     use windows::Devices::Enumeration::DeviceInformation;
 
     let products = registry::product_ids();
     let selector = BluetoothDevice::GetDeviceSelectorFromPairingState(true)?;
     let mut devices = Vec::new();
     for info in DeviceInformation::FindAllAsyncAqsFilter(&selector)?.get()? {
-        let Ok(bt) = info
+        let found = info
             .Id()
             .and_then(|id| BluetoothDevice::FromIdAsync(&id))
             .and_then(|op| op.get())
-        else {
-            continue;
-        };
-        let addr = bt.BluetoothAddress()?;
+            .and_then(|bt| Ok((bt.BluetoothAddress()?, bt.Name()?.to_string(), bt)));
+        let Ok((addr, name, bt)) = found else { continue };
         let mac = (0..6)
             .rev()
             .map(|i| format!("{:02X}", (addr >> (i * 8)) & 0xFF))
@@ -114,8 +146,7 @@ pub fn list_paired_devices() -> windows::core::Result<Vec<BTDevice>> {
             .join(":");
         let product_id = products.get(&mac).cloned().unwrap_or_default();
         let mut dev = BTDevice {
-            name: bt.Name()?.to_string(),
-            connected: bt.ConnectionStatus()? == BluetoothConnectionStatus::Connected,
+            name,
             paired: true,
             trusted: true,
             vendor_id: if product_id.is_empty() { "" } else { "004c" }.into(),
@@ -125,16 +156,10 @@ pub fn list_paired_devices() -> windows::core::Result<Vec<BTDevice>> {
         };
         if dev.is_supported() {
             dev.hydrate_capabilities();
-            devices.push(dev);
+            devices.push((dev, bt));
         }
     }
-    devices.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
     Ok(devices)
-}
-
-#[cfg(not(windows))]
-pub fn list_paired_devices() -> Result<Vec<BTDevice>, String> {
-    Err("only available on Windows".into())
 }
 
 /// Watches Bluetooth device pairing and connection changes via WinRT `DeviceWatcher`
@@ -200,83 +225,48 @@ where
     Err("only available on Windows".into())
 }
 
-/// Connects paired Bluetooth headphones by enabling A2DP Sink + Hands-Free services
-/// and forcing an uncached SDP/RFCOMM query to trigger the Windows Bluetooth link.
+/// Connects them the way Windows' own sound settings do: by asking their audio device to.
 #[cfg(windows)]
-pub fn connect_device(mac: &str) -> Result<(), String> {
-    use windows::core::GUID;
+pub fn connect_device(mac: &str, name: &str) -> Result<(), String> {
+    use std::time::Duration;
     use windows::Devices::Bluetooth::{
         BluetoothCacheMode, BluetoothConnectionStatus, BluetoothDevice,
     };
-    use windows::Win32::Devices::Bluetooth::{
-        BluetoothFindFirstRadio, BluetoothFindRadioClose, BluetoothSetServiceState,
-        BLUETOOTH_ADDRESS, BLUETOOTH_ADDRESS_0, BLUETOOTH_DEVICE_INFO, BLUETOOTH_FIND_RADIO_PARAMS,
-        BLUETOOTH_SERVICE_ENABLE,
-    };
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
 
-    let addr = parse_mac_u64(mac).ok_or_else(|| "Invalid Bluetooth MAC".to_string())?;
-
-    // 1. Ensure A2DP Audio Sink & Hands-Free services are enabled on the local radio.
-    const A2DP_SINK: GUID = GUID::from_u128(0x0000110b_0000_1000_8000_00805f9b34fb);
-    const HFP_HF: GUID = GUID::from_u128(0x0000111e_0000_1000_8000_00805f9b34fb);
-
-    unsafe {
-        let params = BLUETOOTH_FIND_RADIO_PARAMS {
-            dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32,
-        };
-        let mut radio = HANDLE::default();
-        if let Ok(find) = BluetoothFindFirstRadio(&params, &mut radio) {
-            let info = BLUETOOTH_DEVICE_INFO {
-                dwSize: std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32,
-                Address: BLUETOOTH_ADDRESS {
-                    Anonymous: BLUETOOTH_ADDRESS_0 { ullLong: addr },
-                },
-                ..Default::default()
-            };
-            let _ = BluetoothSetServiceState(radio, &info, &A2DP_SINK, BLUETOOTH_SERVICE_ENABLE);
-            let _ = BluetoothSetServiceState(radio, &info, &HFP_HF, BLUETOOTH_SERVICE_ENABLE);
-            let _ = CloseHandle(radio);
-            let _ = BluetoothFindRadioClose(find);
-        }
-    }
-
-    // 2. Wake the ACL link through WinRT BluetoothDevice uncached service discovery.
+    let addr = parse_mac_u64(mac).ok_or("That isn't a Bluetooth address")?;
     let bt = BluetoothDevice::FromBluetoothAddressAsync(addr)
         .and_then(|op| op.get())
-        .map_err(|e| format!("BluetoothDevice lookup failed: {e}"))?;
-
-    if bt.ConnectionStatus().ok() == Some(BluetoothConnectionStatus::Connected) {
-        return Ok(());
+        .map_err(|e| e.to_string())?;
+    let connected = || bt.ConnectionStatus().ok() == Some(BluetoothConnectionStatus::Connected);
+    if !crate::audio::ask_to_connect(mac, name) {
+        // No audio device to ask. Looking at what they offer connects to them for a while, and
+        // they usually take it from there.
+        let _ = bt
+            .GetRfcommServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)
+            .and_then(|op| op.get());
     }
-
-    let _ = bt
-        .GetRfcommServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)
-        .and_then(|op| op.get());
-
-    // Give bthport/audio stack a moment to settle connection status.
-    for _ in 0..10 {
-        if bt.ConnectionStatus().ok() == Some(BluetoothConnectionStatus::Connected) {
+    for _ in 0..40 {
+        if connected() {
             return Ok(());
         }
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(250));
     }
-
-    if bt.ConnectionStatus().ok() == Some(BluetoothConnectionStatus::Connected) {
-        Ok(())
-    } else {
-        Err("Headphones did not answer connection request".into())
-    }
+    Err("The headphones didn't answer".into())
 }
 
 #[cfg(not(windows))]
-pub fn connect_device(_mac: &str) -> Result<(), String> {
+pub fn connect_device(_mac: &str, _name: &str) -> Result<(), String> {
     Err("only available on Windows".into())
 }
 
-/// Cleanly disconnects a Bluetooth Classic device via `IOCTL_BTH_DISCONNECT_DEVICE`.
+/// Ends their connection to this computer.
 #[cfg(windows)]
-pub fn disconnect_device(mac: &str) -> Result<(), String> {
+pub fn disconnect_device(mac: &str, name: &str) -> Result<(), String> {
+    hang_up(mac).or_else(|err| crate::audio::ask_to_disconnect(mac, name).then_some(()).ok_or(err))
+}
+
+#[cfg(windows)]
+fn hang_up(mac: &str) -> Result<(), String> {
     use windows::Win32::Devices::Bluetooth::{
         BluetoothFindFirstRadio, BluetoothFindRadioClose, BLUETOOTH_FIND_RADIO_PARAMS,
     };
@@ -312,7 +302,7 @@ pub fn disconnect_device(mac: &str) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-pub fn disconnect_device(_mac: &str) -> Result<(), String> {
+pub fn disconnect_device(_mac: &str, _name: &str) -> Result<(), String> {
     Err("only available on Windows".into())
 }
 

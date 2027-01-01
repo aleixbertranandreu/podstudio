@@ -1,14 +1,9 @@
-//! Full native Windows 10/11 backend for PodStudio v3.3+.
+//! PodStudio's side of Windows 10 and 11.
 //!
-//! Operates in two seamless tiers:
-//! 1. **Zero-Driver Mode**: WinRT Bluetooth device enumeration + connect/disconnect,
-//!    WinRT BLE Continuity (`0x004C`) + proximity keys + open-lid pop-up + connect-on-wear,
-//!    complete WASAPI output/mic control + `IPolicyConfig` + 3s Mic Test, SMTC auto-pause,
-//!    Windows Toast notifications, Named Pipe IPC (`\\.\pipe\podstudio`), and autostart.
-//! 2. **Full AAP + DSP Mode (`PodStudioAAP.sys` + `PodStudioAPO.dll`)**:
-//!    Automatically upgrades when the KMDF L2CAP driver is active for full bidirectional
-//!    AAP control (ANC / Transparency / Adaptive / Off, Conversation Awareness, Rename,
-//!    Heart Rate, Head Tracking IMU + OpenTrack) and Spatial Audio + 5-band EQ via shared memory.
+//! It works in two steps. On its own: battery and pop-up from the headphones' broadcasts,
+//! connection, sound, microphone, media and notifications. With two optional parts that go
+//! inside Windows, everything else: the driver in `drivers/windows-kmdf` for what's asked of the
+//! headphones, and the component in `drivers/windows-apo` for Spatial Audio and the equalizer.
 
 pub mod appearance;
 pub mod audio;
@@ -22,12 +17,14 @@ pub mod kmdf_bridge;
 pub mod l2cap;
 pub mod notify;
 pub mod service;
+#[cfg(windows)]
+pub mod setup;
 pub mod smtc;
 pub mod sound;
 
 pub use kmdf_bridge::{
     IoctlError, KmdfConnectRequest, KmdfDriverStatus, IOCTL_PODSTUDIO_CONNECT_L2CAP,
     IOCTL_PODSTUDIO_DISCONNECT_L2CAP, IOCTL_PODSTUDIO_GET_STATUS, IOCTL_PODSTUDIO_RECV_AAP,
-    IOCTL_PODSTUDIO_SEND_AAP, PODSTUDIO_AAP_MTU, PODSTUDIO_DEVICE_LINK,
+    IOCTL_PODSTUDIO_SEND_AAP, PODSTUDIO_AAP_MTU,
 };
 pub use service::{PodStudioWinEvent, WindowsPodStudioService};

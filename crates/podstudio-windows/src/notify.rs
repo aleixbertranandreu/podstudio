@@ -1,4 +1,18 @@
-//! Native Windows Toast notifications via WinRT `ToastNotificationManager`.
+//! Windows' own notifications.
+
+/// How Windows knows the app. The installer's shortcut has it too.
+pub const APP_ID: &str = "app.podstudio.desktop";
+
+/// Tells Windows the name and icon to show for the app's notifications, which it drops when it
+/// doesn't know who they're from.
+pub fn register() {
+    let key = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
+    crate::config::set_user_value(&key, "DisplayName", "PodStudio");
+    let icon = std::env::current_exe().ok().map(|me| me.with_file_name("podstudio.png"));
+    if let Some(icon) = icon.filter(|path| path.exists()) {
+        crate::config::set_user_value(&key, "IconUri", &icon.to_string_lossy());
+    }
+}
 
 #[cfg(windows)]
 pub fn send_toast(title: &str, body: &str) {
@@ -26,8 +40,7 @@ pub fn send_toast(title: &str, body: &str) {
     let Ok(toast) = ToastNotification::CreateToastNotification(&doc) else {
         return;
     };
-    // Use the app AUMID (falls back cleanly when launched unpackaged).
-    let aumid = HSTRING::from("app.podstudio.desktop");
+    let aumid = HSTRING::from(APP_ID);
     if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(&aumid) {
         let _ = notifier.Show(&toast);
     }

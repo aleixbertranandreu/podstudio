@@ -103,6 +103,13 @@ impl Lang {
             _ => self.mode(mode),
         }
     }
+    pub fn shortcut_taken(self, keys: &str) -> String {
+        match self {
+            Self::En => format!("Another app already uses {keys}"),
+            Self::Es => format!("Otra aplicación ya usa {keys}"),
+            Self::Ca => format!("Una altra aplicació ja fa servir {keys}"),
+        }
+    }
     pub fn low_battery(self, pct: u8) -> String {
         match self {
             Self::En => format!("Low battery: {pct}% left"),

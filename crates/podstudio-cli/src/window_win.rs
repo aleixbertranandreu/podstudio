@@ -1,13 +1,12 @@
-//! Windows ephemeral window manager: spawns `podstudio-desktop.exe --window` only when
-//! the user opens the popover or an open-lid pop-up appears, and attaches it to a Win32
-//! Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) so no WebView2 process is ever orphaned.
+//! The app's window on Windows: `podstudio-desktop.exe --window`, which is there only while
+//! there's something to show. See `window.rs` for how they talk; it's the same on Linux.
 
 use podstudio_core::{BleProximityEvent, DaemonCommand, MicTestProgress};
 use podstudio_windows::WindowsPodStudioService;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
@@ -17,6 +16,7 @@ use windows::Win32::System::JobObjects::{
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
+use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -38,6 +38,12 @@ impl AskWin {
     }
 }
 
+/// A thread that failed while holding it leaves nothing half done here.
+pub fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+/// Ends the window if this program ends in any way, even if something kills it.
 struct JobGuard(HANDLE);
 
 impl JobGuard {
@@ -102,6 +108,13 @@ impl WindowWin {
             self.running = self.start();
         }
         if let Some(running) = &self.running {
+            if let Some(id) = running.program.id() {
+                // Only the program the user is clicking on may take the keyboard, or whoever it
+                // says. The window needs it to hide when the user goes elsewhere.
+                unsafe {
+                    let _ = AllowSetForegroundWindow(id);
+                }
+            }
             let _ = running.to.send(ask.message());
             self.pending = Some(ask);
         }

@@ -19,6 +19,26 @@ pub fn matches_mac_in_string(haystack: &str, mac: &str) -> bool {
     haystack.to_ascii_lowercase().contains(&mac_hex)
 }
 
+/// Made by Windows' Bluetooth drivers.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_bluetooth(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.contains("bthenum") || path.contains("bthhfenum")
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_for_calls(path: &str) -> bool {
+    path.to_ascii_lowercase().contains("bthhfenum")
+}
+
+/// `{2}.\\?\bthhfenum#bthhfpaudio#8&1&0&97#{…}\…` is the device `bthhfenum\bthhfpaudio\8&1&0&97`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn instance_id(path: &str) -> Option<String> {
+    let (_, path) = path.split_once(r"\\?\")?;
+    let parts: Vec<&str> = path.splitn(4, '#').collect();
+    (parts.len() == 4).then(|| parts[..3].join(r"\"))
+}
+
 #[cfg(windows)]
 mod win {
     use super::*;
@@ -28,9 +48,13 @@ mod win {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
         eCapture, eCommunications, eConsole, eMultimedia, eRender, AudioSessionStateActive,
-        EDataFlow, ERole, IAudioCaptureClient, IAudioClient, IAudioRenderClient,
+        EDataFlow, ERole, IAudioCaptureClient, IDeviceTopology, IAudioClient, IAudioRenderClient,
         IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-        AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, WAVEFORMATEX,
+        AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE, DEVICE_STATE_ACTIVE, DEVICE_STATE_UNPLUGGED,
+        WAVEFORMATEX,
+    };
+    use windows::Win32::Media::KernelStreaming::{
+        IKsControl, KSIDENTIFIER, KSIDENTIFIER_0, KSIDENTIFIER_0_0, KSPROPERTY_TYPE_GET,
     };
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Com::{
@@ -38,12 +62,6 @@ mod win {
         STGM_READ,
     };
     use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
-
-    /// `DEVPKEY_Device_InstanceId` (`{78c34fc8-104a-4aca-9ea4-524d52996e57}`, 256)
-    const PKEY_DEVICE_INSTANCE_ID: PROPERTYKEY = PROPERTYKEY {
-        fmtid: GUID::from_u128(0x78c34fc8_104a_4aca_9ea4_524d52996e57),
-        pid: 256,
-    };
 
     /// Undocumented but stable Windows Vista/7/10/11 COM `CPolicyConfigClient` / `IPolicyConfig`.
     const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
@@ -101,25 +119,129 @@ mod win {
         String::new()
     }
 
-    unsafe fn device_matches_headphones(dev: &IMMDevice, mac: &str, name: &str) -> bool {
-        let inst = device_prop_str(dev, &PKEY_DEVICE_INSTANCE_ID);
-        if matches_mac_in_string(&inst, mac) {
-            return true;
+    /// The device an endpoint plays through or records from, as the path of its driver:
+    /// `{2}.\\?\bthenum#{0000110b-…}_vid&…#7&…&aabbccddeeff_c00000000#{…}\…`.
+    unsafe fn driver_id(dev: &IMMDevice) -> String {
+        dev.Activate::<IDeviceTopology>(CLSCTX_ALL, None)
+            .and_then(|topology| topology.GetConnector(0))
+            .and_then(|connector| connector.GetDeviceIdConnectedTo())
+            .map(|pw| {
+                let s = pw.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(pw.0.cast()));
+                s
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether the device at this path, or the one it hangs from, has this address. The one for
+    /// calls doesn't have it itself.
+    unsafe fn hangs_from(path: &str, mac: &str) -> bool {
+        use windows::Win32::Devices::DeviceAndDriverInstallation::{
+            CM_Get_Device_IDW, CM_Get_Parent, CM_Locate_DevNodeW, CM_LOCATE_DEVNODE_NORMAL,
+            CR_SUCCESS,
+        };
+        let Some(instance) = instance_id(path) else { return false };
+        let wide: Vec<u16> = instance.encode_utf16().chain([0]).collect();
+        let mut node = 0u32;
+        if CM_Locate_DevNodeW(&mut node, PCWSTR(wide.as_ptr()), CM_LOCATE_DEVNODE_NORMAL)
+            != CR_SUCCESS
+        {
+            return false;
         }
-        let id = device_id(dev);
-        if matches_mac_in_string(&id, mac) {
-            return true;
-        }
-        if !name.is_empty() {
-            let friendly = device_prop_str(dev, &PKEY_Device_FriendlyName);
-            if friendly
-                .to_ascii_lowercase()
-                .contains(&name.to_ascii_lowercase())
-            {
-                return true;
+        for _ in 0..3 {
+            let mut buf = [0u16; 400];
+            if CM_Get_Device_IDW(node, &mut buf, 0) == CR_SUCCESS {
+                let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+                if matches_mac_in_string(&String::from_utf16_lossy(&buf[..len]), mac) {
+                    return true;
+                }
             }
+            let mut parent = 0u32;
+            if CM_Get_Parent(&mut parent, node, 0) != CR_SUCCESS {
+                break;
+            }
+            node = parent;
         }
         false
+    }
+
+    unsafe fn device_matches_headphones(dev: &IMMDevice, mac: &str, name: &str) -> bool {
+        let path = driver_id(dev);
+        if matches_mac_in_string(&path, mac) || hangs_from(&path, mac) {
+            return true;
+        }
+        // By name only if they're Bluetooth, or there's no telling.
+        !name.is_empty()
+            && (path.is_empty() || is_bluetooth(&path))
+            && device_prop_str(dev, &PKEY_Device_FriendlyName)
+                .to_lowercase()
+                .contains(&name.to_lowercase())
+    }
+
+    /// The output for these headphones, even while they aren't connected.
+    pub fn output_of(mac: &str, name: &str) -> String {
+        unsafe {
+            let Some(en) = enumerator() else { return String::new() };
+            let there = DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0);
+            let all: Vec<_> = enumerate_devices(&en, eRender, there)
+                .into_iter()
+                .filter(|dev| device_matches_headphones(dev, mac, name))
+                .collect();
+            let stereo = all.iter().find(|dev| !is_for_calls(&driver_id(dev)));
+            stereo.or(all.first()).map(|dev| device_id(dev)).unwrap_or_default()
+        }
+    }
+
+    /// Asks their audio drivers to connect or disconnect. False if there's nobody to ask.
+    unsafe fn ask_drivers(mac: &str, name: &str, connect: bool) -> bool {
+        /// `KSPROPSETID_BtAudio`
+        const BLUETOOTH_AUDIO: GUID = GUID::from_u128(0x7fa06c40_b8f6_4c7e_8556_e8c33a12e54d);
+        const ONESHOT_RECONNECT: u32 = 0;
+        const ONESHOT_DISCONNECT: u32 = 1;
+
+        let Some(en) = enumerator() else { return false };
+        let there = DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0);
+        let mut asked = false;
+        for flow in [eRender, eCapture] {
+            for dev in enumerate_devices(&en, flow, there) {
+                if !device_matches_headphones(&dev, mac, name) {
+                    continue;
+                }
+                let wide: Vec<u16> = driver_id(&dev).encode_utf16().chain([0]).collect();
+                let control = en
+                    .GetDevice(PCWSTR(wide.as_ptr()))
+                    .and_then(|driver| driver.Activate::<IKsControl>(CLSCTX_ALL, None));
+                let Ok(control) = control else { continue };
+                let property = KSIDENTIFIER {
+                    Anonymous: KSIDENTIFIER_0 {
+                        Anonymous: KSIDENTIFIER_0_0 {
+                            Set: BLUETOOTH_AUDIO,
+                            Id: if connect { ONESHOT_RECONNECT } else { ONESHOT_DISCONNECT },
+                            Flags: KSPROPERTY_TYPE_GET,
+                        },
+                    },
+                };
+                let mut bytes = 0u32;
+                asked |= control
+                    .KsProperty(
+                        &property,
+                        std::mem::size_of::<KSIDENTIFIER>() as u32,
+                        std::ptr::null_mut(),
+                        0,
+                        &mut bytes,
+                    )
+                    .is_ok();
+            }
+        }
+        asked
+    }
+
+    pub fn ask_to_connect(mac: &str, name: &str) -> bool {
+        unsafe { ask_drivers(mac, name, true) }
+    }
+
+    pub fn ask_to_disconnect(mac: &str, name: &str) -> bool {
+        unsafe { ask_drivers(mac, name, false) }
     }
 
     unsafe fn read_endpoint_volume(dev: &IMMDevice) -> (u8, bool) {
@@ -134,8 +256,12 @@ mod win {
         (pct, muted)
     }
 
-    unsafe fn enumerate_devices(en: &IMMDeviceEnumerator, flow: EDataFlow) -> Vec<IMMDevice> {
-        let Ok(coll) = en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else {
+    unsafe fn enumerate_devices(
+        en: &IMMDeviceEnumerator,
+        flow: EDataFlow,
+        state: DEVICE_STATE,
+    ) -> Vec<IMMDevice> {
+        let Ok(coll) = en.EnumAudioEndpoints(flow, state) else {
             return Vec::new();
         };
         let count = coll.GetCount().unwrap_or(0);
@@ -162,19 +288,19 @@ mod win {
             st.default_source = def_capture.clone();
 
             // Render endpoints: find the AirPods A2DP/HFP output
-            let renders = enumerate_devices(&en, eRender);
+            let renders = enumerate_devices(&en, eRender, DEVICE_STATE_ACTIVE);
             let mut matched_render: Option<IMMDevice> = None;
             for dev in &renders {
                 if !mac.is_empty() && device_matches_headphones(dev, mac, dev_name) {
-                    let friendly = device_prop_str(dev, &PKEY_Device_FriendlyName);
-                    // Prefer stereo "Headphones" over "Hands-Free" if both exist
-                    let is_hf = friendly.to_ascii_lowercase().contains("hands-free");
+                    // Older versions of Windows show two: the stereo one is for listening.
+                    let is_hf = is_for_calls(&driver_id(dev));
                     if matched_render.is_none() || !is_hf {
                         matched_render = Some(dev.clone());
                         st.active_profile = if is_hf {
                             "headset-head-unit".into()
                         } else {
-                            "aac".into()
+                            // Windows doesn't say which codec it uses.
+                            "a2dp".into()
                         };
                     }
                 }
@@ -195,7 +321,7 @@ mod win {
             }
 
             // Capture endpoints: find AirPods mic and the computer's built-in/other mic
-            let captures = enumerate_devices(&en, eCapture);
+            let captures = enumerate_devices(&en, eCapture, DEVICE_STATE_ACTIVE);
             let mut matched_capture: Option<IMMDevice> = None;
             for dev in &captures {
                 let id = device_id(dev);
@@ -207,11 +333,8 @@ mod win {
                     let (pct, muted) = read_endpoint_volume(dev);
                     st.mic_volume_pct = pct;
                     st.mic_muted = muted;
-                } else if st.laptop_source_name.is_empty() {
-                    let inst = device_prop_str(dev, &PKEY_DEVICE_INSTANCE_ID).to_ascii_uppercase();
-                    if !inst.contains("BTHENUM") && !inst.contains("BTHHFENUM") {
-                        st.laptop_source_name = id;
-                    }
+                } else if st.laptop_source_name.is_empty() && !is_bluetooth(&driver_id(dev)) {
+                    st.laptop_source_name = id;
                 }
             }
 
@@ -309,8 +432,8 @@ mod win {
         }
     }
 
-    /// Returns true if any active audio capture session is currently recording from `endpoint_id`.
-    pub fn is_capture_endpoint_active(endpoint_id: &str) -> bool {
+    /// Whether any app is playing on this output or recording from this microphone.
+    pub fn is_in_use(endpoint_id: &str) -> bool {
         if endpoint_id.is_empty() {
             return false;
         }
@@ -483,7 +606,9 @@ mod win {
             let out_len = ((recorded_mono.len() as u64) * u64::from(ren_rate)
                 / u64::from(sample_rate)) as usize;
             let mut pos = 0usize;
-            while pos < out_len {
+            // An output that stops taking sound would keep us here forever.
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            while pos < out_len && std::time::Instant::now() < limit {
                 let padding = ren_client.GetCurrentPadding().unwrap_or(0) as usize;
                 let avail = buf_frames.saturating_sub(padding);
                 if avail == 0 {
@@ -621,10 +746,10 @@ pub fn set_default_endpoint(endpoint_id: &str) -> bool {
     }
 }
 
-pub fn is_capture_endpoint_active(endpoint_id: &str) -> bool {
+pub fn is_in_use(endpoint_id: &str) -> bool {
     #[cfg(windows)]
     {
-        win::is_capture_endpoint_active(endpoint_id)
+        win::is_in_use(endpoint_id)
     }
     #[cfg(not(windows))]
     {
@@ -648,9 +773,37 @@ where
     }
 }
 
+/// The output for these headphones, even while they aren't connected.
+pub fn output_of(mac: &str, name: &str) -> String {
+    #[cfg(windows)]
+    {
+        win::output_of(mac, name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (mac, name);
+        String::new()
+    }
+}
+
+#[cfg(windows)]
+pub use win::{ask_to_connect, ask_to_disconnect};
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_driver_paths() {
+        let calls = r"{2}.\\?\bthhfenum#bthhfpaudio#8&39e29755&0&97#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\wave";
+        assert_eq!(instance_id(calls).unwrap(), r"bthhfenum\bthhfpaudio\8&39e29755&0&97");
+        assert!(is_bluetooth(calls) && is_for_calls(calls));
+        let stereo = r"{2}.\\?\bthenum#{0000110b-0000-1000-8000-00805f9b34fb}_vid&0001004c_pid&2027#7&1&0&aabbccddeeff_c00000000#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\sourcesinkwave";
+        assert!(is_bluetooth(stereo) && !is_for_calls(stereo));
+        assert!(matches_mac_in_string(stereo, "AA:BB:CC:DD:EE:FF"));
+        assert!(!is_bluetooth(r"{2}.\\?\hdaudio#func_01#4&1#{6994ad04}\wave"));
+        assert_eq!(instance_id(""), None);
+    }
 
     #[test]
     fn matches_mac_in_pnp_instance_id() {

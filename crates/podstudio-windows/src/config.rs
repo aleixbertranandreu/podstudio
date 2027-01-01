@@ -1,13 +1,20 @@
 //! Persistent config (`%APPDATA%\PodStudio\config.json`), runtime state
-//! (`%LOCALAPPDATA%\PodStudio\state.json`), Named Pipe path, and Windows autostart.
+//! (`%LOCALAPPDATA%\PodStudio\state.json`), the name of the pipe, and starting with Windows.
 
 use podstudio_core::AppConfig;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-/// Named pipe used by `podstudio.exe` CLI commands to talk to the running tray app.
-pub const PIPE_NAME: &str = r"\\.\pipe\podstudio";
+/// Where the app listens to the `podstudio` command. Each user has their own.
+pub fn pipe_name() -> String {
+    let user: String = env::var("USERNAME")
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
+    format!(r"\\.\pipe\podstudio-{user}")
+}
 
 fn base(var: &str) -> PathBuf {
     env::var(var)
@@ -102,51 +109,61 @@ pub fn is_autostart_enabled() -> bool {
     false
 }
 
-/// Registers or removes `PodStudio` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+/// Starts PodStudio with Windows, in the tray, or stops doing it.
 #[cfg(windows)]
 pub fn set_autostart(enabled: bool) -> bool {
     use windows::core::HSTRING;
-    use windows::Win32::Foundation::ERROR_SUCCESS;
-    use windows::Win32::System::Registry::{
-        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-        KEY_WRITE, REG_SZ,
-    };
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows::Win32::System::Registry::{RegDeleteKeyValueW, HKEY_CURRENT_USER};
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    unsafe {
-        let mut key = HKEY::default();
-        if RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from(RUN_KEY),
-            0,
-            KEY_WRITE,
-            &mut key,
-        ) != ERROR_SUCCESS
-        {
-            return false;
-        }
-        let ok = if enabled {
-            let exe = env::current_exe()
-                .ok()
-                .map(|p| p.with_file_name("podstudio.exe"))
-                .filter(|p| p.exists())
-                .or_else(|| env::current_exe().ok())
-                .unwrap_or_else(|| PathBuf::from("podstudio.exe"));
-            let cmd = format!("\"{}\" app --hidden", exe.display());
-            let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
-            let bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2);
-            RegSetValueExW(key, &HSTRING::from("PodStudio"), 0, REG_SZ, Some(bytes))
-                == ERROR_SUCCESS
-        } else {
-            let rc = RegDeleteValueW(key, &HSTRING::from("PodStudio"));
-            rc == ERROR_SUCCESS || rc.0 == 2 // ERROR_FILE_NOT_FOUND
+    if !enabled {
+        let gone = unsafe {
+            RegDeleteKeyValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(RUN_KEY),
+                &HSTRING::from("PodStudio"),
+            )
         };
-        let _ = RegCloseKey(key);
-        ok
+        return gone == ERROR_SUCCESS || gone == ERROR_FILE_NOT_FOUND;
     }
+    let Ok(me) = env::current_exe() else { return false };
+    // `podstudio.exe` belongs to the terminal, and would open one. The other starts it without.
+    let window = me.with_file_name("podstudio-desktop.exe");
+    let command = if window.exists() {
+        format!("\"{}\" --hidden", window.display())
+    } else {
+        format!("\"{}\" app --hidden", me.display())
+    };
+    set_user_value(RUN_KEY, "PodStudio", &command)
 }
 
 #[cfg(not(windows))]
 pub fn set_autostart(_enabled: bool) -> bool {
+    false
+}
+
+/// Writes a text in the user's part of the registry.
+#[cfg(windows)]
+pub fn set_user_value(key: &str, name: &str, text: &str) -> bool {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
+
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            REG_SZ.0,
+            Some(wide.as_ptr().cast()),
+            (wide.len() * 2) as u32,
+        ) == ERROR_SUCCESS
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_user_value(_key: &str, _name: &str, _text: &str) -> bool {
     false
 }
