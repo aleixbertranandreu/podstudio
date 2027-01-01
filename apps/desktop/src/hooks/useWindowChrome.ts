@@ -26,6 +26,12 @@ export function useAppearance(pref: "dark" | "light" | "auto", platform: string)
     el.classList.toggle("theme-dark", resolved === "dark");
     el.classList.toggle("theme-light", resolved === "light");
     el.dataset.platform = platform === "windows" ? "windows" : "linux";
+    // What Windows draws behind has to match.
+    if (IS_TAURI && platform === "windows") {
+      import("@tauri-apps/api/core")
+        .then(({ invoke }) => invoke("set_dark", { dark: resolved === "dark" }))
+        .catch(() => {});
+    }
   }, [resolved, platform]);
 
   useSystemAccent();

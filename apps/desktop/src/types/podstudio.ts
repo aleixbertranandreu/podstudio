@@ -11,12 +11,17 @@ export type DriverStatus =
   | "windows_ble_only"
   | "unavailable";
 
+/** Shortcuts such as `Ctrl+Alt+P`. Empty when there's none. */
 export interface HotkeyConfig {
   toggle_popover: string;
   cycle_mode: string;
 }
 
+/** The optional parts that go inside Windows: a driver and a sound component. */
 export interface WindowsComponentsStatus {
+  /** They came with the app, and can be installed. */
+  kmdf_available: boolean;
+  apo_available: boolean;
   kmdf_installed: boolean;
   kmdf_active: boolean;
   apo_installed: boolean;
@@ -24,7 +29,6 @@ export interface WindowsComponentsStatus {
   test_signing_enabled: boolean;
   autostart_enabled: boolean;
 }
-
 
 export type CrownDirection = "front_to_back" | "back_to_front";
 

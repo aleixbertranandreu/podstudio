@@ -383,6 +383,7 @@ export function MainView({
   dispatch,
   runMicTest,
   onOpenSettings,
+  onOpenExtras,
 }: {
   snapshot: StateSnapshot;
   micTest: MicTestProgress;
@@ -390,6 +391,7 @@ export function MainView({
   dispatch: Dispatch;
   runMicTest: () => void;
   onOpenSettings: () => void;
+  onOpenExtras: () => void;
 }) {
   const { device, devices, aap, audio, features } = snapshot;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -519,7 +521,16 @@ export function MainView({
             </div>
           )}
           {!features.controls && device!.capabilities.has_anc && (
-            <p className="m-0 px-1 text-small text-fg-2">{t.windowsLimits}</p>
+            <div className="flex min-h-7 items-center justify-between gap-3 pl-1">
+              <span className="text-small text-fg-2">
+                {snapshot.windows_components?.kmdf_available ? t.windowsLimits : t.windowsLimitsNone}
+              </span>
+              {snapshot.windows_components?.kmdf_available && (
+                <Button variant="plain" size="sm" onClick={onOpenExtras}>
+                  {t.seeHow}
+                </Button>
+              )}
+            </div>
           )}
         </div>
       ) : (

@@ -1,5 +1,5 @@
-import { Check, ChevronLeft, Pencil } from "lucide-react";
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { Check, ChevronLeft, Pencil, X } from "lucide-react";
+import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
 import pkg from "../../package.json";
 import { Button, Group, IconButton, Row, Segmented, Slider, Switch, Tag, Value, cx } from "../components/ui";
 import { t } from "../lib/i18n";
@@ -24,6 +24,7 @@ export type SettingsPage =
   | "spatial"
   | "sharing"
   | "more"
+  | "extras"
   | "transparency"
   | "advanced"
   | "diagnostics";
@@ -372,8 +373,8 @@ export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup 
         )}
         {snapshot.platform === "windows" && (
           <Toggle
-            label="Start with Windows"
-            detail="Stay quiet in the tray after sign-in"
+            label={t.startWithSystem}
+            detail={t.startWithSystemDetail}
             checked={Boolean(snapshot.windows_components?.autostart_enabled ?? config.autostart)}
             onChange={(enabled) => dispatch({ action: "set_autostart", enabled })}
           />
@@ -397,10 +398,10 @@ export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup 
           onChange={(enabled) => dispatch({ action: "set_check_updates", enabled })}
         />
       </Group>
-      {snapshot.platform === "windows" && snapshot.windows_components && (
-        <WindowsComponentsGroup snapshot={snapshot} dispatch={dispatch} />
-      )}
       <Group>
+        {snapshot.windows_components && (
+          <Row label={t.extras} detail={t.extrasDetail} onClick={() => go("extras")} chevron />
+        )}
         {device && (
           <Row
             label={t.tellUs}
@@ -415,93 +416,134 @@ export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup 
   );
 }
 
-/** Windows system integration: KMDF L2CAP driver, Spatial/EQ APO, and global hotkeys. */
-function WindowsComponentsGroup({ snapshot, dispatch }: { snapshot: StateSnapshot; dispatch: Dispatch }) {
-  const wc = snapshot.windows_components!;
-  const hk = snapshot.config.hotkeys ?? { toggle_popover: "Ctrl+Alt+P", cycle_mode: "Ctrl+Alt+M" };
-  const [toggleKey, setToggleKey] = useState(hk.toggle_popover);
-  const [cycleKey, setCycleKey] = useState(hk.cycle_mode);
+/* ── Only on Windows ─────────────────────────────────── */
 
-  useEffect(() => {
-    setToggleKey(hk.toggle_popover);
-    setCycleKey(hk.cycle_mode);
-  }, [hk.toggle_popover, hk.cycle_mode]);
+/** What was pressed, such as `Ctrl+Alt+P`. Null if it can't be a shortcut. */
+function shortcutFrom(e: KeyboardEvent): string | null {
+  // With Ctrl+Alt many keyboards write other symbols, so then it's the key that counts.
+  const key = /^[a-z0-9]$/i.test(e.key)
+    ? e.key.toUpperCase()
+    : /^F([1-9]|1[0-2])$/.test(e.key)
+      ? e.key
+      : e.code === "Space"
+        ? "Space"
+        : e.code.match(/^(?:Key|Digit)(.)$/)?.[1];
+  const held = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"];
+  // Alone, or only with Shift, they're for writing. Except F1 to F12.
+  if (!key || !(e.ctrlKey || e.altKey || e.metaKey || /^F\d/.test(key))) return null;
+  return [...held, key].filter(Boolean).join("+");
+}
 
-  const saveHotkeys = () => {
-    dispatch({
-      action: "set_hotkeys",
-      hotkeys: { toggle_popover: toggleKey.trim(), cycle_mode: cycleKey.trim() },
-    });
+function ShortcutRow({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (keys: string) => void;
+}) {
+  const [listening, setListening] = useState(false);
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!listening || e.key === "Tab") return;
+    e.preventDefault();
+    // Escape also closes the page.
+    e.stopPropagation();
+    const keys = shortcutFrom(e);
+    if (keys) onChange(keys);
+    if (keys || e.key === "Escape") setListening(false);
   };
-
   return (
-    <>
-      <Group title="Windows Components">
-        <Row
-          label="AAP Driver (PodStudioAAP.sys)"
-          detail={
-            wc.kmdf_active
-              ? "Active · Noise control, Heart Rate & Head Tracking unlocked"
-              : wc.test_signing_enabled
-                ? "Install to unlock noise control and device settings"
-                : "Requires Test-Signing mode (bcdedit /set testsigning on)"
-          }
-        >
-          {wc.kmdf_active ? (
-            <Tag>Active</Tag>
-          ) : (
-            <Button size="sm" onClick={() => dispatch({ action: "install_windows_driver" })}>
-              {wc.kmdf_installed ? "Repair" : "Install"}
-            </Button>
+    <Row label={label}>
+      <Button
+        size="sm"
+        aria-label={`${label}: ${listening ? t.shortcutPress : value || t.shortcutSet}`}
+        className={cx("tabular-nums", listening && "ring-2 ring-accent")}
+        onClick={() => setListening(true)}
+        onKeyDown={onKeyDown}
+        onBlur={() => setListening(false)}
+      >
+        {listening ? t.shortcutPress : value || t.shortcutSet}
+      </Button>
+      {value && !listening && (
+        <IconButton label={t.shortcutClear(label)} className="-mr-2 h-7 w-7" onClick={() => onChange("")}>
+          <X size={14} />
+        </IconButton>
+      )}
+    </Row>
+  );
+}
+
+/** The parts that go inside Windows, and the shortcuts that work in any app. */
+export function ExtrasPage({ snapshot, notice, dispatch, back }: PageProps) {
+  const { audio, device } = snapshot;
+  const parts = snapshot.windows_components;
+  const keys = snapshot.config.hotkeys ?? { toggle_popover: "", cycle_mode: "" };
+  const setKeys = (change: Partial<typeof keys>) =>
+    dispatch({ action: "set_hotkeys", hotkeys: { ...keys, ...change } });
+  // It goes in the headphones' own output, which is there while they're connected.
+  const hasOutput = Boolean(device?.connected && audio.sink_name);
+  const part = (label: string, detail: string, there: boolean, what: string, ready = true) => (
+    <Row label={label} detail={detail}>
+      <Button
+        variant={there ? "plain" : "secondary"}
+        size="sm"
+        aria-label={`${there ? t.remove : t.install}: ${label}`}
+        disabled={!there && !ready}
+        onClick={() => dispatch({ action: `${there ? "uninstall" : "install"}_windows_${what}` })}
+      >
+        {there ? t.remove : t.install}
+      </Button>
+    </Row>
+  );
+  const driver = parts && (parts.kmdf_available || parts.kmdf_installed);
+  const sound = parts && (parts.apo_available || parts.apo_installed);
+  return (
+    <Page title={t.extras} back={back} notice={notice}>
+      {parts && (driver || sound) && (
+        <section className="flex flex-col gap-1.5">
+          <Group title={t.extrasTitle}>
+            {driver &&
+              part(
+                t.driver,
+                parts.kmdf_active ? t.working : parts.kmdf_installed ? t.driverWaiting : t.driverDetail,
+                parts.kmdf_installed,
+                "driver"
+              )}
+            {sound &&
+              part(
+                t.soundPart,
+                parts.apo_attached
+                  ? t.working
+                  : hasOutput || parts.apo_installed
+                    ? t.soundPartDetail
+                    : t.soundPartConnect,
+                parts.apo_installed,
+                "apo",
+                hasOutput
+              )}
+          </Group>
+          <p className="m-0 px-1 text-small text-fg-2">{t.extrasHint}</p>
+        </section>
+      )}
+      <section className="flex flex-col gap-1.5">
+        <Group title={t.shortcuts}>
+          <ShortcutRow
+            label={t.shortcutOpen}
+            value={keys.toggle_popover}
+            onChange={(toggle_popover) => setKeys({ toggle_popover })}
+          />
+          {snapshot.features.controls && (
+            <ShortcutRow
+              label={t.shortcutMode}
+              value={keys.cycle_mode}
+              onChange={(cycle_mode) => setKeys({ cycle_mode })}
+            />
           )}
-        </Row>
-        <Row
-          label="Spatial Audio & EQ (PodStudioAPO)"
-          detail={
-            wc.apo_attached
-              ? "Active on your headphones only"
-              : wc.apo_installed
-                ? "Installed · Attach to your connected headphones"
-                : "Native Rust KEMAR HRTF & 5-band EQ"
-          }
-        >
-          <div className="flex items-center gap-1.5">
-            {wc.apo_attached && (
-              <Button variant="plain" size="sm" onClick={() => dispatch({ action: "uninstall_windows_apo" })}>
-                Remove
-              </Button>
-            )}
-            <Button size="sm" onClick={() => dispatch({ action: "install_windows_apo" })}>
-              {wc.apo_attached ? "Re-attach" : "Install"}
-            </Button>
-          </div>
-        </Row>
-      </Group>
-      <Group title="Global Shortcuts">
-        <Row label="Toggle popover">
-          <input
-            aria-label="Toggle popover shortcut"
-            value={toggleKey}
-            onChange={(e) => setToggleKey(e.target.value)}
-            onBlur={saveHotkeys}
-            onKeyDown={(e) => e.key === "Enter" && saveHotkeys()}
-            placeholder="Ctrl+Alt+P"
-            className="h-7 w-28 rounded-control border-0 bg-fill px-2 text-right font-mono text-small text-fg outline-none focus:ring-2 focus:ring-accent"
-          />
-        </Row>
-        <Row label="Cycle noise control">
-          <input
-            aria-label="Cycle noise control shortcut"
-            value={cycleKey}
-            onChange={(e) => setCycleKey(e.target.value)}
-            onBlur={saveHotkeys}
-            onKeyDown={(e) => e.key === "Enter" && saveHotkeys()}
-            placeholder="Ctrl+Alt+M"
-            className="h-7 w-28 rounded-control border-0 bg-fill px-2 text-right font-mono text-small text-fg outline-none focus:ring-2 focus:ring-accent"
-          />
-        </Row>
-      </Group>
-    </>
+        </Group>
+        <p className="m-0 px-1 text-small text-fg-2">{t.shortcutsHint}</p>
+      </section>
+    </Page>
   );
 }
 

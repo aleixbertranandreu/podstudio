@@ -508,7 +508,8 @@ function emptySnapshot(): StateSnapshot {
 
 /**
  * Browser demo knobs, for design review and screenshots:
- * ?connected=0 · ?devices=0 · ?link=opening|failed · ?platform=windows ·
+ * ?connected=0 · ?devices=0 · ?link=opening|failed · ?platform=windows (&parts=1 with the driver
+ * and the sound component, &parts=none for the installers that don't bring them) ·
  * ?le=off · ?sharing=1 · ?other_output=1 · ?mic=headphones · ?mode=1..4 · ?lang=en|es|ca
  */
 function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): StateSnapshot {
@@ -557,20 +558,36 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
   }
   if (params.get("platform") === "windows") {
     snap.platform = "windows";
-    snap.driver_status = "windows_ble_only";
+    const [all, none] = ["1", "none"].map((parts) => params.get("parts") === parts);
+    snap.driver_status = all ? "windows_kmdf_active" : "windows_ble_only";
     snap.features = {
-      nearby: true,
-      can_enable_nearby: false,
+      ...snap.features,
       sharing: null,
-      controls: false,
-      connect: false,
-      microphone: false,
+      controls: all,
       codec: false,
-      equalizer: false,
-      notifications: false,
+      equalizer: all,
       beta: true,
     };
-    snap.aap = { ...snap.aap, aap_connected: false };
+    snap.config.hotkeys = { toggle_popover: "Ctrl+Alt+P", cycle_mode: "" };
+    snap.windows_components = {
+      kmdf_available: !none,
+      apo_available: !none,
+      kmdf_installed: all,
+      kmdf_active: all,
+      apo_installed: all,
+      apo_attached: all,
+      test_signing_enabled: all,
+      autostart_enabled: true,
+    };
+    snap.audio = {
+      ...snap.audio,
+      card_name: "",
+      active_profile: "a2dp",
+      available_profiles: [],
+      codecs: [],
+      stereo_mic: false,
+    };
+    snap.aap = { ...snap.aap, aap_connected: all };
   }
   if (params.get("sharing") === "1") {
     snap.features = { ...snap.features, sharing: true };
@@ -746,6 +763,31 @@ export function usePodStudio() {
           break;
         case "toggle_mic_mute":
           next.audio.mic_muted = !next.audio.mic_muted;
+          break;
+        case "set_autostart":
+          if (next.windows_components) next.windows_components.autostart_enabled = Boolean(cmd.enabled);
+          break;
+        case "set_hotkeys":
+          next.config.hotkeys = cmd.hotkeys as StateSnapshot["config"]["hotkeys"];
+          break;
+        case "install_windows_driver":
+        case "uninstall_windows_driver":
+          if (next.windows_components) {
+            const there = act === "install_windows_driver";
+            next.windows_components.kmdf_installed = there;
+            next.windows_components.kmdf_active = false;
+            next.features.controls = false;
+            next.aap.aap_connected = false;
+          }
+          break;
+        case "install_windows_apo":
+        case "uninstall_windows_apo":
+          if (next.windows_components) {
+            const there = act === "install_windows_apo";
+            next.windows_components.apo_installed = there;
+            next.windows_components.apo_attached = there;
+            next.features.equalizer = there;
+          }
           break;
         case "set_theme":
           next.config.theme = cmd.theme as "dark" | "light" | "auto";

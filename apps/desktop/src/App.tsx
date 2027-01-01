@@ -8,6 +8,7 @@ import {
   AdvancedPage,
   DiagnosticsPage,
   EqPage,
+  ExtrasPage,
   SpatialPage,
   MorePage,
   PressHoldPage,
@@ -27,6 +28,7 @@ const PARENT: Record<Page, Page> = {
   eq: "settings",
   sharing: "settings",
   more: "settings",
+  extras: "more",
   transparency: "more",
   advanced: "more",
   diagnostics: "advanced",
@@ -110,10 +112,12 @@ export function App() {
                   dispatch={dispatch}
                   runMicTest={runMicTest}
                   onOpenSettings={() => go("settings")}
+                  onOpenExtras={() => go("extras")}
                 />
               )}
               {page === "settings" && <SettingsRoot {...pageProps} />}
               {page === "more" && <MorePage {...pageProps} />}
+              {page === "extras" && <ExtrasPage {...pageProps} />}
               {page === "advanced" && <AdvancedPage {...pageProps} />}
               {page === "press" && <PressHoldPage {...pageProps} />}
               {page === "spatial" && <SpatialPage {...pageProps} />}

@@ -1,7 +1,6 @@
-//! The other side of the window on Linux and Windows: `podstudio app`, which holds the
-//! headphones, Bluetooth/audio service, and tray icon, and starts this window process only
-//! when there's something to show. What they say to each other is in
-//! `crates/podstudio-cli/src/window.rs`.
+//! The other side of the window: `podstudio app`, which holds the headphones and the tray icon,
+//! and starts this program only when there's something to show. What they say to each other is
+//! in `crates/podstudio-cli/src/window.rs`.
 
 use podstudio_core::state::BleProximityEvent;
 use podstudio_core::DaemonCommand;
@@ -14,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 
-/// What the tray/daemon app asks the window for.
+/// What it asks the window for.
 pub enum Asked {
     State(Value),
     MicTest(Value),

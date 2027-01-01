@@ -54,7 +54,30 @@ test("tells about a new version until it's closed", async () => {
   await waitFor(() => expect(screen.queryByText("PodStudio 9.0.0 is out")).toBeNull());
 });
 
-test("Windows shows only what it can do", () => {
-  open("platform=windows&device=airpods_pro");
+test("Windows shows only what it can do", async () => {
+  open("platform=windows&device=airpods_pro&lang=en");
   expect(screen.queryByRole("radiogroup", { name: "Noise control" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Test the microphone" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "See how" }));
+  expect(await screen.findByRole("button", { name: "Install: Noise control and settings" })).toBeTruthy();
+});
+
+test("with its optional parts, Windows does the rest", () => {
+  open("platform=windows&device=airpods_pro&parts=1");
+  expect(screen.getByRole("radiogroup", { name: "Noise control" })).toBeTruthy();
+});
+
+test("shortcuts are taken from the keyboard", async () => {
+  open("platform=windows&view=extras&parts=1");
+  await userEvent.click(screen.getByRole("button", { name: "Change noise control: Set" }));
+  await userEvent.keyboard("m");
+  expect(screen.getByText("Press the keys…")).toBeTruthy();
+  await userEvent.keyboard("{Control>}{Alt>}m{/Alt}{/Control}");
+  expect(await screen.findByText("Ctrl+Alt+M")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Remove the shortcut: Change noise control" }));
+  await waitFor(() => expect(screen.queryByText("Ctrl+Alt+M")).toBeNull());
+  // Escape stops listening, without leaving the page.
+  await userEvent.click(screen.getByRole("button", { name: "Change noise control: Set" }));
+  await userEvent.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Change noise control: Set" })).toBeTruthy();
 });

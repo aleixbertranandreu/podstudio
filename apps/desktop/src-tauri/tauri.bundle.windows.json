@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "resources": {
+      "../../../target/release/podstudio.exe": "podstudio.exe",
+      "icons/icon.png": "podstudio.png"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows-installer.nsh"
+      }
+    }
+  }
+}
