@@ -88,7 +88,7 @@ jobs:
         run: cargo check --all-targets
 
   windows-package:
-    name: Windows Full Package (App + KMDF + APO + Test-Signed Bundle)
+    name: Windows package (app, driver and sound component, signed for testing)
     needs: [rust-workspace, desktop-frontend]
     runs-on: windows-2022
     steps:
@@ -119,42 +119,75 @@ jobs:
           msbuild drivers\windows-kmdf\PodStudioAAP.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SpectreMitigation=false /p:SignMode=Off /p:EnableInf2cat=false /p:RunInfVerif=false /m
       - name: Build podstudio.exe, PodStudioAPO.dll & podstudio-sdp-poc.exe (Release)
         run: cargo build --release -p podstudio-cli -p podstudio-apo -p podstudio-sdp-poc
-      - name: Build Tauri frontend & podstudio-desktop.exe (Release)
+      # Not with plain cargo: that one looks for the interface in the development server.
+      - name: Build podstudio-desktop.exe with its interface
         shell: pwsh
+        working-directory: apps\desktop
         run: |
-          Push-Location apps\desktop
           npm ci
-          npm run build
-          Pop-Location
-          Push-Location apps\desktop\src-tauri
-          cargo build --release
-          Pop-Location
-      - name: Assemble & Test-Sign Windows Bundle
+          npx tauri build --no-bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Put the package together and sign it
         shell: pwsh
         run: |
           $bundle = "dist\PodStudio-Windows-x64"
-          New-Item -ItemType Directory -Force -Path "$bundle\driver", "$bundle\apo", "$bundle\scripts" | Out-Null
+          New-Item -ItemType Directory -Force "$bundle\driver", "$bundle\apo" | Out-Null
+          Copy-Item target\release\podstudio.exe, target\release\podstudio-sdp-poc.exe, apps\desktop\src-tauri\target\release\podstudio-desktop.exe $bundle
+          Copy-Item target\release\PodStudioAPO.dll "$bundle\apo"
+          Copy-Item drivers\windows-kmdf\x64\Release\PodStudioAAP.sys, drivers\windows-kmdf\PodStudioAAP.inf "$bundle\driver"
+          Copy-Item "packaging\windows\Install PodStudio.cmd", packaging\windows\install.ps1, packaging\windows\README.md, LICENSE $bundle
+          Copy-Item apps\desktop\src-tauri\icons\icon.png "$bundle\podstudio.png"
 
-          Copy-Item "target\release\podstudio.exe" "$bundle\podstudio.exe"
-          Copy-Item "apps\desktop\src-tauri\target\release\podstudio-desktop.exe" "$bundle\podstudio-desktop.exe"
-          Copy-Item "target\release\podstudio-sdp-poc.exe" "$bundle\podstudio-sdp-poc.exe"
-          Copy-Item "target\release\PodStudioAPO.dll" "$bundle\apo\PodStudioAPO.dll"
-          Copy-Item "drivers\windows-kmdf\x64\Release\PodStudioAAP.sys" "$bundle\driver\PodStudioAAP.sys"
-          Copy-Item "drivers\windows-kmdf\PodStudioAAP.inf" "$bundle\driver\PodStudioAAP.inf"
-
-          Copy-Item "packaging\windows\install.ps1" "$bundle\install.ps1"
-          Copy-Item "packaging\windows\README.md" "$bundle\README.md"
-          Copy-Item "packaging\windows\install-driver.ps1" "$bundle\scripts\install-driver.ps1"
-          Copy-Item "packaging\windows\install-apo.ps1" "$bundle\scripts\install-apo.ps1"
-
-          # Put WDK tools (inf2cat.exe) on PATH if present in restored NuGet packages
-          $wdkBins = Get-ChildItem -Path "drivers\windows-kmdf\packages" -Recurse -Filter "inf2cat.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DirectoryName -Unique
-          foreach ($d in $wdkBins) { $env:PATH = "$d;$env:PATH" }
-
+          # inf2cat.exe comes in the packages too.
+          $tools = Get-ChildItem drivers\windows-kmdf\packages -Recurse -Filter inf2cat.exe | Select-Object -ExpandProperty DirectoryName -Unique
+          foreach ($d in $tools) { $env:PATH = "$d;$env:PATH" }
           .\packaging\windows\sign-test.ps1 -BundleDir $bundle
-          Compress-Archive -Path "$bundle\*" -DestinationPath "dist\PodStudio-Windows-x64.zip" -Force
-      - name: Upload Test-Signed Windows Package
+          Compress-Archive "$bundle\*" dist\PodStudio-Windows-x64.zip -Force
+      - name: Install it, try it and remove it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          Expand-Archive dist\PodStudio-Windows-x64.zip dist\try
+          & "dist\try\Install PodStudio.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "The installer failed" }
+          $there = "$env:LOCALAPPDATA\PodStudio"
+          foreach ($file in "podstudio.exe", "podstudio-desktop.exe", "podstudio.png", "driver\PodStudioAAP.sys", "driver\PodStudioAAP.cat", "driver\PodStudioAAP.inf", "driver\PodStudioTest.cer", "apo\PodStudioAPO.dll") {
+            if (-not (Test-Path "$there\$file")) { throw "$file is missing" }
+          }
+          # There's no Bluetooth here, but it has to stay, answer, and show its window.
+          Start-Sleep 20
+          foreach ($name in "podstudio", "podstudio-desktop") {
+            if (-not (Get-Process $name -ErrorAction SilentlyContinue)) { throw "$name isn't running" }
+          }
+          $said = & "$there\podstudio.exe" status
+          Write-Host $said
+          if ($said -match "idle") { throw "The app doesn't answer" }
+          & "$there\podstudio.exe" toggle
+          & "$there\podstudio.exe" toggle
+          Start-Sleep 3
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $picture.Save("$PWD\dist\screen.png")
+          # The same installer updates it while it's open.
+          & "dist\try\Install PodStudio.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "The update failed" }
+          regsvr32.exe /s "$there\apo\PodStudioAPO.dll" | Out-Default
+          if ($LASTEXITCODE -ne 0) { throw "The sound component doesn't register" }
+          regsvr32.exe /u /s "$there\apo\PodStudioAPO.dll" | Out-Default
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$there\install.ps1" -Uninstall
+          if ($LASTEXITCODE -ne 0 -or (Test-Path $there)) { throw "It doesn't uninstall" }
+      - name: Upload how it looks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-screen
+          path: dist/screen.png
+          if-no-files-found: ignore
+      - name: Upload the package
         uses: actions/upload-artifact@v4
         with:
           name: PodStudio-Windows-x64
           path: dist/PodStudio-Windows-x64.zip
+          if-no-files-found: error

@@ -175,9 +175,9 @@ the first time.
 | Connect and disconnect from the app | ✓ | – |
 
 Windows only lets kernel drivers open the channel that noise control needs, and only loads
-drivers signed by Microsoft. PodStudio doesn't ask you to turn off Secure Boot to get
-around that. There's an [experimental driver](drivers/windows-kmdf/README.md) for
-developers, not connected to the app yet.
+drivers signed by Microsoft. The releases don't ask you to turn off Secure Boot to get
+around that. There's a [test package](packaging/windows/README.md) with an experimental driver,
+not tried with headphones yet.
 
 </details>
 
@@ -316,12 +316,15 @@ npm run tauri dev
 | `crates/podstudio-core` | Models, AAP and BLE codecs, shared state |
 | `crates/podstudio-linux` | BlueZ, L2CAP, PipeWire and MPRIS |
 | `crates/podstudio-windows` | WinRT Bluetooth, Core Audio and media controls |
-| `crates/podstudio-cli` | `podstudio`: the app on Linux, and its commands |
-| `apps/desktop` | Its window, and the whole app on Windows (Tauri and React) |
+| `crates/podstudio-dsp` | Spatial Audio and the equalizer |
+| `crates/podstudio-cli` | `podstudio`: the app in the tray, and its commands |
+| `apps/desktop` | Its window (Tauri and React) |
 | `panels` | The panels for each desktop |
 | `art` | 3D models and scripts behind the pictures |
 | `site` | The website |
 | `drivers/windows-kmdf` | Experimental Windows driver |
+| `drivers/windows-apo` | Spatial Audio and the equalizer inside Windows, experimental |
+| `packaging/windows` | The test package for Windows |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the interface demo, the checks and what's most
 needed.

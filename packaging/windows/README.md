@@ -1,44 +1,62 @@
-# PodStudio for Windows 10 / 11 (x64)
+# PodStudio for Windows 10 and 11 (x64)
 
-## What's Inside the Windows Package
+**This is a test version.** It compiles and passes its tests, but it has never run with real
+headphones on a real computer. Start with the first part, which changes nothing inside Windows.
 
-| File | Role |
-|---|---|
-| `podstudio.exe` | Ultra-lightweight native Win32 tray daemon (~6–10 MB RAM) + Named Pipe CLI (`podstudio anc`, `podstudio cycle`, `podstudio toggle`, `podstudio watch`) + global hotkeys |
-| `podstudio-desktop.exe` | Ephemeral Tauri v2 + WebView2 popover & open-lid pop-up (launched on demand, exits cleanly after hiding) |
-| `driver/PodStudioAAP.sys` + `.inf` + `.cat` | Hardened multi-PSM (`0x1001` AAP & `0x001F` ATT) KMDF Bluetooth L2CAP driver (Test-Signed) |
-| `apo/PodStudioAPO.dll` | Pure-Rust Windows Core Audio Processing Object running KEMAR HRTF Spatial Audio + 5-band EQ exclusively on your headphones |
-| `podstudio-sdp-poc.exe` | Phase 3 R&D PoC to test registering Apple SDP DeviceID (`0x004C`) and probing ATT `PSM 0x001F` |
-| `scripts/install-driver.ps1` & `install-apo.ps1` | 1-click UAC installation/uninstall scripts (also triggered directly from Settings → More Settings → Windows Components) |
+## 1. The app
 
-## Quick Start
+Extract the whole ZIP and open `Install PodStudio.cmd`. Windows will say it doesn't know who made
+it, because it isn't signed by a company: *More info*, *Run anyway*. It installs for your user
+only, and its icon appears next to the clock.
 
-1. Extract the Windows bundle ZIP and run:
-   ```powershell
-   .\install.ps1
-   ```
-   This works **immediately with zero drivers** (battery, open-lid pop-up, connect/disconnect, connect-on-wear, WASAPI volume/mic/default output, 3s Mic Test, SMTC auto-pause, Toast notifications, CLI, global hotkeys).
+This already does: battery of each earbud and the case, the pop-up when the case opens, connecting
+and disconnecting, connecting when you put them on, volume, microphone and its test, pausing when
+you take them off, low battery alerts, shortcuts that work in any app, and the `podstudio` command.
 
-2. **Unlock Full AAP Control (ANC, Adaptive, Conversation Awareness, Rename, Heart Rate, Head Tracking) + Spatial Audio & EQ:**
-   - Open **Settings → More Settings → Windows Components** and click **Install** on both **AAP Driver** and **Spatial Audio & EQ**, OR run:
-     ```powershell
-     .\install.ps1 -WithDriver -WithApo
-     ```
-   - Because PodStudio is free & open source without a paid EV certificate, enable Test-Signing once (the script prompts you automatically):
-     ```powershell
-     bcdedit /set testsigning on
-     ```
-     Then reboot once.
+To remove it: Windows Settings, *Apps*, *PodStudio*.
 
-## Phase 3 R&D PoC: Testing Apple SDP DeviceID (`0x004C`) on Windows
+## 2. Optional parts
 
-To check whether your Windows Bluetooth stack permits announcing Apple's PnP/DID (`0x004C`) for iPhone Hand-over and Custom Transparency:
+In PodStudio: *Settings*, *More settings*, *Optional parts and shortcuts*. Each one opens a window
+that explains what it changes and asks before doing anything. The same button removes it.
+
+| Part | What it adds | What it asks of Windows |
+|---|---|---|
+| Noise control and settings | Noise control, conversation awareness, renaming, press and hold, heart rate, head tracking | A driver that Microsoft hasn't signed: Secure Boot off and Windows in test mode |
+| Spatial Audio and equalizer | Both, only on your headphones | Accepting sound components that Microsoft hasn't signed |
+
+Before the driver:
+
+- **It runs inside Windows.** If it fails, the computer can stop with a blue screen. PodStudio makes
+  a restore point first, but save your work.
+- **Have your BitLocker recovery key at hand** if the disk is encrypted: turning Secure Boot off can
+  make Windows ask for it. It's in <https://aka.ms/myrecoverykey>.
+- Test mode accepts other drivers signed this way too, and some games with anti-cheat won't start.
+
+If Windows doesn't start after installing it, go to *Troubleshoot*, *Advanced options*, and use
+*System Restore*, or *Startup Settings* for safe mode. From there, `podstudio setup driver remove`
+in a terminal opened as administrator takes it out.
+
+With the sound component, apps with protected music or films may refuse to play while it's there.
+
+## What's still only on Linux
+
+- Sharing the headphones with an iPhone, custom transparency and loud sound reduction. They need the
+  computer to introduce itself as an Apple device; see below.
+- Choosing the codec, and their microphone with stereo sound. Windows decides those.
+- Bringing the headphones back when something starts playing, and the desktop panels.
+
+## For development: does Windows let us introduce ourselves as Apple?
+
+`podstudio-sdp-poc.exe` finds out. Quit PodStudio first.
 
 ```powershell
-# Terminal 1: register SDP DID 0x004C
+# Leave it open, and pair your headphones again from Windows' Bluetooth settings.
 .\podstudio-sdp-poc.exe
 
-# Re-pair your AirPods in Windows Bluetooth Settings while Terminal 1 stays open.
-# Terminal 2 (with PodStudioAAP.sys installed): probe Custom Transparency (ATT PSM 0x001F, handle 0x0018)
+# In another terminal, with the driver installed. The address is in Settings, More settings,
+# Advanced, Diagnostics.
 .\podstudio-sdp-poc.exe --probe-att AA:BB:CC:DD:EE:FF
 ```
+
+If the second one shows the transparency settings, what's missing above can be done on Windows too.

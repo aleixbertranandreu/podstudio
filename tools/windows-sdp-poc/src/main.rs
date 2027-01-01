@@ -67,6 +67,8 @@ fn run_windows() -> i32 {
         };
         if let Err(e) = ch.connect_psm(mac, 0x001F, 512) {
             eprintln!("[ATT PoC] L2CAP PSM 0x001F connect failed: {e}");
+            eprintln!("          If PodStudio is open, quit it from its icon first: the driver holds");
+            eprintln!("          one connection at a time.");
             return 1;
         }
         // ATT Read Request (0x0A) for handle 0x0018 (Custom Transparency)
@@ -88,7 +90,7 @@ fn run_windows() -> i32 {
                 return 0;
             }
             Err(e) => {
-                eprintln!("[ATT PoC] ATT recv failed: {e:?}");
+                eprintln!("[ATT PoC] ATT recv failed: {e}");
                 return 1;
             }
         }
@@ -114,7 +116,8 @@ fn run_windows() -> i32 {
         // Allocate BTH_SET_SERVICE header + trailing raw SDP bytes
         let hdr_size = std::mem::size_of::<BTH_SET_SERVICE>();
         let total = hdr_size + raw_sdp.len();
-        let mut set_buf = vec![0u8; total];
+        // Aligned for the structure at its start, which a Vec<u8> isn't.
+        let mut set_buf = vec![0u64; total.div_ceil(8)];
         let bth_set = set_buf.as_mut_ptr().cast::<BTH_SET_SERVICE>();
         (*bth_set).pSdpVersion = &mut sdp_version;
         (*bth_set).pRecordHandle = (&mut record_handle as *mut u64).cast();
@@ -124,7 +127,7 @@ fn run_windows() -> i32 {
 
         let mut blob = BLOB {
             cbSize: total as u32,
-            pBlobData: set_buf.as_mut_ptr(),
+            pBlobData: set_buf.as_mut_ptr().cast(),
         };
         let mut name_w: Vec<u16> = "PodStudio Apple DID PoC\0".encode_utf16().collect();
         let qs = WSAQUERYSETW {

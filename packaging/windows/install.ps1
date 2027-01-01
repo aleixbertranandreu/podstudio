@@ -1,61 +1,96 @@
-﻿<#
-.SYNOPSIS
-    1-click user installer for PodStudio on Windows 10/11 (x64).
-    Installs the 2-process ultra-lightweight Rust app (`podstudio.exe` + `podstudio-desktop.exe`),
-    adds `podstudio` to user PATH, creates a Start Menu shortcut, and optionally invokes UAC
-    to install the KMDF AAP driver (`PodStudioAAP.sys`) and Spatial/EQ APO (`PodStudioAPO.dll`).
-#>
-param(
-    [string]$InstallDir = "$env:LOCALAPPDATA\PodStudio",
-    [switch]$WithDriver,
-    [switch]$WithApo
-)
+﻿# Installs PodStudio for this user, without administrator permissions. With -Uninstall it takes
+# everything out again, and the optional parts first. The settings stay in %APPDATA%.
+param([switch]$Uninstall)
 
 $ErrorActionPreference = "Stop"
-$srcDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$target = Join-Path $env:LOCALAPPDATA "PodStudio"
+$shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "PodStudio.lnk"
+$entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PodStudio"
 
-Write-Host "Installing PodStudio to $InstallDir..."
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-
-foreach ($item in @("podstudio.exe", "podstudio-desktop.exe", "podstudio-sdp-poc.exe")) {
-    $src = Join-Path $srcDir $item
-    if (Test-Path $src) {
-        Copy-Item -Path $src -Destination (Join-Path $InstallDir $item) -Force
-    }
-}
-foreach ($sub in @("scripts", "driver", "apo")) {
-    $src = Join-Path $srcDir $sub
-    if (Test-Path $src) {
-        Copy-Item -Path $src -Destination (Join-Path $InstallDir $sub) -Recurse -Force
+# Only the copy installed here: Windows doesn't replace a program that's running.
+function Stop-Installed {
+    $running = Get-Process podstudio, podstudio-desktop -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith("$target\", "OrdinalIgnoreCase") }
+    if ($running) {
+        $running | Stop-Process -Force
+        $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
     }
 }
 
-# Add to user PATH so `podstudio anc`, `podstudio toggle`, etc. work in any terminal
-$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if (-not ($userPath -split ";" | Where-Object { $_ -eq $InstallDir })) {
-    $nextPath = if ($userPath) { "$userPath;$InstallDir" } else { $InstallDir }
-    [Environment]::SetEnvironmentVariable("Path", $nextPath, "User")
-    Write-Host "Added $InstallDir to user PATH."
+function Get-UserPath {
+    # As it's written, with its %variables%.
+    (Get-Item "HKCU:\Environment").GetValue("Path", "", "DoNotExpandEnvironmentNames")
 }
 
-# Create Start Menu shortcut launching `podstudio.exe app`
-$startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\PodStudio.lnk"
-$wsh = New-Object -ComObject WScript.Shell
-$sc = $wsh.CreateShortcut($startMenu)
-$sc.TargetPath = Join-Path $InstallDir "podstudio.exe"
-$sc.Arguments = "app"
-$sc.WorkingDirectory = $InstallDir
-$sc.IconLocation = "$(Join-Path $InstallDir 'podstudio-desktop.exe'),0"
-$sc.Description = "PodStudio — AirPods and Beats for Windows"
-$sc.Save()
-
-if ($WithDriver) {
-    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\scripts\install-driver.ps1`"" -Wait
-}
-if ($WithApo) {
-    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\scripts\install-apo.ps1`"" -Wait
+function Set-UserPath($value) {
+    Set-ItemProperty "HKCU:\Environment" Path $value -Type ExpandString
+    # This one tells the programs that are open.
+    [Environment]::SetEnvironmentVariable("PodStudioPath", $null, "User")
 }
 
-Write-Host ""
-Write-Host "PodStudio installed! Launching..."
-Start-Process (Join-Path $InstallDir "podstudio.exe") -ArgumentList "app"
+if ($Uninstall) {
+    $podstudio = Join-Path $target "podstudio.exe"
+    $parts = @{
+        "sound remove"  = Test-Path "HKLM:\SOFTWARE\PodStudio\Sound"
+        "driver remove" = Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\PodStudioAAP"
+    }
+    foreach ($part in $parts.Keys | Where-Object { $parts[$_] }) {
+        $done = Start-Process $podstudio "setup $part" -Verb RunAs -Wait -PassThru
+        if ($done.ExitCode -ne 0) { throw "Couldn't remove an optional part ($part). Nothing else was removed." }
+    }
+    Stop-Installed
+    Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" PodStudio -ErrorAction SilentlyContinue
+    Remove-Item "HKCU:\Software\Classes\AppUserModelId\app.podstudio.desktop" -Recurse -ErrorAction SilentlyContinue
+    Remove-Item $entry, $shortcut -Recurse -ErrorAction SilentlyContinue
+    Set-UserPath ((Get-UserPath).Split(";").Where({ $_ -and $_ -ne $target }) -join ";")
+    Remove-Item $target -Recurse -Force
+    Write-Host "PodStudio is gone."
+    return
+}
+
+foreach ($needed in "podstudio.exe", "podstudio-desktop.exe") {
+    if (-not (Test-Path (Join-Path $here $needed))) { throw "$needed is missing. Extract the whole ZIP first." }
+}
+
+Stop-Installed
+New-Item -ItemType Directory -Force $target | Out-Null
+$files = "podstudio.exe", "podstudio-desktop.exe", "podstudio-sdp-poc.exe", "podstudio.png", "install.ps1", "README.md"
+foreach ($file in $files) {
+    $from = Join-Path $here $file
+    if (Test-Path $from) { Copy-Item $from $target -Force }
+}
+foreach ($folder in "driver", "apo") {
+    $from = Join-Path $here $folder
+    $to = Join-Path $target $folder
+    if (Test-Path $from) {
+        # Copied over an old one, it would end up inside.
+        if (Test-Path $to) { Remove-Item $to -Recurse -Force }
+        Copy-Item $from $to -Recurse
+    }
+}
+Get-ChildItem $target -Recurse -File | Unblock-File
+
+$desktop = Join-Path $target "podstudio-desktop.exe"
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+$link.TargetPath = $desktop
+$link.WorkingDirectory = $target
+$link.Save()
+
+# For the `podstudio` command.
+$path = Get-UserPath
+if ($path.Split(";") -notcontains $target) { Set-UserPath ((@($path.TrimEnd(";"), $target) | Where-Object { $_ }) -join ";") }
+
+# In Windows' list of apps.
+New-Item $entry -Force | Out-Null
+Set-ItemProperty $entry DisplayName "PodStudio"
+Set-ItemProperty $entry DisplayVersion (Get-Item $desktop).VersionInfo.ProductVersion
+Set-ItemProperty $entry Publisher "PodStudio"
+Set-ItemProperty $entry DisplayIcon $desktop
+Set-ItemProperty $entry InstallLocation $target
+Set-ItemProperty $entry UninstallString "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$target\install.ps1`" -Uninstall"
+Set-ItemProperty $entry NoModify 1 -Type DWord
+Set-ItemProperty $entry NoRepair 1 -Type DWord
+
+Start-Process $desktop
+Write-Host "PodStudio is installed. Its icon is next to the clock."

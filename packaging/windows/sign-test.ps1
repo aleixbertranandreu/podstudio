@@ -1,8 +1,5 @@
-<#
-.SYNOPSIS
-    Generates a self-signed test certificate and signs PodStudio's Windows binaries,
-    KMDF driver (PodStudioAAP.sys + .cat), and Core Audio APO (PodStudioAPO.dll).
-#>
+# Signs the package with a certificate made here. It proves nothing about who made it, but in
+# test mode Windows takes the driver. Real signatures need a paid certificate and Microsoft.
 param(
     [Parameter(Mandatory = $true)]
     [string]$BundleDir,
@@ -58,31 +55,20 @@ New-Item -ItemType Directory -Force -Path (Split-Path $cerOut) | Out-Null
 Export-Certificate -Cert $cert -FilePath $cerOut -Force | Out-Null
 Write-Host "[sign] Exported public certificate to $cerOut (Thumbprint: $($cert.Thumbprint))"
 
-# Generate PodStudioAAP.cat if inf2cat.exe is available (WDK)
-$driverDir = Join-Path $BundleDir "driver"
+# Without its catalog Windows doesn't install the driver.
+$driverDir = (Resolve-Path (Join-Path $BundleDir "driver")).Path
 $inf2cat = Find-Tool "inf2cat.exe"
-if ($inf2cat -and (Test-Path (Join-Path $driverDir "PodStudioAAP.inf"))) {
-    Write-Host "[sign] Generating PodStudioAAP.cat via inf2cat..."
-    & $inf2cat /driver:$driverDir /os:10_X64 /verbose | Out-Null
+if (-not $inf2cat) { throw "inf2cat.exe not found. It comes with the Windows Driver Kit." }
+
+function Sign($File) {
+    & $signtool sign /fd SHA256 /s My /sha1 $cert.Thumbprint $File
+    if ($LASTEXITCODE -ne 0) { throw "signtool failed on $File ($LASTEXITCODE)" }
 }
 
-$targets = @(
-    (Join-Path $BundleDir "podstudio.exe"),
-    (Join-Path $BundleDir "podstudio-desktop.exe"),
-    (Join-Path $BundleDir "podstudio-sdp-poc.exe"),
-    (Join-Path $BundleDir "apo\PodStudioAPO.dll"),
-    (Join-Path $BundleDir "driver\PodStudioAAP.sys"),
-    (Join-Path $BundleDir "driver\PodStudioAAP.cat")
-)
-
-foreach ($file in $targets) {
-    if (Test-Path $file) {
-        Write-Host "[sign] Signing $file..."
-        & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint $file
-        if ($LASTEXITCODE -ne 0) {
-            throw "signtool failed on $file (exit $LASTEXITCODE)"
-        }
-    }
+# The catalog keeps what the driver looks like, so the driver is signed first.
+Sign (Join-Path $driverDir "PodStudioAAP.sys")
+& $inf2cat /driver:$driverDir /os:10_X64 /verbose
+if ($LASTEXITCODE -ne 0) { throw "inf2cat failed ($LASTEXITCODE)" }
+foreach ($file in "driver\PodStudioAAP.cat", "apo\PodStudioAPO.dll", "podstudio.exe", "podstudio-desktop.exe", "podstudio-sdp-poc.exe") {
+    Sign (Join-Path $BundleDir $file)
 }
-
-Write-Host "[sign] All available Windows binaries, driver, and APO signed successfully."

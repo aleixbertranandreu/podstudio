@@ -23,7 +23,8 @@ The Windows build is a beta and its installers aren't signed, so SmartScreen war
 them. Say so in the release notes. Signing needs a certificate; Tauri can use one through
 `bundle.windows.signCommand`.
 
-Don't ship the driver in `drivers/windows-kmdf`. Windows only loads kernel drivers signed
+Don't ship the optional parts, `drivers/windows-kmdf` and `drivers/windows-apo`: they're only in
+the test package that CI makes (`packaging/windows`). Windows only loads kernel drivers signed
 by Microsoft, which takes an EV certificate and a Partner Center hardware account. Unsigned,
 it needs Test Mode with Secure Boot off, which weakens the whole computer.
 

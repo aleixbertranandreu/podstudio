@@ -35,6 +35,8 @@ jobs:
           - name: Windows
             os: windows-latest
             bundles: msi,nsis
+            # The app itself. Without the optional parts, which aren't signed by Microsoft.
+            args: --config src-tauri/tauri.bundle.windows.json
           - name: Linux
             os: ubuntu-22.04
             bundles: appimage,deb,rpm
@@ -68,13 +70,18 @@ jobs:
         working-directory: apps/desktop
         run: npm ci
 
+      # What the window belongs to. On Linux, packaging/command.sh does it.
+      - name: Build podstudio.exe
+        if: runner.os == 'Windows'
+        run: cargo build --release -p podstudio-cli
+
       - name: Build and upload
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/desktop
-          args: --bundles ${{ matrix.bundles }}
+          args: --bundles ${{ matrix.bundles }} ${{ matrix.args }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: PodStudio ${{ github.ref_name }}
           releaseDraft: true
