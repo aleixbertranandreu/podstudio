@@ -29,7 +29,8 @@ export function useAppearance(pref: "dark" | "light" | "auto", platform: string)
     // What Windows draws behind has to match.
     if (IS_TAURI && platform === "windows") {
       import("@tauri-apps/api/core")
-        .then(({ invoke }) => invoke("set_dark", { dark: resolved === "dark" }))
+        .then(({ invoke }) => invoke<boolean>("set_dark", { dark: resolved === "dark" }))
+        .then((rounds) => (el.dataset.frame = rounds ? "round" : "square"))
         .catch(() => {});
     }
   }, [resolved, platform]);

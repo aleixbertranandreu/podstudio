@@ -79,13 +79,9 @@ fn wait_until_ready(label: &str) {
 /// Not the pop-up, which is transparent around its card.
 #[cfg(windows)]
 fn dress(win: &WebviewWindow) {
-    use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
-
-    // Its 8 px are those of `--r-shell` in index.css. Windows 10 has no round corners.
-    if set_dwm(win, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32) {
+    if set_dark(win.clone(), podstudio_windows::appearance::is_dark_theme()) {
         let _ = win.set_shadow(true);
     }
-    set_dark(win.clone(), podstudio_windows::appearance::is_dark_theme());
     // Extending the frame over everything would blur too, but it brings the title bar's buttons.
     let _ = window_vibrancy::apply_acrylic(win, None);
 }
@@ -104,16 +100,20 @@ fn set_dwm(
 }
 
 /// Whether what Windows draws behind the page is dark. It follows the theme chosen in the app,
-/// which may not be the system's.
+/// which may not be the system's. Returns whether the system rounds the window and draws its
+/// edge, as Windows 11 does.
 #[tauri::command]
-fn set_dark(window: WebviewWindow, dark: bool) {
+fn set_dark(window: WebviewWindow, dark: bool) -> bool {
     #[cfg(windows)]
     if window.label() == "main" {
-        use windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE;
+        use windows::Win32::Graphics::Dwm::{
+            DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        };
         set_dwm(&window, DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(dark));
+        return set_dwm(&window, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
     }
-    #[cfg(not(windows))]
     let _ = (window, dark);
+    false
 }
 
 /// One of the windows in tauri.conf.json, made now if it isn't there.
