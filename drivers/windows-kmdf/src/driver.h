@@ -23,10 +23,13 @@ DEFINE_GUID(GUID_DEVINTERFACE_PODSTUDIO_AAP,
 
 #define PODSTUDIO_SYMBOLIC_LINK_NAME L"\\DosDevices\\PodStudioAAP"
 #define PODSTUDIO_AAP_PSM            0x1001
+#define PODSTUDIO_ATT_PSM            0x001F
 #define PODSTUDIO_DRIVER_MAJOR       3
 #define PODSTUDIO_DRIVER_MINOR       3
 #define PODSTUDIO_MAX_PACKET_SIZE    2048
 #define PODSTUDIO_RX_RING_SLOTS      32
+// Packets the Bluetooth stack keeps while no read is waiting
+#define PODSTUDIO_INCOMING_QUEUE     50
 #define PODSTUDIO_POOL_TAG           'SDOP'
 
 // Custom IOCTL codes — MUST match crates/podstudio-windows/src/kmdf_bridge.rs
@@ -69,21 +72,29 @@ typedef struct _PODSTUDIO_DEVICE_CONTEXT {
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PODSTUDIO_DEVICE_CONTEXT, PodStudioGetDeviceContext)
 
-// Each user-mode CreateFileW handle owns one independent L2CAP channel (multi-PSM safe)
-// and automatically cleans up its BRB channel and pending reads on handle close / crash.
+// Each user-mode handle owns one L2CAP channel, closed with the handle or if the app dies.
+//
+// Two locks, always taken in this order:
+// - ChannelLock (passive): opening, closing and sending. Nothing uses a channel being closed.
+// - StateLock (dispatch): the fields that the completion and indication callbacks touch.
+//
+// ChannelHandle stays set until BRB_L2CA_CLOSE_CHANNEL has been sent, also when the headphones
+// hang up first: until then the stack may still call back with this context.
 typedef struct _PODSTUDIO_FILE_CONTEXT {
     PPODSTUDIO_DEVICE_CONTEXT     DevCtx;
     L2CAP_CHANNEL_HANDLE          ChannelHandle;
     BTH_ADDR                      RemoteAddress;
     USHORT                        Psm;
     BOOLEAN                       ChannelConnected;
+    WDFWAITLOCK                   ChannelLock;
     WDFSPINLOCK                   StateLock;
     WDFQUEUE                      PendingRecvQueue;
     WDFREQUEST                    AsyncReadRequest;
     WDFMEMORY                     AsyncReadBrbMem;
     PBRB                          AsyncReadBrb;
     UCHAR                         AsyncReadBuf[PODSTUDIO_MAX_PACKET_SIZE];
-    BOOLEAN                       AsyncReadActive;
+    // Set while no read is in flight: the read uses this context and its BRB until then
+    KEVENT                        ReadStopped;
     PODSTUDIO_RX_SLOT             RxRing[PODSTUDIO_RX_RING_SLOTS];
     ULONG                         RxHead;
     ULONG                         RxTail;
@@ -99,6 +110,7 @@ EVT_WDF_DRIVER_DEVICE_ADD PodStudioEvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE PodStudioEvtDevicePrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE PodStudioEvtDeviceReleaseHardware;
 EVT_WDF_DEVICE_FILE_CREATE PodStudioEvtDeviceFileCreate;
+EVT_WDF_FILE_CLEANUP PodStudioEvtFileCleanup;
 EVT_WDF_FILE_CLOSE PodStudioEvtFileClose;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL PodStudioEvtIoDeviceControl;
 

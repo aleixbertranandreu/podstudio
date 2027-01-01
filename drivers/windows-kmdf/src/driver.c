@@ -17,6 +17,7 @@ Abstract:
 #pragma alloc_text(PAGE, PodStudioEvtDevicePrepareHardware)
 #pragma alloc_text(PAGE, PodStudioEvtDeviceReleaseHardware)
 #pragma alloc_text(PAGE, PodStudioEvtDeviceFileCreate)
+#pragma alloc_text(PAGE, PodStudioEvtFileCleanup)
 #pragma alloc_text(PAGE, PodStudioEvtFileClose)
 #endif
 
@@ -51,6 +52,7 @@ PodStudioEvtDeviceAdd(
     WDFDEVICE device;
     WDF_OBJECT_ATTRIBUTES attributes;
     WDF_OBJECT_ATTRIBUTES fileAttrs;
+    WDF_OBJECT_ATTRIBUTES queueAttrs;
     WDF_FILEOBJECT_CONFIG fileConfig;
     WDF_PNPPOWER_EVENT_CALLBACKS pnpCallbacks;
     WDF_IO_QUEUE_CONFIG queueConfig;
@@ -66,7 +68,7 @@ PodStudioEvtDeviceAdd(
         &fileConfig,
         PodStudioEvtDeviceFileCreate,
         PodStudioEvtFileClose,
-        WDF_NO_EVENT_CALLBACK
+        PodStudioEvtFileCleanup
     );
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&fileAttrs, PODSTUDIO_FILE_CONTEXT);
     WdfDeviceInitSetFileObjectConfig(DeviceInit, &fileConfig, &fileAttrs);
@@ -85,7 +87,10 @@ PodStudioEvtDeviceAdd(
     // Parallel IOCTL queue so overlapped SEND and RECV never serialize or deadlock
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&queueConfig, WdfIoQueueDispatchParallel);
     queueConfig.EvtIoDeviceControl = PodStudioEvtIoDeviceControl;
-    status = WdfIoQueueCreate(device, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, WDF_NO_HANDLE);
+    // The handlers wait for the Bluetooth stack, which is only allowed at PASSIVE_LEVEL
+    WDF_OBJECT_ATTRIBUTES_INIT(&queueAttrs);
+    queueAttrs.ExecutionLevel = WdfExecutionLevelPassive;
+    status = WdfIoQueueCreate(device, &queueConfig, &queueAttrs, WDF_NO_HANDLE);
     if (!NT_SUCCESS(status)) {
         return status;
     }
@@ -166,6 +171,15 @@ PodStudioEvtDeviceFileCreate(
 
     RtlZeroMemory(fileCtx, sizeof(*fileCtx));
     fileCtx->DevCtx = devCtx;
+    KeInitializeEvent(&fileCtx->ReadStopped, NotificationEvent, TRUE);
+
+    WDF_OBJECT_ATTRIBUTES_INIT(&attrs);
+    attrs.ParentObject = FileObject;
+    status = WdfWaitLockCreate(&attrs, &fileCtx->ChannelLock);
+    if (!NT_SUCCESS(status)) {
+        WdfRequestComplete(Request, status);
+        return;
+    }
 
     WDF_OBJECT_ATTRIBUTES_INIT(&attrs);
     attrs.ParentObject = FileObject;
@@ -193,15 +207,22 @@ PodStudioEvtDeviceFileCreate(
     WdfRequestComplete(Request, STATUS_SUCCESS);
 }
 
+// The app closed its last handle, or it ended: hang up now.
+VOID
+PodStudioEvtFileCleanup(
+    _In_ WDFFILEOBJECT FileObject
+)
+{
+    PAGED_CODE();
+    (VOID)PodStudioL2capDisconnect(PodStudioGetFileContext(FileObject));
+}
+
+// No request is left. This only finds something if one opened a channel during cleanup.
 VOID
 PodStudioEvtFileClose(
     _In_ WDFFILEOBJECT FileObject
 )
 {
     PAGED_CODE();
-
-    PPODSTUDIO_FILE_CONTEXT fileCtx = PodStudioGetFileContext(FileObject);
-    if (fileCtx != NULL) {
-        PodStudioL2capDisconnect(fileCtx);
-    }
+    (VOID)PodStudioL2capDisconnect(PodStudioGetFileContext(FileObject));
 }

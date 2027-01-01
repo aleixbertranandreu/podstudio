@@ -22,9 +22,9 @@ DefaultDestDir = 13
 PodStudioAAP.sys = 1,,
 
 [Manufacturer]
-%ManufacturerName% = Standard,NTamd64.10.0...16299
+%ManufacturerName% = Standard,NTamd64.10.0...19041
 
-[Standard.NTamd64.10.0...16299]
+[Standard.NTamd64.10.0...19041]
 %PodStudioAAP.DeviceDesc% = PodStudioAAP_Device, BTHENUM\{74ec2172-0bad-4d01-8f77-997b2be0722a}
 
 [PodStudioAAP_Device.NT]
@@ -47,7 +47,7 @@ ServiceBinary  = %13%\PodStudioAAP.sys
 KmdfService = PodStudioAAP, PodStudioAAP_wdfsect
 
 [PodStudioAAP_wdfsect]
-KmdfLibraryVersion = 1.33
+KmdfLibraryVersion = 1.31
 
 [Strings]
 SPSVCINST_ASSOCSERVICE    = 0x00000002
