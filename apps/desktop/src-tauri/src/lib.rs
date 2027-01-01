@@ -79,26 +79,15 @@ fn wait_until_ready(label: &str) {
 /// Not the pop-up, which is transparent around its card.
 #[cfg(windows)]
 fn dress(win: &WebviewWindow) {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Dwm::{
-        DwmExtendFrameIntoClientArea, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    };
-    use windows::Win32::UI::Controls::MARGINS;
+    use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 
-    let Ok(hwnd) = win.hwnd() else { return };
     // Its 8 px are those of `--r-shell` in index.css. Windows 10 has no round corners.
-    set_dwm(win, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
+    if set_dwm(win, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32) {
+        let _ = win.set_shadow(true);
+    }
     set_dark(win.clone(), podstudio_windows::appearance::is_dark_theme());
-    // The blur goes where the frame does: everywhere.
-    let all = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-    unsafe {
-        let _ = DwmExtendFrameIntoClientArea(HWND(hwnd.0), &all);
-    }
-    if !set_dwm(win, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW.0 as u32) {
-        // Before Windows 11 22H2.
-        let _ = window_vibrancy::apply_acrylic(win, None);
-    }
+    // Extending the frame over everything would blur too, but it brings the title bar's buttons.
+    let _ = window_vibrancy::apply_acrylic(win, None);
 }
 
 #[cfg(windows)]

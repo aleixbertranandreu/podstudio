@@ -29,7 +29,6 @@ window-vibrancy = "0.5"
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
-    "Win32_UI_Controls",
 ] }
 
 # Built on its own, not as part of the root workspace.

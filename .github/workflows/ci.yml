@@ -220,3 +220,47 @@ jobs:
           name: PodStudio-Windows-x64
           path: dist/PodStudio-Windows-x64.zip
           if-no-files-found: error
+
+  # The same Windows as 11, where windows are drawn in another way.
+  windows-look:
+    name: How it looks on Windows 11
+    needs: windows-package
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PodStudio-Windows-x64
+      - name: Install it and take pictures
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Save-Screen($name) {
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+            [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+            $picture.Save("$PWD\look\$name.png")
+          }
+          New-Item -ItemType Directory look | Out-Null
+          $themes = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+          New-Item $themes -Force | Out-Null
+          Set-ItemProperty $themes EnableTransparency 1 -Type DWord
+          Expand-Archive PodStudio-Windows-x64.zip try
+          & "try\Install PodStudio.cmd"
+          Start-Sleep 20
+          $app = "$env:LOCALAPPDATA\PodStudio\podstudio.exe"
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          Start-Sleep 2
+          foreach ($theme in "light", "dark") {
+            Set-ItemProperty $themes AppsUseLightTheme ([int]($theme -eq "light")) -Type DWord
+            # It closes itself after a while without being seen, and starts with the new theme.
+            Get-Process podstudio-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 2
+            & $app toggle
+            Start-Sleep 8
+            Save-Screen $theme
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-11-look
+          path: look
