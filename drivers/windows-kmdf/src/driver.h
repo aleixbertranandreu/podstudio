@@ -80,6 +80,7 @@ typedef struct _PODSTUDIO_FILE_CONTEXT {
     WDFSPINLOCK                   StateLock;
     WDFQUEUE                      PendingRecvQueue;
     WDFREQUEST                    AsyncReadRequest;
+    WDFMEMORY                     AsyncReadBrbMem;
     PBRB                          AsyncReadBrb;
     UCHAR                         AsyncReadBuf[PODSTUDIO_MAX_PACKET_SIZE];
     BOOLEAN                       AsyncReadActive;

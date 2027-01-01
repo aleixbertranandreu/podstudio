@@ -152,7 +152,7 @@ PodStudioL2capStartAsyncRead(
     FileCtx->AsyncReadActive = TRUE;
     WdfSpinLockRelease(FileCtx->StateLock);
 
-    if (FileCtx->AsyncReadRequest == NULL || FileCtx->AsyncReadBrb == NULL) {
+    if (FileCtx->AsyncReadRequest == NULL || FileCtx->AsyncReadBrb == NULL || FileCtx->AsyncReadBrbMem == NULL) {
         WdfSpinLockAcquire(FileCtx->StateLock);
         FileCtx->AsyncReadActive = FALSE;
         WdfSpinLockRelease(FileCtx->StateLock);
@@ -168,14 +168,11 @@ PodStudioL2capStartAsyncRead(
     brb->BrbL2caAclTransfer.Buffer = FileCtx->AsyncReadBuf;
     brb->BrbL2caAclTransfer.BufferMDL = NULL;
 
-    WDF_MEMORY_DESCRIPTOR memDesc;
-    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&memDesc, brb, brb->BrbHeader.Length);
-
     NTSTATUS status = WdfIoTargetFormatRequestForInternalIoctlOthers(
         devCtx->IoTarget,
         FileCtx->AsyncReadRequest,
         IOCTL_INTERNAL_BTH_SUBMIT_BRB,
-        &memDesc,
+        FileCtx->AsyncReadBrbMem,
         NULL,
         NULL,
         NULL,
@@ -269,6 +266,17 @@ PodStudioL2capConnect(
                 status = STATUS_INSUFFICIENT_RESOURCES;
             }
         }
+        if (NT_SUCCESS(status) && FileCtx->AsyncReadBrbMem == NULL) {
+            WDF_OBJECT_ATTRIBUTES memAttrs;
+            WDF_OBJECT_ATTRIBUTES_INIT(&memAttrs);
+            memAttrs.ParentObject = FileCtx->AsyncReadRequest;
+            status = WdfMemoryCreatePreallocated(
+                &memAttrs,
+                FileCtx->AsyncReadBrb,
+                FileCtx->AsyncReadBrb->BrbHeader.Length,
+                &FileCtx->AsyncReadBrbMem
+            );
+        }
 
         if (NT_SUCCESS(status)) {
             WdfSpinLockAcquire(FileCtx->StateLock);
@@ -345,6 +353,7 @@ PodStudioL2capDisconnect(
     if (FileCtx->AsyncReadRequest != NULL) {
         WdfObjectDelete(FileCtx->AsyncReadRequest);
         FileCtx->AsyncReadRequest = NULL;
+        FileCtx->AsyncReadBrbMem = NULL;
     }
     if (FileCtx->AsyncReadBrb != NULL && devCtx->ProfileDrvInterface.BthFreeBrb != NULL) {
         devCtx->ProfileDrvInterface.BthFreeBrb(FileCtx->AsyncReadBrb);
