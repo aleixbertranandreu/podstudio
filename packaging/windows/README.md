@@ -10,7 +10,7 @@ it, because it isn't signed by a company: *More info*, *Run anyway*. It installs
 only, and its icon appears next to the clock.
 
 This already does: battery of each earbud and the case, the pop-up when the case opens, connecting
-and disconnecting, connecting when you put them on, volume, microphone and its test, pausing when
+and disconnecting, volume, microphone and its test, pausing when
 you take them off, low battery alerts, shortcuts that work in any app, and the `podstudio` command.
 
 To remove it: Windows Settings, *Apps*, *PodStudio*.
@@ -22,7 +22,7 @@ that explains what it changes and asks before doing anything. The same button re
 
 | Part | What it adds | What it asks of Windows |
 |---|---|---|
-| Noise control and settings | Noise control, conversation awareness, renaming, press and hold, heart rate, head tracking | A driver that Microsoft hasn't signed: Secure Boot off and Windows in test mode |
+| Noise control and settings | Noise control, connecting when you put them on, conversation awareness, renaming, press and hold, heart rate, head tracking | A driver that Microsoft hasn't signed: Secure Boot off and Windows in test mode |
 | Spatial Audio and equalizer | Both, only on your headphones | Accepting sound components that Microsoft hasn't signed |
 
 Before the driver:

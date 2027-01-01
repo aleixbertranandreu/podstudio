@@ -165,6 +165,25 @@ impl SharedWinState {
             .or_else(|| self.devices.iter().find(guess))
             .map(|d| (d.clone(), false))
     }
+
+    /// Whether to connect them now: they were put on, near this computer and with nothing else
+    /// using them. `genuine`: their keys prove that it's them. Anyone can broadcast the same
+    /// model, and someone else's may be as near.
+    fn should_connect(&mut self, mac: &str, ev: &BleProximityEvent, genuine: bool) -> bool {
+        if !genuine {
+            return false;
+        }
+        let now = now_ts();
+        let due = self.returning.heard(mac, ev.is_worn(), now)
+            && !ev.in_use
+            && ev.rssi >= WEAR_MIN_RSSI
+            && self.cfg.connect_on_wear
+            && !self.devices.iter().any(|d| d.connected);
+        if due {
+            self.returning.tried(mac, now);
+        }
+        due
+    }
 }
 
 enum Media {
@@ -565,7 +584,7 @@ impl WindowsPodStudioService {
     pub(crate) fn on_ble_event(self: &Arc<Self>, mut ev: BleProximityEvent) {
         let (changed, popup, media, connect, low_case) = {
             let mut s = self.shared.lock().unwrap();
-            let Some((dev, _)) = s.broadcast_owner(&ev) else {
+            let Some((dev, proven)) = s.broadcast_owner(&ev) else {
                 return;
             };
             let exact = s.keys.get(&dev.mac).map_or([false; 3], |k| ev.unlock(k));
@@ -575,22 +594,18 @@ impl WindowsPodStudioService {
             if !(dev.connected && s.aap_state.aap_connected) {
                 changed = s.take_battery(&dev.mac, [&ev.left, &ev.right, &ev.case_bat], exact);
                 low_case = s.low_case(&ev.case_bat).map(|level| (dev.display_name(), level));
-                if s.cfg.auto_pause && dev.connected {
+                // Someone else's of the same model, across the room, don't pause anything.
+                let near = proven || ev.rssi >= WEAR_MIN_RSSI;
+                if s.cfg.auto_pause && dev.connected && near {
                     media = s.on_ears(u8::from(ev.left_in_ear) + u8::from(ev.right_in_ear));
                 }
             }
-            if !dev.connected {
-                let now = now_ts();
-                let due = s.returning.heard(&dev.mac, ev.is_worn(), now)
-                    && !ev.in_use
-                    && ev.rssi >= WEAR_MIN_RSSI
-                    && s.cfg.connect_on_wear
-                    && !s.devices.iter().any(|d| d.connected)
-                    && !self.connecting.load(Ordering::Relaxed);
-                if due {
-                    s.returning.tried(&dev.mac, now);
-                    connect = Some(dev.mac.clone());
-                }
+            let genuine = proven && (exact[0] || exact[1]);
+            if !dev.connected
+                && !self.connecting.load(Ordering::Relaxed)
+                && s.should_connect(&dev.mac, &ev, genuine)
+            {
+                connect = Some(dev.mac.clone());
             }
 
             // The broadcast's address is random: what follows needs the paired one.
@@ -1130,6 +1145,21 @@ mod tests {
         }
         svc.on_ble_event(worn);
         assert!(!svc.connecting.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn only_their_own_connect_by_themselves() {
+        let svc = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        let mac = "AA:BB:CC:DD:EE:03";
+        let mut ev = broadcast("AirPods Pro 3");
+        (ev.left_in_ear, ev.right_in_ear) = (false, false);
+        assert!(!s.should_connect(mac, &ev, true), "in the case");
+        (ev.left_in_ear, ev.right_in_ear) = (true, true);
+        // The same model on someone else, as near. It doesn't count as having put them on.
+        assert!(!s.should_connect(mac, &ev, false));
+        assert!(s.should_connect(mac, &ev, true));
+        assert!(!s.should_connect(mac, &ev, true), "once is enough");
     }
 
     #[test]

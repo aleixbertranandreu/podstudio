@@ -204,7 +204,8 @@ export function SettingsRoot({ snapshot, notice, dispatch, go, back }: PageProps
               onChange={(enabled) => dispatch({ action: "set_auto_pause", enabled })}
             />
           )}
-          {features.connect && features.nearby && (
+          {/* On Windows, only the driver gets the keys that tell them from someone else's. */}
+          {features.connect && features.nearby && snapshot.windows_components?.kmdf_installed !== false && (
             <Toggle
               label={t.connectOnWear}
               detail={t.connectOnWearDetail}
