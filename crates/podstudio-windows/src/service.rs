@@ -174,7 +174,7 @@ impl SharedWinState {
             return false;
         }
         let now = now_ts();
-        let due = self.returning.heard(mac, ev.is_worn(), now)
+        let due = self.returning.heard(mac, ev.is_worn(), ev.in_use, now)
             && !ev.in_use
             && ev.rssi >= WEAR_MIN_RSSI
             && self.cfg.connect_on_wear
@@ -428,12 +428,12 @@ impl WindowsPodStudioService {
             }
             let media = s.on_mic(mic_in_use, connected);
             if connected && !s.was_connected {
-                s.returning.arrived(&mac);
+                s.returning.arrived(&mac, now_ts());
                 s.warned_low_bat = false;
             } else if !connected && s.was_connected {
                 // Windows doesn't say why they left. If it was on purpose, they'd come right
                 // back: they have to be taken off first.
-                s.returning.left(&mac, false);
+                s.returning.left(&mac, false, now_ts());
             }
             s.was_connected = connected;
             if !connected {
@@ -871,7 +871,7 @@ impl WindowsPodStudioService {
                     return self.reply(Err(Failure::NoDevice));
                 };
                 // Put on, they'd connect again right away.
-                self.shared.lock().unwrap().returning.left(&mac, false);
+                self.shared.lock().unwrap().returning.left(&mac, false, now_ts());
                 self.aap.lock().unwrap().stop();
                 let done = devices::disconnect_device(&mac, &name_of(&mac));
                 self.after(done.is_ok(), Failure::ConnectFailed)
@@ -1139,9 +1139,9 @@ mod tests {
         let worn = broadcast("AirPods Pro 3");
         {
             let mut s = svc.shared.lock().unwrap();
-            s.returning.arrived("AA:BB:CC:DD:EE:03");
-            s.returning.left("AA:BB:CC:DD:EE:03", false);
-            assert!(!s.returning.heard("AA:BB:CC:DD:EE:03", worn.is_worn(), now_ts()));
+            s.returning.arrived("AA:BB:CC:DD:EE:03", now_ts());
+            s.returning.left("AA:BB:CC:DD:EE:03", false, now_ts());
+            assert!(!s.returning.heard("AA:BB:CC:DD:EE:03", worn.is_worn(), false, now_ts()));
         }
         svc.on_ble_event(worn);
         assert!(!svc.connecting.load(Ordering::Relaxed));

@@ -48,6 +48,10 @@ pub struct Sharing {
     /// Another device has them, even if it's quiet: it was the last one used with them.
     #[serde(default)]
     pub elsewhere: bool,
+    /// One of them takes turns with this one. Only those that the headphones take for Apple's
+    /// do: a computer with Windows never says a word.
+    #[serde(default)]
+    pub in_turns: bool,
     /// Counts the times another device took them.
     pub lost: u32,
 }
@@ -238,7 +242,9 @@ impl Turns {
     /// Takes any packet. Returns what to send.
     pub fn packet(&mut self, pkt: &[u8]) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
-        match parse(pkt) {
+        let message = parse(pkt);
+        self.view.in_turns |= matches!(message, Some(Message::Doing(..) | Message::Wanted));
+        match message {
             Some(Message::Owner(yes)) => {
                 self.now_owned(yes);
                 self.view.elsewhere = !yes && !self.others.is_empty();
@@ -429,6 +435,17 @@ mod tests {
         t.packet(&devices_with(PHONE));
         t.packet(&owner(false));
         assert_eq!(t.view().lost, 2, "counted once each time");
+    }
+
+    #[test]
+    fn only_those_that_speak_take_turns() {
+        let mut t = Turns::new(PC, Activity::IDLE);
+        t.packet(&devices(&[PC, PHONE]));
+        assert!(!t.view().in_turns, "it may be any computer");
+        t.packet(&from_phone(doing(PHONE, PC, Activity::IDLE)));
+        assert!(t.view().in_turns);
+        t.packet(&devices(&[PC]));
+        assert!(t.view().in_turns, "it did while it was here");
     }
 
     #[test]

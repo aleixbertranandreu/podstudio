@@ -44,6 +44,8 @@ pub(super) struct SharedState {
     pub(super) can_change_settings: bool,
     /// Disconnected from the app: they stay away until they're wanted here.
     pub(super) sent_away: bool,
+    /// Since they connected, another device took turns with this one.
+    pub(super) in_turns: bool,
     /// The last broadcast that was surely theirs, with their paired address.
     pub(super) last_genuine: Option<BleProximityEvent>,
     /// Something plays on this computer, wherever it sounds.
@@ -142,11 +144,16 @@ impl SharedState {
     /// computer and with nothing else using them.
     pub(super) fn should_connect(&mut self, mac: &str, ev: &BleProximityEvent) -> bool {
         let now = now_ts();
-        let due = self.returning.heard(mac, ev.is_worn(), now)
+        let due = self.returning.heard(mac, ev.is_worn(), ev.in_use, now)
             // Joining while something plays here would take them from the other device, and
             // while it plays there, there's no hurry.
             && (!ev.in_use
-                || (self.apple && !self.sent_away && !self.playing && !ev.plays && has_room(ev)))
+                || (self.apple
+                    && !self.returning.has_rival(mac)
+                    && !self.sent_away
+                    && !self.playing
+                    && !ev.plays
+                    && has_room(ev)))
             && ev.rssi >= WEAR_MIN_RSSI
             && self.cfg.connect_on_wear
             && !self.devices.iter().any(|d| d.connected);
@@ -159,14 +166,22 @@ impl SharedState {
     /// They disconnected: whether to bring them back when they're near, or only once they've
     /// been taken off.
     pub(super) fn on_left(&mut self, mac: &str, why: Option<Left>) {
-        let asleep = now_ts() < self.sleep_until;
+        let now = now_ts();
+        let asleep = now < self.sleep_until;
         if why == Some(Left::Dismissed) && !asleep {
             self.sent_away = true;
         }
         // Shared ones sometimes let go of a device when a bud comes out, or when a third one
         // comes along. Otherwise, another device took them.
         let expected = !self.sent_away && (asleep || why == Some(Left::Lost) || self.apple);
-        self.returning.left(mac, expected);
+        // The change of state may come first, without a reason.
+        let on_its_own = why == Some(Left::Gone) || (why.is_none() && self.returning.is_here(mac));
+        if on_its_own && !asleep && !self.in_turns {
+            self.returning.vanished(mac, now);
+        } else if why.is_some() {
+            self.returning.explained(mac);
+        }
+        self.returning.left(mac, expected, now);
     }
 
     /// The computer is going to sleep, or just woke up.
@@ -179,7 +194,7 @@ impl SharedState {
             self.sleep_until = now_ts() + 30.0;
             if let Some(mac) = self.slept_with.take() {
                 if !self.devices.iter().any(|d| d.connected) {
-                    self.returning.left(&mac, true);
+                    self.returning.left(&mac, true, now_ts());
                 }
             }
         }

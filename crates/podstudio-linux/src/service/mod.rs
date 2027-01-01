@@ -147,6 +147,7 @@ impl LinuxPodStudioService {
             apple: false,
             can_change_settings: false,
             sent_away: false,
+            in_turns: false,
             last_genuine: None,
             playing: false,
             sounded: Default::default(),

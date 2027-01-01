@@ -241,6 +241,12 @@ impl LinuxPodStudioService {
             // Another device started playing on them: it's its turn. Like between Apple devices,
             // this one waits for the user to press play again.
             lost = st.sharing.lost > s.aap_state.sharing.lost;
+            if st.sharing.in_turns && !s.in_turns {
+                s.in_turns = true;
+                if let Some(dev) = &active_dev {
+                    s.returning.shared(&dev.mac);
+                }
+            }
             if lost {
                 s.paused_players.clear();
                 s.mic_paused.clear();
@@ -394,9 +400,10 @@ impl LinuxPodStudioService {
                     let newly = !s.prev_connected;
                     s.prev_connected = true;
                     s.sent_away = false;
-                    s.returning.arrived(&dev.mac);
+                    s.returning.arrived(&dev.mac, now_ts());
                     s.left.remove(&dev.mac);
                     if newly {
+                        s.in_turns = false;
                         s.warned_low_bat = false;
                         let now = now_ts();
                         s.connected_at = now;

@@ -116,7 +116,7 @@ fn playing_brings_them_only_if_worn_and_shared() {
     let near = |hosts, ts| BleProximityEvent { address: MAC.into(), hosts, timestamp: ts, ..Default::default() };
     // Anyone can send one that only looks like theirs.
     s.ble_proximity = Some(near(1, now_ts()));
-    s.returning.heard(MAC, true, now_ts());
+    s.returning.heard(MAC, true, true, now_ts());
     s.apple = true;
     assert_eq!(s.wanted_here(), None);
     s.apple = false;
@@ -129,7 +129,7 @@ fn playing_brings_them_only_if_worn_and_shared() {
     s.last_genuine = Some(near(1, now_ts() - 3600.0));
     assert_eq!(s.wanted_here(), None, "heard long ago");
     s.last_genuine = Some(near(1, now_ts()));
-    s.returning.heard(MAC, false, now_ts());
+    s.returning.heard(MAC, false, true, now_ts());
     assert_eq!(s.wanted_here(), None, "not worn");
 }
 
@@ -494,6 +494,53 @@ fn walking_back_in_leaves_the_phone_its_music() {
     assert!(worn(&mut s, -60, 1, false), "the music stopped");
 }
 
+/// They were here for a while, and the next broadcast comes once whoever took them is done.
+fn taken(s: &mut SharedState, in_turns: bool, why: Option<Left>) {
+    s.apple = true;
+    s.returning.arrived(MAC, now_ts() - 600.0);
+    s.in_turns = in_turns;
+    s.on_left(MAC, why);
+}
+
+#[test]
+fn a_computer_with_windows_keeps_what_it_took() {
+    // Before BlueZ 5.82 there's no reason.
+    for why in [Some(Left::Gone), None] {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        taken(&mut s, false, why);
+        assert!(!worn(&mut s, -50, 1, false), "{why:?}");
+        // Taken off and put on again, they're still its.
+        s.should_connect(MAC, &BleProximityEvent { in_use: true, hosts: 1, rssi: -50, ..Default::default() });
+        assert!(!worn(&mut s, -50, 1, false), "{why:?}");
+        assert!(worn(&mut s, -50, 0, false), "it let go of them");
+    }
+}
+
+#[test]
+fn the_phone_still_shares_what_it_took() {
+    let (_rt, svc) = service(false);
+    let mut s = svc.shared.lock().unwrap();
+    taken(&mut s, true, Some(Left::Gone));
+    assert!(worn(&mut s, -50, 1, false));
+    // After a computer with Windows, as soon as the phone shows up again.
+    taken(&mut s, false, Some(Left::Gone));
+    assert!(!worn(&mut s, -50, 1, false));
+    s.returning.shared(MAC);
+    assert!(!s.returning.has_rival(MAC));
+}
+
+#[test]
+fn out_of_reach_nobody_took_them() {
+    for order in [[Some(Left::Lost), None], [None, Some(Left::Lost)]] {
+        let (_rt, svc) = service(false);
+        let mut s = svc.shared.lock().unwrap();
+        taken(&mut s, false, order[0]);
+        s.on_left(MAC, order[1]);
+        assert!(worn(&mut s, -50, 1, false), "{order:?}");
+    }
+}
+
 /// Music on them, until they go out of reach and the system pauses it.
 fn walked_away(s: &mut SharedState, at: f64) {
     s.audio.is_default_sink = true;
@@ -611,7 +658,7 @@ fn waking_up_brings_them_back() {
     for order in [[true, false], [false, true]] {
         let (_rt, svc) = service(true);
         let mut s = svc.shared.lock().unwrap();
-        s.returning.arrived(MAC);
+        s.returning.arrived(MAC, now_ts());
         s.on_sleep(true);
         for wakes in order {
             if wakes {
