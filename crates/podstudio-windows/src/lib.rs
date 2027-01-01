@@ -16,6 +16,8 @@ pub mod keys;
 pub mod kmdf_bridge;
 pub mod l2cap;
 pub mod notify;
+#[cfg(windows)]
+mod security;
 pub mod service;
 #[cfg(windows)]
 pub mod setup;

@@ -191,8 +191,10 @@ pub struct WindowsPodStudioService {
 impl WindowsPodStudioService {
     fn build(cfg: AppConfig) -> Arc<Self> {
         let (events, _) = broadcast::channel(128);
-        let head = sound::Head::new();
-        let _ = head.apply(&cfg.eq, cfg.spatial);
+        let head = Arc::new(sound::Head::default());
+        if head.follow(components::is_apo_registered()) {
+            head.apply(&cfg.eq, cfg.spatial);
+        }
 
         let mut battery: HashMap<String, [Reading; 3]> = HashMap::new();
         for (mac, c) in &cfg.case_battery_cache {
@@ -387,6 +389,7 @@ impl WindowsPodStudioService {
             sink => sink.to_string(),
         };
         let components = components::status(&output, driver_on);
+        let sound_is_new = self.head.follow(components.apo_installed);
         let plays = connected && audio::is_in_use(&audio.sink_name);
         let mic_in_use = connected
             && !self.mic_test_running.load(Ordering::Relaxed)
@@ -401,6 +404,9 @@ impl WindowsPodStudioService {
             s.audio = audio;
             s.driver_on = driver_on;
             s.components = components;
+            if sound_is_new {
+                self.head.apply(&s.cfg.eq, s.cfg.spatial);
+            }
             let media = s.on_mic(mic_in_use, connected);
             if connected && !s.was_connected {
                 s.returning.arrived(&mac);

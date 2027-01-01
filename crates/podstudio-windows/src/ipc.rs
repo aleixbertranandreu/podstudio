@@ -1,7 +1,7 @@
-//! Windows Named Pipe IPC (`\\.\pipe\podstudio`) mirroring Linux's Unix socket IPC.
+//! How the `podstudio` command talks to the app: a named pipe, one line of JSON each way. The
+//! same as the socket on Linux.
 //!
-//! Allows `podstudio.exe` CLI commands (`anc`, `transparency`, `adaptive`, `off`, `cycle`,
-//! `toggle`, `open`, `popup`, `status`, `watch`) to talk to the running tray daemon.
+//! Only this user can open it, and the command checks that it's this user who answers.
 
 #[cfg(windows)]
 use crate::config::pipe_name;
@@ -13,6 +13,9 @@ pub fn send_ipc(payload: &Value) -> Option<Value> {
     use std::fs::OpenOptions;
     use std::io::{BufRead, BufReader, Write};
     use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 
     /// `SECURITY_IDENTIFICATION`: whoever answers can know who asks, but not act for them.
     const IDENTIFICATION: u32 = 0x0001_0000;
@@ -30,6 +33,13 @@ pub fn send_ipc(payload: &Value) -> Option<Value> {
             open().ok()
         })
     })?;
+    let mut who = 0;
+    unsafe {
+        GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut who).ok()?;
+    }
+    if !crate::security::is_ours(who) {
+        return None;
+    }
     let line = format!("{payload}\n");
     pipe.write_all(line.as_bytes()).ok()?;
     pipe.flush().ok()?;
@@ -72,13 +82,23 @@ pub async fn serve_pipe<F, Fut>(
 
     let name = pipe_name();
     let wait = std::time::Duration::from_secs(1);
+    let make = |first: bool| {
+        // Only this user, and the system.
+        let user = crate::security::current_user().unwrap_or_default();
+        let only_us = crate::security::Permissions::new(&format!("D:P(A;;GA;;;SY)(A;;GA;;;{user})"))
+            .ok_or_else(std::io::Error::last_os_error)?;
+        unsafe {
+            ServerOptions::new()
+                .first_pipe_instance(first)
+                .create_with_security_attributes_raw(&name, only_us.as_ptr().cast_mut().cast())
+        }
+    };
     let mut next = None;
-    let mut first = true;
     while !stop.load(Ordering::Relaxed) {
-        // Nobody else may answer in the app's name.
         let server = match next.take() {
             Some(server) => server,
-            None => match ServerOptions::new().first_pipe_instance(first).create(&name) {
+            // Nobody else may have one with this name.
+            None => match make(true) {
                 Ok(server) => server,
                 Err(err) => {
                     eprintln!("[commands] {err}");
@@ -87,12 +107,11 @@ pub async fn serve_pipe<F, Fut>(
                 }
             },
         };
-        first = false;
         if server.connect().await.is_err() {
             continue;
         }
         // There's always one waiting, so the next command finds it.
-        next = ServerOptions::new().create(&name).ok();
+        next = make(false).ok();
         let h = handler.clone();
         tokio::spawn(async move {
             let (reader, mut writer) = tokio::io::split(server);
@@ -117,4 +136,26 @@ pub async fn serve_pipe<F, Fut>(
     F: Fn(Value) -> Fut + Send + Sync + Clone + 'static,
     Fut: std::future::Future<Output = Value> + Send + 'static,
 {
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::{atomic::AtomicBool, Arc};
+
+    #[test]
+    fn answers_one_after_another() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        runtime.spawn(serve_pipe(stop, |asked| async move { json!({ "said": asked["say"] }) }));
+        let begun = std::time::Instant::now();
+        while !is_running() && begun.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for n in 0..20 {
+            assert_eq!(send_ipc(&json!({ "say": n })), Some(json!({ "said": n })));
+        }
+        runtime.shutdown_background();
+    }
 }

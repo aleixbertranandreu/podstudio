@@ -92,6 +92,9 @@ typedef struct _PODSTUDIO_FILE_CONTEXT {
     WDFREQUEST                    AsyncReadRequest;
     WDFMEMORY                     AsyncReadBrbMem;
     PBRB                          AsyncReadBrb;
+    // Made before opening: closing can't fail for lack of memory, which would leave the stack
+    // calling back with a context that's gone
+    PBRB                          CloseBrb;
     UCHAR                         AsyncReadBuf[PODSTUDIO_MAX_PACKET_SIZE];
     // Set while no read is in flight: the read uses this context and its BRB until then
     KEVENT                        ReadStopped;

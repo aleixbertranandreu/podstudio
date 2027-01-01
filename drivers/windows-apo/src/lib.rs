@@ -9,8 +9,8 @@
 //! `APOProcess` runs against the clock: it neither allocates nor waits for anything.
 
 pub const PODSTUDIO_APO_CLSID_STR: &str = "{8F4B9A21-7C3E-4D1F-A82E-51C0D94A2001}";
-/// Inside `%ProgramData%`.
-pub const SHARED_FILE: &str = r"PodStudio\sound.bin";
+/// Beside this library.
+pub const SHARED_FILE: &str = "sound.bin";
 
 #[cfg(windows)]
 mod win_apo {
@@ -85,6 +85,14 @@ mod win_apo {
         ((c.max(0) as u128 * 1_000_000_000u128) / u128::from(freq)) as u64
     }
 
+    /// Where this library is.
+    fn library_path() -> Option<String> {
+        let mut path = [0u16; 1024];
+        let module = HMODULE(MODULE_HANDLE.load(Ordering::Relaxed) as *mut c_void);
+        let len = unsafe { GetModuleFileNameW(module, &mut path) } as usize;
+        (len > 0 && len < path.len()).then(|| String::from_utf16_lossy(&path[..len]))
+    }
+
     /// What the app says. Read-only memory: writing here would end Windows' sound.
     struct SharedMap {
         handle: HANDLE,
@@ -95,11 +103,11 @@ mod win_apo {
     unsafe impl Sync for SharedMap {}
 
     impl SharedMap {
-        /// None until the app has run once.
+        /// None if it isn't there: then the sound stays as it comes.
         fn open() -> Option<Self> {
             use std::os::windows::io::AsRawHandle;
-            let folder = std::env::var_os("ProgramData").unwrap_or(r"C:\ProgramData".into());
-            let file = std::fs::File::open(std::path::Path::new(&folder).join(SHARED_FILE)).ok()?;
+            let library = std::path::PathBuf::from(library_path()?);
+            let file = std::fs::File::open(library.with_file_name(SHARED_FILE)).ok()?;
             unsafe {
                 // It keeps the file open.
                 let handle = CreateFileMappingW(
@@ -544,13 +552,9 @@ mod win_apo {
 
     #[no_mangle]
     pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
-        let mut path_buf = [0u16; 1024];
-        let hmod = HMODULE(MODULE_HANDLE.load(Ordering::Relaxed) as *mut c_void);
-        let len = GetModuleFileNameW(hmod, &mut path_buf) as usize;
-        if len == 0 {
-            return E_INVALIDARG;
-        }
-        let dll_path = String::from_utf16_lossy(&path_buf[..len]);
+        let Some(dll_path) = library_path() else {
+            return E_FAIL;
+        };
         let class = class_key();
         let server = format!(r"{class}\InprocServer32");
         let engine = engine_key();

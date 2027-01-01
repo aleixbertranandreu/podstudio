@@ -4,6 +4,10 @@
 //! - The driver, which noise control and the headphones' settings need.
 //! - The sound component, for Spatial Audio and the equalizer.
 //!
+//! The user can change the files beside the app, and so can anything running as them. So this only
+//! takes the ones it was built with, by their hash, and uses copies where only administrators
+//! can write.
+//!
 //! What was there before is kept in the registry, where only administrators can write, and put
 //! back when they're removed.
 
@@ -12,20 +16,30 @@ use podstudio_core::Lang;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
+use std::sync::LazyLock;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, LUID};
+use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 use windows::Win32::Security::{
     AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_BACKUP_NAME,
     SE_PRIVILEGE_ENABLED, SE_RESTORE_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegEnumKeyExW, RegQueryValueExW,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegEnumKeyExW, RegGetValueW, RegQueryValueExW,
     RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, REG_DWORD, REG_MULTI_SZ, REG_NONE,
     REG_OPTION_BACKUP_RESTORE, REG_SZ, REG_VALUE_TYPE,
+    RRF_RT_REG_DWORD,
 };
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::Win32::UI::Shell::IsUserAnAdmin;
+use windows::Win32::UI::Shell::{
+    FOLDERID_ProgramFiles, IsUserAnAdmin, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
+};
 
+/// In `OWN_KEY`, from before anything of the driver is changed until it's all undone.
+const DRIVER_MARK: &str = "Driver";
+const TEST_MARK: &str = "TestSigning";
 const OWN_KEY: &str = r"SOFTWARE\PodStudio";
 const SOUND_BACKUP: &str = r"SOFTWARE\PodStudio\Sound";
 const AUDIO_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Audio";
@@ -99,14 +113,40 @@ fn agrees(lang: Lang, en: &str, es: &str, ca: &str) -> bool {
     matches!(answer.as_str(), "y" | "yes" | "s" | "si" | "sí")
 }
 
+fn not_here(lang: Lang) -> String {
+    say(
+        lang,
+        "It isn't in this version of PodStudio. It comes in the test package.",
+        "No está en esta versión de PodStudio. Viene en el paquete de pruebas.",
+        "No és en aquesta versió de PodStudio. Ve al paquet de proves.",
+    )
+}
+
 fn nothing_done(lang: Lang) -> String {
     say(lang, "Nothing was changed.", "No se ha cambiado nada.", "No s'ha canviat res.")
 }
 
-/// One of Windows' own programs, by its full path: nothing else with that name.
+/// `C:\Windows\System32`. From Windows, not from a variable that the user could have changed.
+static SYSTEM32: LazyLock<PathBuf> = LazyLock::new(|| {
+    let mut buf = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+    PathBuf::from(String::from_utf16_lossy(buf.get(..len).unwrap_or_default()))
+});
+
+/// One of Windows' own programs, with none of the user's variables.
 fn system(program: &str) -> Command {
-    let root = std::env::var_os("SystemRoot").unwrap_or(r"C:\Windows".into());
-    Command::new(Path::new(&root).join("System32").join(program))
+    let windows = SYSTEM32.parent().unwrap_or(&SYSTEM32);
+    let mut command = Command::new(SYSTEM32.join(program));
+    command
+        .current_dir(&*SYSTEM32)
+        .env_clear()
+        .env("SystemRoot", windows)
+        .env("windir", windows)
+        .env("PATH", &*SYSTEM32)
+        .env("TEMP", windows.join("Temp"))
+        .env("TMP", windows.join("Temp"))
+        .env("PSModulePath", SYSTEM32.join(r"WindowsPowerShell\v1.0\Modules"));
+    command
 }
 
 fn check(what: &str, status: io::Result<ExitStatus>, fine: &[i32]) -> Outcome {
@@ -117,17 +157,80 @@ fn check(what: &str, status: io::Result<ExitStatus>, fine: &[i32]) -> Outcome {
     }
 }
 
-/// A file that came with the app.
-fn part(path: &str) -> Result<PathBuf, String> {
-    let file = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(path);
-    file.exists().then_some(file.clone()).ok_or(format!("{}: ?", file.display()))
+/// `name=sha256` of each file of the optional parts, with `;` between them. Only the test
+/// package has them: see `packaging/windows/sign-test.ps1`.
+const PARTS: Option<&str> = option_env!("PODSTUDIO_PARTS");
+const DRIVER: [&str; 4] =
+    ["PodStudioAAP.inf", "PodStudioAAP.sys", "PodStudioAAP.cat", "PodStudioTest.cer"];
+const COMPONENT: &str = "PodStudioAPO.dll";
+
+fn expected(name: &str) -> Option<&'static str> {
+    PARTS?.split(';').find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
+}
+
+fn beside(path: &str) -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.with_file_name(path)).filter(|file| file.exists())
+}
+
+/// Whether the driver came with the app, and can be installed.
+pub fn has_driver() -> bool {
+    DRIVER.iter().all(|name| expected(name).is_some() && beside(&format!(r"driver\{name}")).is_some())
+}
+
+/// The same for the sound component.
+pub fn has_sound() -> bool {
+    expected(COMPONENT).is_some() && beside(&format!(r"apo\{COMPONENT}")).is_some()
+}
+
+fn sha256(data: &[u8]) -> Result<String, String> {
+    let mut hash = [0u8; 32];
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) }
+        .ok()
+        .map_err(|e| e.to_string())?;
+    Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Where the parts go: only administrators can write in it.
+pub(crate) fn safe_folder() -> Result<PathBuf, String> {
+    let programs = unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, HANDLE::default())
+            .map_err(|e| e.to_string())?;
+        let text = path.to_string();
+        CoTaskMemFree(Some(path.0.cast()));
+        text.map_err(|e| e.to_string())?
+    };
+    Ok(Path::new(&programs).join("PodStudio"))
+}
+
+/// Copies a file that came with the app, if it's the one this was built with. What's written is
+/// what was checked, even if the file changes meanwhile.
+fn bring(from: &str, folder: &Path) -> Result<PathBuf, String> {
+    let name = from.rsplit('\\').next().unwrap_or(from);
+    let source = beside(from).ok_or(format!("{from}: ?"))?;
+    let data = std::fs::read(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+    if expected(name).is_none_or(|hash| !hash.eq_ignore_ascii_case(&sha256(&data).unwrap_or_default())) {
+        return Err(format!("{}: SHA-256 ≠", source.display()));
+    }
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let copy = folder.join(name);
+    let mut last = String::new();
+    // The sound engine may take a moment to let go of the old one.
+    for _ in 0..20 {
+        match std::fs::write(&copy, &data) {
+            Ok(()) => return Ok(copy),
+            Err(err) => last = format!("{}: {err}", copy.display()),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Err(last)
 }
 
 /* ── The driver ──────────────────────────────────────── */
 
 fn install_driver(lang: Lang) -> Outcome {
-    let inf = part(r"driver\PodStudioAAP.inf")?;
-    let certificate = part(r"driver\PodStudioTest.cer")?;
+    if !has_driver() {
+        return Err(not_here(lang));
+    }
     println!("{}", say(
         lang,
         "PodStudio driver (experimental)\n\n\
@@ -204,17 +307,42 @@ fn install_driver(lang: Lang) -> Outcome {
         return Err(nothing_done(lang));
     }
 
+    let folder = safe_folder()?.join("driver");
+    let own = open(OWN_KEY)?;
+    let already = get(&own, DRIVER_MARK).is_some();
+    let result = add_driver(lang, &folder);
+    if let (Err(why), false) = (&result, already) {
+        // Not half of it: trusting the certificate, or test mode, for nothing.
+        println!("\n{why}");
+        take_out_driver(&own)?;
+        if get(&own, TEST_MARK).is_some() {
+            leave_test_mode(&own)?;
+        }
+        return Err(nothing_done(lang));
+    }
+    // Windows keeps its own copy.
+    let _ = std::fs::remove_dir_all(&folder);
+    let _ = std::fs::remove_dir(safe_folder()?);
+    result
+}
+
+fn add_driver(lang: Lang, folder: &Path) -> Outcome {
+    for name in DRIVER {
+        bring(&format!(r"driver\{name}"), folder)?;
+    }
+    let own = open(OWN_KEY)?;
+    set(&own, DRIVER_MARK, REG_DWORD, &1u32.to_le_bytes())?;
     let restart = !crate::components::is_test_signing_enabled();
     if restart {
+        set(&own, TEST_MARK, REG_DWORD, &1u32.to_le_bytes())?;
         check("bcdedit", system("bcdedit.exe").args(["/set", "testsigning", "on"]).status(), &[0])?;
-        set(&open(OWN_KEY)?, "TestSigning", REG_DWORD, &1u32.to_le_bytes())?;
     }
     for store in ["Root", "TrustedPublisher"] {
-        let added = system("certutil.exe").args(["-f", "-addstore", store]).arg(&certificate).status();
+        let added = system("certutil.exe").args(["-f", "-addstore", store]).arg(folder.join("PodStudioTest.cer")).status();
         check("certutil", added, &[0])?;
     }
     // It may also ask for a restart, or find no headphones to use it with yet.
-    let added = system("pnputil.exe").arg("/add-driver").arg(&inf).arg("/install").status();
+    let added = system("pnputil.exe").arg("/add-driver").arg(folder.join("PodStudioAAP.inf")).arg("/install").status();
     check("pnputil", added, &[0, 3010, 259])?;
     println!("\n{}", if restart {
         say(
@@ -234,7 +362,8 @@ fn install_driver(lang: Lang) -> Outcome {
     Ok(())
 }
 
-fn remove_driver(lang: Lang) -> Outcome {
+/// Takes out the driver and the trust in its certificate.
+fn take_out_driver(own: &Key) -> Outcome {
     let listed = system("pnputil.exe").arg("/enum-drivers").output().map_err(|e| e.to_string())?;
     for name in published_names(&String::from_utf8_lossy(&listed.stdout)) {
         let gone = system("pnputil.exe")
@@ -251,14 +380,27 @@ fn remove_driver(lang: Lang) -> Outcome {
             }
         }
     }
+    delete(own, DRIVER_MARK);
+    Ok(())
+}
+
+fn leave_test_mode(own: &Key) -> Outcome {
+    let off = system("bcdedit.exe").args(["/set", "testsigning", "off"]).status();
+    check("bcdedit", off, &[0])?;
+    delete(own, TEST_MARK);
+    Ok(())
+}
+
+fn remove_driver(lang: Lang) -> Outcome {
+    let own = open(OWN_KEY)?;
+    take_out_driver(&own)?;
     println!("{}", say(
         lang,
         "The driver is gone.",
         "El controlador ya no está.",
         "El controlador ja no hi és.",
     ));
-    let own = open(OWN_KEY)?;
-    if get(&own, "TestSigning").is_some()
+    if get(&own, TEST_MARK).is_some()
         && agrees(
             lang,
             "PodStudio turned on Windows' test mode. Turn it off?",
@@ -266,9 +408,7 @@ fn remove_driver(lang: Lang) -> Outcome {
             "PodStudio va activar el mode de prova de Windows. El vols desactivar?",
         )
     {
-        let off = system("bcdedit.exe").args(["/set", "testsigning", "off"]).status();
-        check("bcdedit", off, &[0])?;
-        delete(&own, "TestSigning");
+        leave_test_mode(&own)?;
         println!("{}", say(
             lang,
             "It will be off after a restart. Then you can turn Secure Boot on again.",
@@ -291,11 +431,6 @@ fn published_names(list: &str) -> Vec<String> {
 
 /* ── The sound component ─────────────────────────────── */
 
-fn dll_folder() -> PathBuf {
-    let programs = std::env::var_os("ProgramFiles").unwrap_or(r"C:\Program Files".into());
-    Path::new(&programs).join("PodStudio")
-}
-
 /// `{0.0.0.00000000}.{guid}` is the output `{guid}`.
 fn output_guid(endpoint: &str) -> Option<&str> {
     let guid = endpoint.strip_prefix("{0.0.0.00000000}.")?;
@@ -311,7 +446,9 @@ fn effects_key(guid: &str) -> String {
 }
 
 fn install_sound(lang: Lang, endpoint: &str) -> Outcome {
-    let source = part(r"apo\PodStudioAPO.dll")?;
+    if !has_sound() {
+        return Err(not_here(lang));
+    }
     let guid = output_guid(endpoint).ok_or(format!("{endpoint}: ?"))?;
     println!("{}", say(
         lang,
@@ -343,11 +480,8 @@ fn install_sound(lang: Lang, endpoint: &str) -> Outcome {
     }
     take_privileges()?;
     let result = with_sound_stopped(|| {
-        // Where only administrators can change it: a system service is going to load it.
-        let folder = dll_folder();
-        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-        let dll = folder.join("PodStudioAPO.dll");
-        copy_when_free(&source, &dll)?;
+        let dll = bring(&format!(r"apo\{COMPONENT}"), &safe_folder()?)?;
+        crate::sound::make(&dll.with_file_name(crate::sound::SHARED_FILE))?;
         check("regsvr32", system("regsvr32.exe").arg("/s").arg(&dll).status(), &[0])?;
 
         let sound = open(SOUND_BACKUP)?;
@@ -397,13 +531,22 @@ fn put_back() -> Outcome {
     unsafe {
         let _ = RegDeleteTreeW(HKEY_LOCAL_MACHINE, &HSTRING::from(SOUND_BACKUP));
     }
-    let dll = dll_folder().join("PodStudioAPO.dll");
+    let folder = safe_folder()?;
+    let dll = folder.join(COMPONENT);
     if dll.exists() {
         let _ = system("regsvr32.exe").args(["/u", "/s"]).arg(&dll).status();
-        let _ = std::fs::remove_file(&dll);
-        // Only if nothing else is there.
-        let _ = std::fs::remove_dir(dll_folder());
     }
+    for file in [dll, folder.join(crate::sound::SHARED_FILE)] {
+        // The app lets go of it when it sees that the component is gone.
+        for _ in 0..20 {
+            if std::fs::remove_file(&file).is_ok() || !file.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+    // Only if nothing else is there.
+    let _ = std::fs::remove_dir(&folder);
     Ok(())
 }
 
@@ -413,18 +556,6 @@ fn with_sound_stopped(change: impl FnOnce() -> Outcome) -> Outcome {
     let done = change();
     let started = check("Audiosrv", system("net.exe").args(["start", "Audiosrv"]).status(), &[0]);
     done.and(started)
-}
-
-fn copy_when_free(from: &Path, to: &Path) -> Outcome {
-    let mut last = String::new();
-    for _ in 0..20 {
-        match std::fs::copy(from, to) {
-            Ok(_) => return Ok(()),
-            Err(err) => last = format!("{}: {err}", to.display()),
-        }
-        std::thread::sleep(std::time::Duration::from_millis(250));
-    }
-    Err(last)
 }
 
 /* ── The registry ────────────────────────────────────── */
@@ -553,9 +684,26 @@ fn restore(key: &Key, backup: &Key, name: &str) -> Outcome {
     }
 }
 
+/// Whether something of the driver may be there, even if Windows doesn't use it yet.
+pub fn has_driver_mark() -> bool {
+    number(OWN_KEY, DRIVER_MARK).is_some()
+}
+
 fn number(path: &str, name: &str) -> Option<u32> {
-    let (_, data) = get(&open(path).ok()?, name)?;
-    Some(u32::from_le_bytes(data.try_into().ok()?))
+    // Only to look: anyone may, and it doesn't make the key.
+    let (mut value, mut len) = (0u32, 4u32);
+    let found = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            &HSTRING::from(path),
+            &HSTRING::from(name),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast()),
+            Some(&mut len),
+        )
+    };
+    (found == ERROR_SUCCESS).then_some(value)
 }
 
 /// Texts as the registry keeps them, each with its end.
@@ -577,6 +725,17 @@ mod tests {
                     Nombre publicado:  oem12.inf\r\nNombre original:  PodStudioAAP.inf\r\nClase: Bluetooth\r\n\r\n";
         assert_eq!(published_names(list), ["oem12.inf"]);
         assert!(published_names("").is_empty());
+    }
+
+    #[test]
+    fn knows_its_files_and_finds_windows() {
+        let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        assert_eq!(sha256(b"").unwrap(), empty);
+        assert!(safe_folder().unwrap().ends_with("PodStudio"));
+        let found = system(r"WindowsPowerShell\v1.0\powershell.exe")
+            .args(["-NoProfile", "-Command", "Get-Command Checkpoint-Computer -ErrorAction Stop"])
+            .status();
+        assert!(found.unwrap().success());
     }
 
     #[test]

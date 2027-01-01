@@ -1,8 +1,12 @@
 # Signs the package with a certificate made here. It proves nothing about who made it, but in
 # test mode Windows takes the driver. Real signatures need a paid certificate and Microsoft.
+#
+# First -Parts, which signs the optional parts and returns their hashes. `podstudio.exe` is built
+# with them in PODSTUDIO_PARTS, and only installs those. Then, without it, signs the programs.
 param(
     [Parameter(Mandatory = $true)]
     [string]$BundleDir,
+    [switch]$Parts,
     [string]$CertSubject = "CN=PodStudio Community Test Signing"
 )
 
@@ -50,25 +54,30 @@ if (-not $cert) {
         -NotAfter (Get-Date).AddYears(5)
 }
 
-$cerOut = Join-Path $BundleDir "driver\PodStudioTest.cer"
-New-Item -ItemType Directory -Force -Path (Split-Path $cerOut) | Out-Null
-Export-Certificate -Cert $cert -FilePath $cerOut -Force | Out-Null
-Write-Host "[sign] Exported public certificate to $cerOut (Thumbprint: $($cert.Thumbprint))"
-
-# Without its catalog Windows doesn't install the driver.
-$driverDir = (Resolve-Path (Join-Path $BundleDir "driver")).Path
-$inf2cat = Find-Tool "inf2cat.exe"
-if (-not $inf2cat) { throw "inf2cat.exe not found. It comes with the Windows Driver Kit." }
-
 function Sign($File) {
-    & $signtool sign /fd SHA256 /s My /sha1 $cert.Thumbprint $File
+    & $signtool sign /fd SHA256 /s My /sha1 $cert.Thumbprint $File | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "signtool failed on $File ($LASTEXITCODE)" }
 }
 
-# The catalog keeps what the driver looks like, so the driver is signed first.
-Sign (Join-Path $driverDir "PodStudioAAP.sys")
-& $inf2cat /driver:$driverDir /os:10_X64 /verbose
-if ($LASTEXITCODE -ne 0) { throw "inf2cat failed ($LASTEXITCODE)" }
-foreach ($file in "driver\PodStudioAAP.cat", "apo\PodStudioAPO.dll", "podstudio.exe", "podstudio-desktop.exe", "podstudio-sdp-poc.exe") {
-    Sign (Join-Path $BundleDir $file)
+if (-not $Parts) {
+    foreach ($file in "podstudio.exe", "podstudio-desktop.exe", "podstudio-sdp-poc.exe") {
+        Sign (Join-Path $BundleDir $file)
+    }
+    return
 }
+
+$driverDir = (Resolve-Path (Join-Path $BundleDir "driver")).Path
+Export-Certificate -Cert $cert -FilePath (Join-Path $driverDir "PodStudioTest.cer") -Force | Out-Null
+
+# Without its catalog Windows doesn't install the driver, and the catalog keeps what the driver
+# looks like: signed first.
+$inf2cat = Find-Tool "inf2cat.exe"
+if (-not $inf2cat) { throw "inf2cat.exe not found. It comes with the Windows Driver Kit." }
+Sign (Join-Path $driverDir "PodStudioAAP.sys")
+& $inf2cat /driver:$driverDir /os:10_X64 /verbose | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "inf2cat failed ($LASTEXITCODE)" }
+Sign (Join-Path $driverDir "PodStudioAAP.cat")
+Sign (Join-Path $BundleDir "apo\PodStudioAPO.dll")
+
+(Get-ChildItem $driverDir, (Join-Path $BundleDir "apo") -File |
+    ForEach-Object { "$($_.Name)=$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())" }) -join ";"

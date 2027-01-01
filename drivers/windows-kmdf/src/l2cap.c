@@ -271,22 +271,19 @@ PodStudioL2capCloseLocked(
     }
 
     if (handle != NULL) {
-        PBRB brb = devCtx->ProfileDrvInterface.BthAllocateBrb(
-            BRB_L2CA_CLOSE_CHANNEL,
-            PODSTUDIO_POOL_TAG
-        );
-        if (brb != NULL) {
-            brb->BrbL2caCloseChannel.BtAddress = remoteAddr;
-            brb->BrbL2caCloseChannel.ChannelHandle = handle;
-            // No timeout: the stack keeps this context until the channel is closed.
-            status = PodStudioSubmitBrbSync(devCtx, brb, 0);
-            devCtx->ProfileDrvInterface.BthFreeBrb(brb);
-        } else {
-            status = STATUS_INSUFFICIENT_RESOURCES;
-        }
+        PBRB brb = FileCtx->CloseBrb;
+        brb->BrbL2caCloseChannel.BtAddress = remoteAddr;
+        brb->BrbL2caCloseChannel.ChannelHandle = handle;
+        // No timeout: the stack keeps this context until the channel is closed. It only fails
+        // if the radio is gone, and its channels with it.
+        status = PodStudioSubmitBrbSync(devCtx, brb, 0);
         WdfSpinLockAcquire(FileCtx->StateLock);
         FileCtx->ChannelHandle = NULL;
         WdfSpinLockRelease(FileCtx->StateLock);
+    }
+    if (FileCtx->CloseBrb != NULL) {
+        devCtx->ProfileDrvInterface.BthFreeBrb(FileCtx->CloseBrb);
+        FileCtx->CloseBrb = NULL;
     }
 
     if (FileCtx->AsyncReadRequest != NULL) {
@@ -333,6 +330,15 @@ PodStudioL2capConnect(
 
     brb = devCtx->ProfileDrvInterface.BthAllocateBrb(BRB_L2CA_OPEN_CHANNEL, PODSTUDIO_POOL_TAG);
     if (brb == NULL) {
+        WdfWaitLockRelease(FileCtx->ChannelLock);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    FileCtx->CloseBrb = devCtx->ProfileDrvInterface.BthAllocateBrb(
+        BRB_L2CA_CLOSE_CHANNEL,
+        PODSTUDIO_POOL_TAG
+    );
+    if (FileCtx->CloseBrb == NULL) {
+        devCtx->ProfileDrvInterface.BthFreeBrb(brb);
         WdfWaitLockRelease(FileCtx->ChannelLock);
         return STATUS_INSUFFICIENT_RESOURCES;
     }

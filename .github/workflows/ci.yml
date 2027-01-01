@@ -117,8 +117,22 @@ jobs:
           $wdkBins = Get-ChildItem -Path "drivers\windows-kmdf\packages" -Recurse -Filter "stampinf.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DirectoryName -Unique
           foreach ($d in $wdkBins) { $env:PATH = "$d;$env:PATH" }
           msbuild drivers\windows-kmdf\PodStudioAAP.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SpectreMitigation=false /p:SignMode=Off /p:EnableInf2cat=false /p:RunInfVerif=false /m
-      - name: Build podstudio.exe, PodStudioAPO.dll & podstudio-sdp-poc.exe (Release)
-        run: cargo build --release -p podstudio-cli -p podstudio-apo -p podstudio-sdp-poc
+      - name: Build and sign the optional parts
+        shell: pwsh
+        run: |
+          cargo build --release -p podstudio-apo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bundle = "dist\PodStudio-Windows-x64"
+          New-Item -ItemType Directory -Force "$bundle\driver", "$bundle\apo" | Out-Null
+          Copy-Item target\release\PodStudioAPO.dll "$bundle\apo"
+          Copy-Item drivers\windows-kmdf\x64\Release\PodStudioAAP.sys, drivers\windows-kmdf\PodStudioAAP.inf "$bundle\driver"
+          # inf2cat.exe comes in the packages too.
+          $tools = Get-ChildItem drivers\windows-kmdf\packages -Recurse -Filter inf2cat.exe | Select-Object -ExpandProperty DirectoryName -Unique
+          foreach ($d in $tools) { $env:PATH = "$d;$env:PATH" }
+          $parts = .\packaging\windows\sign-test.ps1 -BundleDir $bundle -Parts
+          "PODSTUDIO_PARTS=$parts" | Tee-Object -Append $env:GITHUB_ENV
+      - name: Build podstudio.exe, which only installs those
+        run: cargo build --release -p podstudio-cli -p podstudio-sdp-poc
       # Not with plain cargo: that one looks for the interface in the development server.
       - name: Build podstudio-desktop.exe with its interface
         shell: pwsh
@@ -131,16 +145,10 @@ jobs:
         shell: pwsh
         run: |
           $bundle = "dist\PodStudio-Windows-x64"
-          New-Item -ItemType Directory -Force "$bundle\driver", "$bundle\apo" | Out-Null
           Copy-Item target\release\podstudio.exe, target\release\podstudio-sdp-poc.exe, apps\desktop\src-tauri\target\release\podstudio-desktop.exe $bundle
-          Copy-Item target\release\PodStudioAPO.dll "$bundle\apo"
-          Copy-Item drivers\windows-kmdf\x64\Release\PodStudioAAP.sys, drivers\windows-kmdf\PodStudioAAP.inf "$bundle\driver"
           Copy-Item "packaging\windows\Install PodStudio.cmd", packaging\windows\install.ps1, packaging\windows\README.md, LICENSE $bundle
           Copy-Item apps\desktop\src-tauri\icons\icon.png "$bundle\podstudio.png"
 
-          # inf2cat.exe comes in the packages too.
-          $tools = Get-ChildItem drivers\windows-kmdf\packages -Recurse -Filter inf2cat.exe | Select-Object -ExpandProperty DirectoryName -Unique
-          foreach ($d in $tools) { $env:PATH = "$d;$env:PATH" }
           .\packaging\windows\sign-test.ps1 -BundleDir $bundle
           Compress-Archive "$bundle\*" dist\PodStudio-Windows-x64.zip -Force
       - name: Install it, try it and remove it
@@ -173,9 +181,30 @@ jobs:
           # The same installer updates it while it's open.
           & "dist\try\Install PodStudio.cmd"
           if ($LASTEXITCODE -ne 0) { throw "The update failed" }
-          regsvr32.exe /s "$there\apo\PodStudioAPO.dll" | Out-Default
-          if ($LASTEXITCODE -ne 0) { throw "The sound component doesn't register" }
-          regsvr32.exe /u /s "$there\apo\PodStudioAPO.dll" | Out-Default
+          foreach ($file in "podstudio.exe", "podstudio-desktop.exe", "apo\PodStudioAPO.dll") {
+            if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$there\$file")) -match "(?i)vcruntime140") { throw "$file needs Visual C++'s library" }
+          }
+
+          # The optional parts, as far as a computer without headphones goes.
+          "y`ny`n" | & "$there\podstudio.exe" setup driver
+          if ($LASTEXITCODE -ne 0) { throw "The driver doesn't install" }
+          pnputil.exe /enum-drivers | Out-String | Tee-Object -Variable drivers | Out-Null
+          if ($drivers -notmatch "podstudioaap.inf") { throw "Windows doesn't have the driver" }
+          "y`n" | & "$there\podstudio.exe" setup driver remove
+          if ($LASTEXITCODE -ne 0 -or (pnputil.exe /enum-drivers | Out-String) -match "podstudioaap.inf") { throw "The driver stays" }
+
+          Set-Service Audiosrv -StartupType Manual
+          $guid = "{0f1a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8}"
+          $effects = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
+          $effect = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6"
+          $class = "{8F4B9A21-7C3E-4D1F-A82E-51C0D94A2001}"
+          "y`n" | & "$there\podstudio.exe" setup sound "{0.0.0.00000000}.$guid"
+          if ($LASTEXITCODE -ne 0) { throw "The sound component doesn't install" }
+          if ((Get-ItemProperty $effects).$effect -ne $class) { throw "It isn't in the output" }
+          [Activator]::CreateInstance([Type]::GetTypeFromCLSID($class)) | Out-Null
+          "" | & "$there\podstudio.exe" setup sound remove
+          if ($LASTEXITCODE -ne 0 -or (Get-ItemProperty $effects).$effect) { throw "The sound component stays" }
+
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$there\install.ps1" -Uninstall
           if ($LASTEXITCODE -ne 0 -or (Test-Path $there)) { throw "It doesn't uninstall" }
       - name: Upload how it looks

@@ -33,13 +33,13 @@ if ($Uninstall) {
     $podstudio = Join-Path $target "podstudio.exe"
     $parts = @{
         "sound remove"  = Test-Path "HKLM:\SOFTWARE\PodStudio\Sound"
-        "driver remove" = Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\PodStudioAAP"
+        "driver remove" = $null -ne (Get-ItemProperty "HKLM:\SOFTWARE\PodStudio" -ErrorAction SilentlyContinue).Driver
     }
+    Stop-Installed
     foreach ($part in $parts.Keys | Where-Object { $parts[$_] }) {
         $done = Start-Process $podstudio "setup $part" -Verb RunAs -Wait -PassThru
         if ($done.ExitCode -ne 0) { throw "Couldn't remove an optional part ($part). Nothing else was removed." }
     }
-    Stop-Installed
     Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" PodStudio -ErrorAction SilentlyContinue
     Remove-Item "HKCU:\Software\Classes\AppUserModelId\app.podstudio.desktop" -Recurse -ErrorAction SilentlyContinue
     Remove-Item $entry, $shortcut -Recurse -ErrorAction SilentlyContinue

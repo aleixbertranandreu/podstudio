@@ -11,10 +11,13 @@ use podstudio_core::{EqConfig, SpatialConfig};
 use podstudio_dsp::SHARED_BYTES;
 use podstudio_dsp::{shared_write_controls, shared_write_pose, WORDS};
 use std::sync::atomic::AtomicU32;
-use std::sync::{Arc, Mutex};
+#[cfg(windows)]
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
-/// Inside `%ProgramData%`. The same as in `drivers/windows-apo`.
-pub const SHARED_FILE: &str = r"PodStudio\sound.bin";
+/// Beside the component, which `podstudio setup` puts where only administrators can write. This
+/// file is the exception: see `make`. The same name as in `drivers/windows-apo`.
+pub const SHARED_FILE: &str = "sound.bin";
 
 const MAX_DB: f32 = 12.0;
 
@@ -49,6 +52,42 @@ pub fn monotonic_ns() -> u64 {
         .unwrap_or(0)
 }
 
+/// Makes the file, as administrator. Whoever is using the computer can write in it, and the audio
+/// engine reads it. It starts leaving the sound as it comes.
+#[cfg(windows)]
+pub fn make(path: &std::path::Path) -> Result<(), String> {
+    use crate::security::Permissions;
+    use std::io::Write;
+    use std::os::windows::io::FromRawHandle;
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE, FILE_SHARE_NONE,
+    };
+    if path.exists() {
+        return Ok(());
+    }
+    let who = Permissions::new("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFW;;;IU)(A;;FR;;;LS)(A;;FR;;;BU)")
+        .ok_or("SDDL")?;
+    let made = unsafe {
+        CreateFileW(
+            &HSTRING::from(path),
+            FILE_GENERIC_WRITE.0,
+            FILE_SHARE_NONE,
+            Some(who.as_ptr()),
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            HANDLE::default(),
+        )
+    };
+    let handle = made.map_err(|err| format!("{}: {err}", path.display()))?;
+    let mut file = unsafe { std::fs::File::from_raw_handle(handle.0) };
+    let words: [AtomicU32; WORDS] = std::array::from_fn(|_| AtomicU32::new(0));
+    shared_write_controls(&words, false, [0.0; 5]);
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.load(Ordering::Relaxed).to_le_bytes()).collect();
+    file.write_all(&bytes).map_err(|err| err.to_string())
+}
+
 #[cfg(windows)]
 struct SharedMemory {
     mapping: windows::Win32::Foundation::HANDLE,
@@ -62,25 +101,17 @@ unsafe impl Sync for SharedMemory {}
 
 #[cfg(windows)]
 impl SharedMemory {
-    fn open() -> Option<Self> {
+    /// None if the component isn't there.
+    fn open(path: &std::path::Path) -> Option<Self> {
         use std::os::windows::io::AsRawHandle;
         use windows::Win32::Foundation::{CloseHandle, HANDLE};
         use windows::Win32::System::Memory::{
             CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE,
         };
 
-        let path = std::path::PathBuf::from(std::env::var_os("ProgramData")?).join(SHARED_FILE);
-        std::fs::create_dir_all(path.parent()?).ok()?;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|err| eprintln!("[sound] {}: {err}", path.display()))
-            .ok()?;
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(path).ok()?;
         unsafe {
-            // It makes the file as long as needed, and keeps it open.
+            // It keeps the file open.
             let mapping = CreateFileMappingW(
                 HANDLE(file.as_raw_handle()),
                 None,
@@ -123,7 +154,7 @@ struct SharedMemory {
 
 #[cfg(not(windows))]
 impl SharedMemory {
-    fn open() -> Option<Self> {
+    fn open(_path: &std::path::Path) -> Option<Self> {
         Some(Self { words: Box::new(std::array::from_fn(|_| AtomicU32::new(0))) })
     }
 
@@ -133,34 +164,54 @@ impl SharedMemory {
 }
 
 /// What the audio component reads.
-pub struct Head {
-    shm: Option<SharedMemory>,
-    count: Mutex<u32>,
+#[derive(Default)]
+pub struct Head(Mutex<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    memory: Option<SharedMemory>,
+    /// Goes up with each position of the head.
+    count: u32,
 }
 
 impl Head {
-    pub fn new() -> Arc<Self> {
-        let head = Self { shm: SharedMemory::open(), count: Mutex::new(0) };
-        head.leave();
-        Arc::new(head)
+    /// Opens the file when the component appears, and lets go of it when it's removed, which
+    /// couldn't delete it otherwise. True if it has just opened it.
+    pub fn follow(&self, installed: bool) -> bool {
+        #[cfg(windows)]
+        let path = crate::setup::safe_folder().map(|folder| folder.join(SHARED_FILE));
+        #[cfg(not(windows))]
+        let path = Ok::<_, String>(std::path::PathBuf::new());
+        path.is_ok_and(|path| self.follow_at(installed, &path))
+    }
+
+    fn follow_at(&self, installed: bool, path: &std::path::Path) -> bool {
+        let mut shared = self.0.lock().unwrap();
+        if shared.memory.is_some() == installed {
+            return false;
+        }
+        shared.memory = installed.then(|| SharedMemory::open(path)).flatten();
+        shared.memory.is_some()
     }
 
     /// Leaves the sound as it comes.
     pub fn leave(&self) {
-        if let Some(shm) = &self.shm {
-            shared_write_controls(shm.words(), false, [0.0; 5]);
+        if let Some(memory) = &self.0.lock().unwrap().memory {
+            shared_write_controls(memory.words(), false, [0.0; 5]);
         }
     }
 
     pub fn write(&self, turn: Turn, speed: Speed) {
-        let Some(shm) = &self.shm else { return };
-        let mut count = self.count.lock().unwrap();
-        *count = count.wrapping_add(2).max(2);
-        shared_write_pose(shm.words(), *count, turn, speed, monotonic_ns());
+        let mut shared = self.0.lock().unwrap();
+        shared.count = shared.count.wrapping_add(2).max(2);
+        if let Some(memory) = &shared.memory {
+            shared_write_pose(memory.words(), shared.count, turn, speed, monotonic_ns());
+        }
     }
 
     pub fn apply(&self, eq: &EqConfig, spatial: SpatialConfig) -> bool {
-        let Some(ref shm) = self.shm else {
+        let shared = self.0.lock().unwrap();
+        let Some(memory) = &shared.memory else {
             return false;
         };
         let gains = if eq.enabled {
@@ -169,7 +220,7 @@ impl Head {
         } else {
             [0.0; 5]
         };
-        shared_write_controls(shm.words(), spatial.enabled, gains);
+        shared_write_controls(memory.words(), spatial.enabled, gains);
         true
     }
 }
@@ -183,28 +234,47 @@ mod tests {
     #[test]
     fn the_component_reads_the_same_file() {
         let component = include_str!("../../../drivers/windows-apo/src/lib.rs");
-        assert!(component.contains(&format!("SHARED_FILE: &str = r\"{SHARED_FILE}\"")));
+        assert!(component.contains(&format!("SHARED_FILE: &str = \"{SHARED_FILE}\"")));
         assert!(component.contains(crate::components::PODSTUDIO_APO_CLSID));
     }
 
     #[test]
     fn says_what_to_do_with_the_sound() {
-        let head = Head::new();
+        let path = std::env::temp_dir().join(format!("podstudio-{}.bin", std::process::id()));
+        #[cfg(windows)]
+        make(&path).unwrap();
+        let head = Head::default();
+        assert!(!head.apply(&EqConfig::default(), SpatialConfig::default()));
+        assert!(head.follow_at(true, &path));
+        assert!(!head.follow_at(true, &path));
+        #[cfg(windows)]
+        assert!(shared_is_plain(head.0.lock().unwrap().memory.as_ref().unwrap().words()));
         let eq = EqConfig {
             enabled: true,
             bands_db: [20.0, -3.0, 0.0, 1.5, f32::NAN],
             ..Default::default()
         };
         assert!(head.apply(&eq, SpatialConfig { enabled: true, follow: true }));
-        let shm = head.shm.as_ref().unwrap();
-        assert!(!shared_is_plain(shm.words()));
-        assert_eq!(shared_gains(shm.words()), [12.0, -3.0, 0.0, 1.5, 0.0]);
+        let heard = |check: fn(&[AtomicU32; WORDS])| {
+            check(head.0.lock().unwrap().memory.as_ref().unwrap().words())
+        };
+        heard(|words| {
+            assert!(!shared_is_plain(words));
+            assert_eq!(shared_gains(words), [12.0, -3.0, 0.0, 1.5, 0.0]);
+        });
 
         head.write([0.8, 0.0, 0.6, 0.0], [0.1, -0.2, 0.3]);
-        let (turn, speed, _) = shared_read_pose(shm.words()).unwrap();
-        assert_eq!((turn, speed), ([0.8, 0.0, 0.6, 0.0], [0.1, -0.2, 0.3]));
+        heard(|words| {
+            let (turn, speed, _) = shared_read_pose(words).unwrap();
+            assert_eq!((turn, speed), ([0.8, 0.0, 0.6, 0.0], [0.1, -0.2, 0.3]));
+        });
         head.leave();
-        assert!(shared_is_plain(shm.words()));
-        assert_eq!(shared_gains(shm.words()), [0.0; 5]);
+        heard(|words| {
+            assert!(shared_is_plain(words));
+            assert_eq!(shared_gains(words), [0.0; 5]);
+        });
+        head.follow_at(false, &path);
+        #[cfg(windows)]
+        std::fs::remove_file(&path).unwrap();
     }
 }

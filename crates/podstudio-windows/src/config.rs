@@ -7,13 +7,9 @@ use std::fs;
 use std::path::PathBuf;
 
 /// Where the app listens to the `podstudio` command. Each user has their own.
+#[cfg(windows)]
 pub fn pipe_name() -> String {
-    let user: String = env::var("USERNAME")
-        .unwrap_or_default()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '_' })
-        .collect();
-    format!(r"\\.\pipe\podstudio-{user}")
+    format!(r"\\.\pipe\podstudio-{}", crate::security::current_user().unwrap_or_default())
 }
 
 fn base(var: &str) -> PathBuf {

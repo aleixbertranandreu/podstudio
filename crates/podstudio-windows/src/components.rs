@@ -1,6 +1,8 @@
 //! Which of the optional parts are there, and starting `podstudio setup` to change that.
 
 use crate::config;
+#[cfg(windows)]
+use crate::setup;
 use podstudio_core::WindowsComponentsStatus;
 
 /// The sound component in `drivers/windows-apo`.
@@ -9,16 +11,22 @@ pub const PODSTUDIO_APO_CLSID: &str = "{8F4B9A21-7C3E-4D1F-A82E-51C0D94A2001}";
 /// Where an output says which effect goes over everything it plays: `PKEY_FX_ModeEffectClsid`.
 pub const APO_MODE_EFFECT: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6";
 
-/// Whether a file came with the app. The installers without the optional parts don't have them.
-fn comes_with_app(path: &str) -> bool {
-    std::env::current_exe().is_ok_and(|me| me.with_file_name(path).exists())
+/// So that the rest compiles, and is tested, on other systems.
+#[cfg(not(windows))]
+mod setup {
+    pub fn has_driver() -> bool {
+        false
+    }
+    pub fn has_sound() -> bool {
+        false
+    }
 }
 
 /// Returns the status of all Windows system components for the Settings UI.
 pub fn status(active_endpoint_id: &str, kmdf_active: bool) -> WindowsComponentsStatus {
     WindowsComponentsStatus {
-        kmdf_available: comes_with_app(r"driver\PodStudioAAP.inf"),
-        apo_available: comes_with_app(r"apo\PodStudioAPO.dll"),
+        kmdf_available: setup::has_driver(),
+        apo_available: setup::has_sound(),
         kmdf_installed: kmdf_active || is_kmdf_service_registered(),
         kmdf_active,
         apo_installed: is_apo_registered(),
@@ -44,7 +52,8 @@ pub fn is_test_signing_enabled() -> bool {
 
 #[cfg(windows)]
 pub fn is_kmdf_service_registered() -> bool {
-    hklm_key_exists(r"SYSTEM\CurrentControlSet\Services\PodStudioAAP")
+    setup::has_driver_mark()
+        || hklm_key_exists(r"SYSTEM\CurrentControlSet\Services\PodStudioAAP")
 }
 
 #[cfg(not(windows))]
