@@ -509,9 +509,7 @@ impl SoundProcessor {
                 }
             }
         }
-        if let Some(w) = words.filter(|_| loudest > SILENCE) {
-            shared_mark_sounded(w, now_ns);
-        }
+        // `words` may be read-only memory here.
         loudest
     }
 }
@@ -639,6 +637,9 @@ mod tests {
         let mut output = vec![0.0f32; 512 * 2];
         let peak = proc.process_interleaved_stereo(&input, &mut output, 512, Some(&words), 2_000_000);
         assert!(peak > 0.2);
+        // It may not write there. Linux's plugin does it itself.
+        assert_eq!(shared_last_sounded(&words), 0);
+        shared_mark_sounded(&words, 2_000_000);
         assert_eq!(shared_last_sounded(&words), 2_000_000);
         assert!(output.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
     }

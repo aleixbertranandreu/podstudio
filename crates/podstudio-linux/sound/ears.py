@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes ears.bin, how each direction sounds at an ear, from MIT's measurements of a KEMAR head.
 
-    ears.py MIT_KEMAR_normal_pinna.sofa ears.bin
+    ears.py MIT_KEMAR_normal_pinna.sofa ../../podstudio-dsp/src/ears.bin
 
 Needs libmysofa and numpy. For each direction, ears.bin has when the sound arrives (1/256 of a
 sample) and a filter of TAPS samples at 48 kHz (32768 is 4.0), as little endian 16-bit integers.

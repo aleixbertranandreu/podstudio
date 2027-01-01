@@ -1,21 +1,20 @@
 #![allow(non_snake_case)]
-//! `PodStudioAPO.dll` — Native Windows Core Audio Processing Object (SFX/MFX) in pure Rust.
+//! `PodStudioAPO.dll`: Spatial Audio and the equalizer inside Windows' audio engine.
 //!
-//! Runs `podstudio-dsp` (KEMAR HRTF head-tracked Spatial Audio + 5-band parametric EQ)
-//! inside `audiodg.exe`, attached exclusively to the user's Bluetooth AirPods/Beats endpoint.
+//! Windows loads it in `audiodg.exe`, only for the headphones' output, and hands it every bit of
+//! sound they play. What to do with it is in `podstudio_dsp`, shared with Linux. Where the head
+//! points and the settings come from the app, in a small file that's only read here: see
+//! `crates/podstudio-windows/src/sound.rs`.
 //!
-//! Real-time safety:
-//! - `APOProcess` performs zero heap allocations and zero blocking syscalls/locks.
-//! - Head pose, spatial enable, and EQ gains are read lock-free from `Local\PodStudioSound`.
-//! - Supports 32-bit IEEE float stereo streams at 44.1 kHz and 48 kHz.
+//! `APOProcess` runs against the clock: it neither allocates nor waits for anything.
 
-/// COM CLSID: `{8F4B9A21-7C3E-4D1F-A82E-51C0D94A2001}`
 pub const PODSTUDIO_APO_CLSID_STR: &str = "{8F4B9A21-7C3E-4D1F-A82E-51C0D94A2001}";
-pub const SHARED_MAPPING_NAME: &str = "Local\\PodStudioSound";
+/// Inside `%ProgramData%`.
+pub const SHARED_FILE: &str = r"PodStudio\sound.bin";
 
 #[cfg(windows)]
 mod win_apo {
-    use super::{PODSTUDIO_APO_CLSID_STR, SHARED_MAPPING_NAME};
+    use super::{PODSTUDIO_APO_CLSID_STR, SHARED_FILE};
     use podstudio_dsp::{shared_gains, shared_is_plain, SoundProcessor, SHARED_BYTES, WORDS};
     use std::cell::UnsafeCell;
     use std::ffi::c_void;
@@ -24,7 +23,7 @@ mod win_apo {
     use windows::core::{implement, IUnknown, Interface, GUID, HRESULT, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{
         CloseHandle, BOOL, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_INVALIDARG,
-        E_NOINTERFACE, E_OUTOFMEMORY, E_POINTER, HMODULE, INVALID_HANDLE_VALUE, S_FALSE, S_OK,
+        E_FAIL, E_NOINTERFACE, E_OUTOFMEMORY, E_POINTER, HANDLE, HMODULE, S_FALSE, S_OK,
     };
     use windows::Win32::Media::Audio::Apo::{
         IAudioMediaType, IAudioProcessingObject, IAudioProcessingObjectConfiguration,
@@ -33,27 +32,38 @@ mod win_apo {
         IAudioSystemEffects2, IAudioSystemEffects2_Impl, IAudioSystemEffects_Impl,
         APO_CONNECTION_DESCRIPTOR, APO_CONNECTION_PROPERTY, APO_FLAG,
         APO_FLAG_BITSPERSAMPLE_MUST_MATCH, APO_FLAG_FRAMESPERSECOND_MUST_MATCH, APO_FLAG_INPLACE,
-        APO_FLAG_SAMPLESPERFRAME_MUST_MATCH, APO_REG_PROPERTIES, AUDIO_FLOW_PUSH, BUFFER_SILENT,
+        APO_FLAG_SAMPLESPERFRAME_MUST_MATCH, APO_REG_PROPERTIES, BUFFER_SILENT,
         BUFFER_VALID,
     };
-    use windows::Win32::Media::Audio::WAVEFORMATEX;
+    use windows::Win32::Media::Audio::{WAVEFORMATEX, WAVEFORMATEXTENSIBLE};
     use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
     use windows::Win32::System::Com::{
         CoTaskMemAlloc, IClassFactory, IClassFactory_Impl,
     };
     use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
     use windows::Win32::System::Memory::{
-        CreateFileMappingW, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-        MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
+        CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, VirtualLock, FILE_MAP_READ,
+        MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READONLY,
     };
     use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE,
-        KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+        KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
     };
 
     const CLSID_PODSTUDIO_APO: GUID = GUID::from_u128(0x8f4b9a21_7c3e_4d1f_a82e_51c0d94a2001);
     const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+    const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: GUID =
+        GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+    const APOERR_FORMAT_NOT_SUPPORTED: HRESULT = HRESULT(0x887D0003_u32 as i32);
+    const FLAGS: APO_FLAG = APO_FLAG(
+        APO_FLAG_INPLACE.0
+            | APO_FLAG_FRAMESPERSECOND_MUST_MATCH.0
+            | APO_FLAG_BITSPERSAMPLE_MUST_MATCH.0
+            | APO_FLAG_SAMPLESPERFRAME_MUST_MATCH.0,
+    );
+    const NAME: &str = "PodStudio Spatial Audio and equalizer";
+    const COPYRIGHT: &str = "PodStudio (MIT)";
 
     static DLL_INSTANCE: AtomicU32 = AtomicU32::new(0);
     static MODULE_HANDLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -75,43 +85,49 @@ mod win_apo {
         ((c.max(0) as u128 * 1_000_000_000u128) / u128::from(freq)) as u64
     }
 
+    /// What the app says. Read-only memory: writing here would end Windows' sound.
     struct SharedMap {
-        handle: windows::Win32::Foundation::HANDLE,
-        ptr: *mut [AtomicU32; WORDS],
+        handle: HANDLE,
+        ptr: *const [AtomicU32; WORDS],
     }
 
     unsafe impl Send for SharedMap {}
     unsafe impl Sync for SharedMap {}
 
     impl SharedMap {
-        fn open_or_create() -> Option<Self> {
-            let name = HSTRING::from(SHARED_MAPPING_NAME);
+        /// None until the app has run once.
+        fn open() -> Option<Self> {
+            use std::os::windows::io::AsRawHandle;
+            let folder = std::env::var_os("ProgramData").unwrap_or(r"C:\ProgramData".into());
+            let file = std::fs::File::open(std::path::Path::new(&folder).join(SHARED_FILE)).ok()?;
             unsafe {
-                let handle = OpenFileMappingW(FILE_MAP_ALL_ACCESS.0, false, &name)
-                    .or_else(|_| {
-                        CreateFileMappingW(
-                            INVALID_HANDLE_VALUE,
-                            None,
-                            PAGE_READWRITE,
-                            0,
-                            SHARED_BYTES as u32,
-                            &name,
-                        )
-                    })
-                    .ok()?;
-                if handle.is_invalid() {
-                    return None;
-                }
-                let view = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, SHARED_BYTES);
+                // It keeps the file open.
+                let handle = CreateFileMappingW(
+                    HANDLE(file.as_raw_handle()),
+                    None,
+                    PAGE_READONLY,
+                    0,
+                    SHARED_BYTES as u32,
+                    None,
+                )
+                .ok()?;
+                let view = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, SHARED_BYTES);
                 if view.Value.is_null() {
                     let _ = CloseHandle(handle);
                     return None;
                 }
-                Some(Self {
-                    handle,
-                    ptr: view.Value.cast::<[AtomicU32; WORDS]>(),
-                })
+                // So that reading it never waits for the disk.
+                let _ = VirtualLock(view.Value, SHARED_BYTES);
+                Some(Self { handle, ptr: view.Value.cast_const().cast() })
             }
+        }
+
+        fn is_spatial(map: &Option<Self>) -> bool {
+            map.as_ref().is_some_and(|m| !shared_is_plain(m.words()))
+        }
+
+        fn gains(map: &Option<Self>) -> [f32; 5] {
+            map.as_ref().map(|m| shared_gains(m.words())).unwrap_or_default()
         }
 
         fn words(&self) -> &[AtomicU32; WORDS] {
@@ -123,7 +139,7 @@ mod win_apo {
         fn drop(&mut self) {
             unsafe {
                 let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
-                    Value: self.ptr.cast(),
+                    Value: self.ptr.cast_mut().cast(),
                 });
                 let _ = CloseHandle(self.handle);
             }
@@ -134,6 +150,19 @@ mod win_apo {
         sample_rate: u32,
         processor: SoundProcessor,
         shared: Option<SharedMap>,
+    }
+
+    impl DspInner {
+        fn restart(&mut self) {
+            if self.shared.is_none() {
+                self.shared = SharedMap::open();
+            }
+            self.processor = SoundProcessor::new(
+                self.sample_rate,
+                SharedMap::is_spatial(&self.shared),
+                SharedMap::gains(&self.shared),
+            );
+        }
     }
 
     #[implement(
@@ -155,29 +184,42 @@ mod win_apo {
     impl PodStudioApo {
         fn new() -> Self {
             ACTIVE_OBJECTS.fetch_add(1, Ordering::Relaxed);
-            let shared = SharedMap::open_or_create();
-            let spatial_on = shared
-                .as_ref()
-                .is_some_and(|s| !shared_is_plain(s.words()));
-            let gains = shared
-                .as_ref()
-                .map(|s| shared_gains(s.words()))
-                .unwrap_or([0.0; 5]);
-            Self {
-                locked: AtomicBool::new(false),
-                inner: UnsafeCell::new(DspInner {
-                    sample_rate: 48_000,
-                    processor: SoundProcessor::new(48_000, spatial_on, gains),
-                    shared,
-                }),
-            }
+            let mut inner = DspInner {
+                sample_rate: 48_000,
+                processor: SoundProcessor::new(48_000, false, [0.0; 5]),
+                shared: None,
+            };
+            inner.restart();
+            Self { locked: AtomicBool::new(false), inner: UnsafeCell::new(inner) }
         }
 
-        fn is_supported_format(fmt: &WAVEFORMATEX) -> bool {
-            let is_float =
-                fmt.wFormatTag == WAVE_FORMAT_IEEE_FLOAT as u16 || fmt.wFormatTag == WAVE_FORMAT_EXTENSIBLE;
-            let rate_ok = matches!(fmt.nSamplesPerSec, 44_100 | 48_000);
-            is_float && fmt.nChannels == 2 && fmt.wBitsPerSample == 32 && rate_ok
+        /// Stereo, in the numbers Windows mixes with.
+        unsafe fn is_supported(format: Option<&IAudioMediaType>) -> bool {
+            let Some(format) = format.map(|f| f.GetAudioFormat()).filter(|f| !f.is_null()) else {
+                return false;
+            };
+            let fmt: WAVEFORMATEX = format.read_unaligned();
+            let is_float = match fmt.wFormatTag {
+                WAVE_FORMAT_EXTENSIBLE if fmt.cbSize >= 22 => {
+                    let subtype =
+                        format.cast::<WAVEFORMATEXTENSIBLE>().read_unaligned().SubFormat;
+                    subtype == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
+                }
+                tag => tag == WAVE_FORMAT_IEEE_FLOAT as u16,
+            };
+            is_float
+                && fmt.nChannels == 2
+                && fmt.wBitsPerSample == 32
+                && matches!(fmt.nSamplesPerSec, 44_100 | 48_000)
+        }
+
+        unsafe fn answer(format: Option<&IAudioMediaType>) -> windows::core::Result<IAudioMediaType> {
+            let wanted = format.ok_or(E_POINTER)?;
+            if Self::is_supported(Some(wanted)) {
+                Ok(wanted.clone())
+            } else {
+                Err(APOERR_FORMAT_NOT_SUPPORTED.into())
+            }
         }
     }
 
@@ -190,27 +232,14 @@ mod win_apo {
     impl IAudioProcessingObject_Impl for PodStudioApo_Impl {
         fn Reset(&self) -> windows::core::Result<()> {
             if !self.locked.load(Ordering::Acquire) {
-                unsafe {
-                    let inner = &mut *self.inner.get();
-                    let spatial_on = inner
-                        .shared
-                        .as_ref()
-                        .is_some_and(|s| !shared_is_plain(s.words()));
-                    let gains = inner
-                        .shared
-                        .as_ref()
-                        .map(|s| shared_gains(s.words()))
-                        .unwrap_or([0.0; 5]);
-                    inner.processor = SoundProcessor::new(inner.sample_rate, spatial_on, gains);
-                }
+                unsafe { (*self.inner.get()).restart() };
             }
             Ok(())
         }
 
         fn GetLatency(&self) -> windows::core::Result<i64> {
-            let sr = unsafe { (*self.inner.get()).sample_rate.max(44_100) };
-            // 128 samples in 100-nanosecond HNSTIME units (~2.67 ms at 48 kHz)
-            Ok((128i64 * 10_000_000) / i64::from(sr))
+            // Each ear hears the sound as it comes: nothing waits for the next one.
+            Ok(0)
         }
 
         fn GetRegistrationProperties(&self) -> windows::core::Result<*mut APO_REG_PROPERTIES> {
@@ -223,18 +252,14 @@ mod win_apo {
                 std::ptr::write_bytes(mem, 0, 1);
                 let p = &mut *mem;
                 p.clsid = CLSID_PODSTUDIO_APO;
-                p.Flags = APO_FLAG(
-                    APO_FLAG_INPLACE.0
-                        | APO_FLAG_FRAMESPERSECOND_MUST_MATCH.0
-                        | APO_FLAG_BITSPERSAMPLE_MUST_MATCH.0
-                        | APO_FLAG_SAMPLESPERFRAME_MUST_MATCH.0,
-                );
-                let name: Vec<u16> = "PodStudio Spatial Audio & EQ APO".encode_utf16().collect();
-                let copy_name = name.len().min(p.szFriendlyName.len() - 1);
-                p.szFriendlyName[..copy_name].copy_from_slice(&name[..copy_name]);
-                let copy: Vec<u16> = "PodStudio (MIT)".encode_utf16().collect();
-                let copy_len = copy.len().min(p.szCopyrightInfo.len() - 1);
-                p.szCopyrightInfo[..copy_len].copy_from_slice(&copy[..copy_len]);
+                p.Flags = FLAGS;
+                for (i, c) in NAME.encode_utf16().take(p.szFriendlyName.len() - 1).enumerate() {
+                    p.szFriendlyName[i] = c;
+                }
+                for (i, c) in COPYRIGHT.encode_utf16().take(p.szCopyrightInfo.len() - 1).enumerate()
+                {
+                    p.szCopyrightInfo[i] = c;
+                }
                 p.u32MajorVersion = 3;
                 p.u32MinorVersion = 3;
                 p.u32MinInputConnections = 1;
@@ -249,12 +274,6 @@ mod win_apo {
         }
 
         fn Initialize(&self, _cbdatasize: u32, _pbydata: *const u8) -> windows::core::Result<()> {
-            unsafe {
-                let inner = &mut *self.inner.get();
-                if inner.shared.is_none() {
-                    inner.shared = SharedMap::open_or_create();
-                }
-            }
             Ok(())
         }
 
@@ -263,16 +282,7 @@ mod win_apo {
             _poppositeformat: Option<&IAudioMediaType>,
             prequestedinputformat: Option<&IAudioMediaType>,
         ) -> windows::core::Result<IAudioMediaType> {
-            let Some(req) = prequestedinputformat else {
-                return Err(E_POINTER.into());
-            };
-            unsafe {
-                let wf = req.GetAudioFormat();
-                if !wf.is_null() && PodStudioApo::is_supported_format(&*wf) {
-                    return Ok(req.clone());
-                }
-            }
-            Err(E_INVALIDARG.into())
+            unsafe { PodStudioApo::answer(prequestedinputformat) }
         }
 
         fn IsOutputFormatSupported(
@@ -280,16 +290,7 @@ mod win_apo {
             _poppositeformat: Option<&IAudioMediaType>,
             prequestedoutputformat: Option<&IAudioMediaType>,
         ) -> windows::core::Result<IAudioMediaType> {
-            let Some(req) = prequestedoutputformat else {
-                return Err(E_POINTER.into());
-            };
-            unsafe {
-                let wf = req.GetAudioFormat();
-                if !wf.is_null() && PodStudioApo::is_supported_format(&*wf) {
-                    return Ok(req.clone());
-                }
-            }
-            Err(E_INVALIDARG.into())
+            unsafe { PodStudioApo::answer(prequestedoutputformat) }
         }
 
         fn GetInputChannelCount(&self) -> windows::core::Result<u32> {
@@ -316,31 +317,14 @@ mod win_apo {
                 if desc_ptr.is_null() {
                     return Err(E_POINTER.into());
                 }
-                let mut sr = 48_000u32;
-                if let Some(fmt) = (*desc_ptr).pFormat.as_ref() {
-                    let wf = fmt.GetAudioFormat();
-                    if !wf.is_null() {
-                        if !PodStudioApo::is_supported_format(&*wf) {
-                            return Err(E_INVALIDARG.into());
-                        }
-                        sr = (*wf).nSamplesPerSec;
-                    }
+                let format = (*desc_ptr).pFormat.as_ref();
+                if !PodStudioApo::is_supported(format) {
+                    return Err(APOERR_FORMAT_NOT_SUPPORTED.into());
                 }
+                let rate = format.map(|f| (*f.GetAudioFormat()).nSamplesPerSec);
                 let inner = &mut *self.inner.get();
-                if inner.shared.is_none() {
-                    inner.shared = SharedMap::open_or_create();
-                }
-                let spatial_on = inner
-                    .shared
-                    .as_ref()
-                    .is_some_and(|s| !shared_is_plain(s.words()));
-                let gains = inner
-                    .shared
-                    .as_ref()
-                    .map(|s| shared_gains(s.words()))
-                    .unwrap_or([0.0; 5]);
-                inner.sample_rate = sr;
-                inner.processor = SoundProcessor::new(sr, spatial_on, gains);
+                inner.sample_rate = rate.unwrap_or(48_000);
+                inner.restart();
             }
             self.locked.store(true, Ordering::Release);
             Ok(())
@@ -513,10 +497,10 @@ mod win_apo {
         S_OK
     }
 
-    fn set_reg_sz(path: &str, name: Option<&str>, val: &str) -> bool {
+    fn set_value(path: &str, name: &str, kind: REG_VALUE_TYPE, bytes: &[u8]) -> bool {
         unsafe {
             let mut key = HKEY::default();
-            let rc = RegCreateKeyExW(
+            let opened = RegCreateKeyExW(
                 HKEY_LOCAL_MACHINE,
                 &HSTRING::from(path),
                 0,
@@ -527,19 +511,35 @@ mod win_apo {
                 &mut key,
                 None,
             );
-            if rc.is_err() {
+            if opened.is_err() {
                 return false;
             }
-            let wide: Vec<u16> = val.encode_utf16().chain(std::iter::once(0)).collect();
-            let bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2);
-            let val_name = name.map(HSTRING::from);
-            let name_ptr = val_name
-                .as_ref()
-                .map_or(PCWSTR::null(), |s| PCWSTR(s.as_ptr()));
-            let ok = RegSetValueExW(key, name_ptr, 0, REG_SZ, Some(bytes)).is_ok();
+            let ok = RegSetValueExW(key, &HSTRING::from(name), 0, kind, Some(bytes)).is_ok();
             let _ = RegCloseKey(key);
             ok
         }
+    }
+
+    /// An empty name is the key's own value.
+    fn set_text(path: &str, name: &str, text: &str) -> bool {
+        let bytes: Vec<u8> =
+            text.encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()).collect();
+        set_value(path, name, REG_SZ, &bytes)
+    }
+
+    fn set_number(path: &str, name: &str, number: u32) -> bool {
+        set_value(path, name, REG_DWORD, &number.to_le_bytes())
+    }
+
+    fn class_key() -> String {
+        format!(r"SOFTWARE\Classes\CLSID\{PODSTUDIO_APO_CLSID_STR}")
+    }
+
+    /// Where the audio engine looks for the components it may load.
+    fn engine_key() -> String {
+        format!(
+            r"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{PODSTUDIO_APO_CLSID_STR}"
+        )
     }
 
     #[no_mangle]
@@ -551,43 +551,36 @@ mod win_apo {
             return E_INVALIDARG;
         }
         let dll_path = String::from_utf16_lossy(&path_buf[..len]);
-        let clsid_key = format!(r"SOFTWARE\Classes\CLSID\{PODSTUDIO_APO_CLSID_STR}");
-        let inproc_key = format!(r"{clsid_key}\InprocServer32");
-
-        let ok = set_reg_sz(&clsid_key, None, "PodStudio Spatial Audio & EQ APO")
-            && set_reg_sz(&inproc_key, None, &dll_path)
-            && set_reg_sz(&inproc_key, Some("ThreadingModel"), "Both");
-
-        // Also register under AudioEngine\AudioProcessingObjects for Windows APO discovery
-        let apo_reg_key = format!(
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioProcessingObjects\{PODSTUDIO_APO_CLSID_STR}"
-        );
-        let _ = set_reg_sz(&apo_reg_key, Some("FriendlyName"), "PodStudio Spatial Audio & EQ APO");
-        let _ = set_reg_sz(&apo_reg_key, Some("Copyright"), "PodStudio (MIT)");
-        let _ = AUDIO_FLOW_PUSH; // keep import documented
-
-        if ok { S_OK } else { E_INVALIDARG }
+        let class = class_key();
+        let server = format!(r"{class}\InprocServer32");
+        let engine = engine_key();
+        let interface = format!("{{{:?}}}", IAudioProcessingObject::IID);
+        let ok = set_text(&class, "", NAME)
+            && set_text(&server, "", &dll_path)
+            && set_text(&server, "ThreadingModel", "Both")
+            && set_text(&engine, "FriendlyName", NAME)
+            && set_text(&engine, "Copyright", COPYRIGHT)
+            && set_text(&engine, "APOInterface0", &interface)
+            && [
+                ("MajorVersion", 3),
+                ("MinorVersion", 3),
+                ("Flags", FLAGS.0 as u32),
+                ("MinInputConnections", 1),
+                ("MaxInputConnections", 1),
+                ("MinOutputConnections", 1),
+                ("MaxOutputConnections", 1),
+                ("MaxInstances", u32::MAX),
+                ("NumAPOInterfaces", 1),
+            ]
+            .iter()
+            .all(|(name, number)| set_number(&engine, name, *number));
+        if ok { S_OK } else { E_FAIL }
     }
 
     #[no_mangle]
     pub unsafe extern "system" fn DllUnregisterServer() -> HRESULT {
-        let clsid_key = format!(r"SOFTWARE\Classes\CLSID\{PODSTUDIO_APO_CLSID_STR}");
-        let apo_reg_key = format!(
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioProcessingObjects\{PODSTUDIO_APO_CLSID_STR}"
-        );
-        let _ = RegDeleteTreeW(HKEY_LOCAL_MACHINE, &HSTRING::from(clsid_key));
-        let _ = RegDeleteTreeW(HKEY_LOCAL_MACHINE, &HSTRING::from(apo_reg_key));
+        let _ = RegDeleteTreeW(HKEY_LOCAL_MACHINE, &HSTRING::from(class_key()));
+        let _ = RegDeleteTreeW(HKEY_LOCAL_MACHINE, &HSTRING::from(engine_key()));
         S_OK
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clsid_matches_podstudio_windows() {
-        assert_eq!(PODSTUDIO_APO_CLSID_STR, "{8F4B9A21-7C3E-4D1F-A82E-51C0D94A2001}");
-        assert_eq!(SHARED_MAPPING_NAME, "Local\\PodStudioSound");
     }
 }
