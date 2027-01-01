@@ -90,6 +90,32 @@ pub struct HotkeyConfig {
     pub cycle_mode: String,
 }
 
+/// How far the driver got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DriverState {
+    #[default]
+    Missing,
+    /// It's in Windows, and starts when the headphones connect.
+    Copied,
+    /// It's in Windows, which has to restart to take it.
+    Restart,
+    /// It's in Windows, which doesn't start it.
+    Stopped,
+    Working,
+}
+
+/// Why there's no use in installing the driver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DriverBlock {
+    SecureBoot,
+    /// Another kind of computer, or too old a Windows.
+    System,
+    /// They came with the app and aren't there any more.
+    Files,
+}
+
 /// Status of optional Windows system components (KMDF L2CAP driver, Spatial/EQ APO, autostart).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -99,6 +125,13 @@ pub struct WindowsComponentsStatus {
     pub apo_available: bool,
     pub kmdf_installed: bool,
     pub kmdf_active: bool,
+    pub driver: DriverState,
+    /// Windows' number for what's wrong with it, when it doesn't start.
+    pub driver_problem: u32,
+    /// What keeps it from working on this computer.
+    pub driver_block: Option<DriverBlock>,
+    /// Why it couldn't be installed the last time.
+    pub driver_error: String,
     pub apo_installed: bool,
     pub apo_attached: bool,
     pub test_signing_enabled: bool,

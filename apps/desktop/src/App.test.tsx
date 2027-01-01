@@ -62,6 +62,20 @@ test("Windows shows only what it can do", async () => {
   expect(await screen.findByRole("button", { name: "Install: Noise control and settings" })).toBeTruthy();
 });
 
+test("the driver isn't offered where it can't work, and says why", () => {
+  open("platform=windows&view=extras&block=secure_boot");
+  const install = screen.getByRole("button", { name: "Install: Noise control and settings" });
+  expect((install as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/turn Secure Boot off/)).toBeTruthy();
+  expect(screen.queryByText("Spatial Audio and equalizer")).toBeNull();
+});
+
+test("a driver that Windows doesn't start can be removed", () => {
+  open("platform=windows&view=extras&driver=stopped");
+  expect(screen.getByText(/isn't in test mode/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove: Noise control and settings" })).toBeTruthy();
+});
+
 test("with its optional parts, Windows does the rest", () => {
   open("platform=windows&device=airpods_pro&parts=1");
   expect(screen.getByRole("radiogroup", { name: "Noise control" })).toBeTruthy();

@@ -571,8 +571,13 @@ function applyDemoParams(snap: StateSnapshot, params: URLSearchParams | null): S
     snap.config.hotkeys = { toggle_popover: "Ctrl+Alt+P", cycle_mode: "" };
     snap.windows_components = {
       kmdf_available: !none,
-      apo_available: !none,
-      kmdf_installed: all,
+      driver: all ? "working" : ((params.get("driver") as never) ?? "missing"),
+      driver_problem: params.get("driver") === "stopped" ? 52 : 0,
+      driver_block: (params.get("block") as never) ?? null,
+      driver_error: params.get("error") ?? "",
+      // Not in the package until it has proven itself.
+      apo_available: all,
+      kmdf_installed: all || params.has("driver"),
       kmdf_active: all,
       apo_installed: all,
       apo_attached: all,
@@ -776,6 +781,7 @@ export function usePodStudio() {
             const there = act === "install_windows_driver";
             next.windows_components.kmdf_installed = there;
             next.windows_components.kmdf_active = false;
+            next.windows_components.driver = there ? "restart" : "missing";
             next.features.controls = false;
             next.aap.aap_connected = false;
           }

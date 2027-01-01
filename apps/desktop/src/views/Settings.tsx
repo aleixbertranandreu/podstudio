@@ -475,6 +475,9 @@ function ShortcutRow({
   );
 }
 
+/** What Windows calls a driver whose signature it doesn't take. */
+const UNSIGNED_DRIVER = 52;
+
 /** The parts that go inside Windows, and the shortcuts that work in any app. */
 export function ExtrasPage({ snapshot, notice, dispatch, back }: PageProps) {
   const { audio, device } = snapshot;
@@ -499,6 +502,15 @@ export function ExtrasPage({ snapshot, notice, dispatch, back }: PageProps) {
   );
   const driver = parts && (parts.kmdf_available || parts.kmdf_installed);
   const sound = parts && (parts.apo_available || parts.apo_installed);
+  const driverDetail = (now: NonNullable<typeof parts>) => {
+    if (now.driver === "working") return t.working;
+    if (now.driver === "stopped") {
+      return now.driver_problem === UNSIGNED_DRIVER ? t.driverStates.unsigned : t.driverStopped(now.driver_problem);
+    }
+    if (now.driver !== "missing") return t.driverStates[now.driver];
+    if (now.driver_block) return t.driverBlocks[now.driver_block];
+    return now.driver_error ? t.driverFailed(now.driver_error) : t.driverDetail;
+  };
   return (
     <Page title={t.extras} back={back} notice={notice}>
       {parts && (driver || sound) && (
@@ -507,9 +519,10 @@ export function ExtrasPage({ snapshot, notice, dispatch, back }: PageProps) {
             {driver &&
               part(
                 t.driver,
-                parts.kmdf_active ? t.working : parts.kmdf_installed ? t.driverWaiting : t.driverDetail,
+                driverDetail(parts),
                 parts.kmdf_installed,
-                "driver"
+                "driver",
+                !parts.driver_block
               )}
             {sound &&
               part(

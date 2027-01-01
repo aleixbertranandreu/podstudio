@@ -152,6 +152,51 @@ pub fn enumerate_device_interfaces() -> Vec<String> {
     paths
 }
 
+/// What Windows says of the channel that the driver is for, if there are headphones here with one:
+/// 0, or the number that Device Manager shows.
+#[cfg(windows)]
+pub fn problem() -> Option<u32> {
+    use windows::core::w;
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Get_DevNode_Status, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
+        SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, CM_DEVNODE_STATUS_FLAGS, CM_PROB,
+        CR_SUCCESS, DIGCF_ALLCLASSES, DIGCF_PRESENT, SP_DEVINFO_DATA,
+    };
+    /// As in `PodStudioAAP.inf`.
+    const CHANNEL: &str = "74EC2172-0BAD-4D01-8F77-997B2BE0722A";
+    let mut found = None;
+    unsafe {
+        let list =
+            SetupDiGetClassDevsW(None, w!("BTHENUM"), None, DIGCF_ALLCLASSES | DIGCF_PRESENT).ok()?;
+        for index in 0.. {
+            let mut device = SP_DEVINFO_DATA {
+                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
+            if SetupDiEnumDeviceInfo(list, index, &mut device).is_err() {
+                break;
+            }
+            let (mut id, mut len) = ([0u16; 256], 0u32);
+            let named = SetupDiGetDeviceInstanceIdW(list, &device, Some(&mut id), Some(&mut len));
+            let id = String::from_utf16_lossy(&id[..(len as usize).min(id.len())]);
+            if named.is_err() || !id.to_ascii_uppercase().contains(CHANNEL) {
+                continue;
+            }
+            let (mut status, mut problem) = (CM_DEVNODE_STATUS_FLAGS::default(), CM_PROB::default());
+            if CM_Get_DevNode_Status(&mut status, &mut problem, device.DevInst, 0) == CR_SUCCESS {
+                found = Some(found.unwrap_or(0).max(problem.0));
+            }
+        }
+        let _ = SetupDiDestroyDeviceInfoList(list);
+    }
+    found
+}
+
+#[cfg(not(windows))]
+pub fn problem() -> Option<u32> {
+    None
+}
+
 #[cfg(not(windows))]
 pub fn enumerate_device_interfaces() -> Vec<String> {
     Vec::new()

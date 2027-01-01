@@ -34,7 +34,7 @@ jobs:
         include:
           - name: Windows
             os: windows-latest
-            bundles: msi,nsis
+            bundles: nsis
             # The app itself. Without the optional parts, which aren't signed by Microsoft.
             args: --config src-tauri/tauri.bundle.windows.json
           - name: Linux

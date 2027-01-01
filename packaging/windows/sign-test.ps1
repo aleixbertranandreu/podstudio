@@ -1,12 +1,11 @@
-# Signs the package with a certificate made here. It proves nothing about who made it, but in
-# test mode Windows takes the driver. Real signatures need a paid certificate and Microsoft.
+# Signs the optional parts with a certificate made here. It proves nothing about who made them, but
+# in test mode Windows takes the driver. Real signatures need a paid certificate and Microsoft.
 #
-# First -Parts, which signs the optional parts and returns their hashes. `podstudio.exe` is built
-# with them in PODSTUDIO_PARTS, and only installs those. Then, without it, signs the programs.
+# Returns their hashes. `podstudio.exe` is built with them in PODSTUDIO_PARTS, and only installs
+# those.
 param(
     [Parameter(Mandatory = $true)]
     [string]$BundleDir,
-    [switch]$Parts,
     [string]$CertSubject = "CN=PodStudio Community Test Signing"
 )
 
@@ -57,13 +56,6 @@ if (-not $cert) {
 function Sign($File) {
     & $signtool sign /fd SHA256 /s My /sha1 $cert.Thumbprint $File | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "signtool failed on $File ($LASTEXITCODE)" }
-}
-
-if (-not $Parts) {
-    foreach ($file in "podstudio.exe", "podstudio-desktop.exe", "podstudio-sdp-poc.exe") {
-        Sign (Join-Path $BundleDir $file)
-    }
-    return
 }
 
 $driverDir = (Resolve-Path (Join-Path $BundleDir "driver")).Path

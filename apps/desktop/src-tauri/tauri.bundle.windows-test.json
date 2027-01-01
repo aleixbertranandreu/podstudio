@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "resources": {
+      "../../../dist/parts/driver/PodStudioAAP.inf": "driver/PodStudioAAP.inf",
+      "../../../dist/parts/driver/PodStudioAAP.sys": "driver/PodStudioAAP.sys",
+      "../../../dist/parts/driver/podstudioaap.cat": "driver/podstudioaap.cat",
+      "../../../dist/parts/driver/PodStudioTest.cer": "driver/PodStudioTest.cer",
+      "../../../target/release/podstudio-sdp-poc.exe": "podstudio-sdp-poc.exe"
+    }
+  }
+}

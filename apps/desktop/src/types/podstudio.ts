@@ -24,6 +24,13 @@ export interface WindowsComponentsStatus {
   apo_available: boolean;
   kmdf_installed: boolean;
   kmdf_active: boolean;
+  driver: "missing" | "copied" | "restart" | "stopped" | "working";
+  /** Windows' number for what's wrong with it, when it's stopped. */
+  driver_problem: number;
+  /** Why there's no use in installing it here. */
+  driver_block: "secure_boot" | "system" | "files" | null;
+  /** Why it couldn't be installed the last time, in Windows' words. */
+  driver_error: string;
   apo_installed: boolean;
   apo_attached: boolean;
   test_signing_enabled: boolean;
@@ -87,6 +94,8 @@ export interface Sharing {
   /** Another device is playing on them, or in a call. */
   busy: boolean;
   call: boolean;
+  /** One of them takes turns with this one, as an iPhone does. */
+  in_turns?: boolean;
   lost: number;
 }
 

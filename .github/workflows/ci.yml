@@ -122,40 +122,37 @@ jobs:
         run: |
           cargo build --release -p podstudio-apo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $bundle = "dist\PodStudio-Windows-x64"
+          $bundle = "dist\parts"
           New-Item -ItemType Directory -Force "$bundle\driver", "$bundle\apo" | Out-Null
           Copy-Item target\release\PodStudioAPO.dll "$bundle\apo"
           Copy-Item drivers\windows-kmdf\x64\Release\PodStudioAAP.sys, drivers\windows-kmdf\PodStudioAAP.inf "$bundle\driver"
           # inf2cat.exe comes in the packages too.
           $tools = Get-ChildItem drivers\windows-kmdf\packages -Recurse -Filter inf2cat.exe | Select-Object -ExpandProperty DirectoryName -Unique
           foreach ($d in $tools) { $env:PATH = "$d;$env:PATH" }
-          $parts = .\packaging\windows\sign-test.ps1 -BundleDir $bundle -Parts
+          $parts = .\packaging\windows\sign-test.ps1 -BundleDir $bundle
           "PODSTUDIO_PARTS=$parts" | Tee-Object -Append $env:GITHUB_ENV
       - name: Build podstudio.exe, which only installs those
         run: cargo build --release -p podstudio-cli -p podstudio-sdp-poc
-      # Not with plain cargo: that one looks for the interface in the development server.
-      - name: Build podstudio-desktop.exe with its interface
+      # The sound component isn't in it: it has to prove first that it can't leave Windows silent.
+      - name: Build the installer
         shell: pwsh
         working-directory: apps\desktop
         run: |
           npm ci
-          npx tauri build --no-bundle
+          npx tauri build --bundles nsis --config src-tauri/tauri.bundle.windows.json --config src-tauri/tauri.bundle.windows-test.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Put the package together and sign it
-        shell: pwsh
-        run: |
-          $bundle = "dist\PodStudio-Windows-x64"
-          Copy-Item target\release\podstudio.exe, target\release\podstudio-sdp-poc.exe, apps\desktop\src-tauri\target\release\podstudio-desktop.exe $bundle
-          Copy-Item "packaging\windows\Install PodStudio.cmd", packaging\windows\install.ps1, packaging\windows\README.md, LICENSE $bundle
-          Copy-Item apps\desktop\src-tauri\icons\icon.png "$bundle\podstudio.png"
-
-          .\packaging\windows\sign-test.ps1 -BundleDir $bundle
-          Compress-Archive "$bundle\*" dist\PodStudio-Windows-x64.zip -Force
-      - name: Upload the package
+      - name: Upload the installer
         uses: actions/upload-artifact@v4
         with:
           name: PodStudio-Windows-x64
-          path: dist/PodStudio-Windows-x64.zip
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+      # For the trial below, and nobody else.
+      - name: Upload the sound component
+        uses: actions/upload-artifact@v4
+        with:
+          name: sound-component-for-tests
+          path: dist/parts/apo/PodStudioAPO.dll
           if-no-files-found: error
 
   # On what Windows 10 and 11 are made of. There's no Bluetooth or sound there.
@@ -171,18 +168,40 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: PodStudio-Windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: sound-component-for-tests
+          path: sound
+      - name: Get the version that people have
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v3.3.0 --repo ${{ github.repository }} --pattern "*-setup.exe" --dir before
       - name: Install it, try it and remove it
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive PodStudio-Windows-x64.zip dist\try
-          & "dist\try\Install PodStudio.cmd"
-          if ($LASTEXITCODE -ne 0) { throw "The installer failed" }
-          $there = "$env:LOCALAPPDATA\PodStudio"
-          foreach ($file in "podstudio.exe", "podstudio-desktop.exe", "podstudio.png", "driver\PodStudioAAP.sys", "driver\PodStudioAAP.cat", "driver\PodStudioAAP.inf", "driver\PodStudioTest.cer", "apo\PodStudioAPO.dll") {
+          $setup = (Get-ChildItem *-setup.exe).FullName
+          function Install($file) {
+            $done = Start-Process $file "/S" -Wait -PassThru
+            if ($done.ExitCode -ne 0) { throw "$file failed ($($done.ExitCode))" }
+          }
+          # Over the one that was for a single user.
+          $old = "$env:LOCALAPPDATA\PodStudio"
+          $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          Install (Get-ChildItem before\*-setup.exe).FullName
+          if (-not (Test-Path "$old\podstudio-desktop.exe")) { throw "The earlier version isn't where it was expected" }
+          Set-ItemProperty $run PodStudio "`"$old\podstudio-desktop.exe`" --hidden"
+          Install $setup
+          $there = "$env:ProgramFiles\PodStudio"
+          foreach ($file in "podstudio.exe", "podstudio-desktop.exe", "podstudio.png", "driver\PodStudioAAP.sys", "driver\PodStudioAAP.cat", "driver\PodStudioAAP.inf", "driver\PodStudioTest.cer") {
             if (-not (Test-Path "$there\$file")) { throw "$file is missing" }
           }
+          if (Test-Path "$there\apo") { throw "The sound component is in the package" }
+          if (Test-Path "$old\podstudio-desktop.exe") { throw "The earlier version is still there" }
+          if ((Get-ItemProperty $run).PodStudio -ne "`"$there\podstudio-desktop.exe`" --hidden") { throw "It no longer starts with Windows" }
           # There's no Bluetooth here, but it has to stay, answer, and show its window.
+          Start-Process "$there\podstudio-desktop.exe"
           Start-Sleep 20
           foreach ($name in "podstudio", "podstudio-desktop") {
             if (-not (Get-Process $name -ErrorAction SilentlyContinue)) { throw "$name isn't running" }
@@ -213,31 +232,30 @@ jobs:
             Save-Screen $theme
           }
           # The same installer updates it while it's open.
-          & "dist\try\Install PodStudio.cmd"
-          if ($LASTEXITCODE -ne 0) { throw "The update failed" }
-          foreach ($file in "podstudio.exe", "podstudio-desktop.exe", "apo\PodStudioAPO.dll") {
-            if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$there\$file")) -match "(?i)vcruntime140") { throw "$file needs Visual C++'s library" }
+          Install $setup
+          if (Get-Process podstudio -ErrorAction SilentlyContinue) { throw "The update left the earlier one running" }
+          foreach ($file in "$there\podstudio.exe", "$there\podstudio-desktop.exe", "sound\PodStudioAPO.dll") {
+            if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $file))) -match "(?i)vcruntime140") { throw "$file needs Visual C++'s library" }
           }
 
           # The optional parts, as far as a computer without headphones goes.
-          $env:PATH += ";$there"
-          # From a file: PowerShell's pipes put a mark before the first answer.
-          function Setup($answers, $what) {
-            [IO.File]::WriteAllText("$PWD\answers.txt", $answers)
-            cmd /c "podstudio setup $what < answers.txt 2>&1" | Out-Host
+          function Setup($what) {
+            & "$there\podstudio.exe" setup @what --yes | Out-Host
             $LASTEXITCODE -eq 0
           }
           function Test-Driver { (pnputil.exe /enum-drivers | Out-String) -match "podstudioaap.inf" }
           function Test-Mode { (bcdedit.exe /enum | Out-String) -match "testsigning\s+Yes" }
           $wrong = @()
           $mode = Test-Mode
-          if (-not (Setup "y`r`ny`r`n" "driver")) { $wrong += "The driver doesn't install" }
+          if (-not (Setup "driver")) { $wrong += "The driver doesn't install" }
           if (-not (Test-Driver)) { $wrong += "Windows doesn't have the driver" }
-          if (-not (Setup "y`r`n" "driver remove")) { $wrong += "The driver can't be removed" }
+          if (-not (Setup "driver", "remove")) { $wrong += "The driver can't be removed" }
           if (Test-Driver) { $wrong += "The driver stays" }
           if (Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object Subject -match "PodStudio") { $wrong += "The certificate stays" }
           if ((Test-Mode) -ne $mode) { $wrong += "Test mode changed" }
 
+          New-Item -ItemType Directory "$there\apo" | Out-Null
+          Copy-Item sound\PodStudioAPO.dll "$there\apo"
           Set-Service Audiosrv -StartupType Manual
           # When it starts for the first time, Windows forgets the outputs that aren't real.
           Start-Service Audiosrv
@@ -246,19 +264,45 @@ jobs:
           $effects = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
           $effect = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6"
           $class = "{8F4B9A21-7C3E-4D1F-A82E-51C0D94A2001}"
-          if (-not (Setup "y`r`n" "sound {0.0.0.00000000}.$guid")) { $wrong += "The sound component doesn't install" }
+          if (-not (Setup "sound", "{0.0.0.00000000}.$guid")) { $wrong += "The sound component doesn't install" }
           reg.exe query $effects.Replace("HKLM:", "HKLM") | Out-Host
           reg.exe query HKLM\SOFTWARE\PodStudio /s | Out-Host
           Get-Service Audiosrv, AudioEndpointBuilder | Out-Host
           if ((Get-ItemProperty $effects -ErrorAction SilentlyContinue).$effect -ne $class) { $wrong += "It isn't in the output" }
           try { [Activator]::CreateInstance([Type]::GetTypeFromCLSID($class)) | Out-Null } catch { $wrong += "It doesn't load: $_" }
           [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-          if (-not (Setup "`r`n" "sound remove")) { $wrong += "The sound component can't be removed" }
+          if (-not (Setup "sound", "remove")) { $wrong += "The sound component can't be removed" }
           if ((Get-ItemProperty $effects -ErrorAction SilentlyContinue).$effect) { $wrong += "It stays in the output" }
-          if ($wrong) { throw ($wrong -join "; ") }
+          Remove-Item "$there\apo" -Recurse
 
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$there\install.ps1" -Uninstall
-          if ($LASTEXITCODE -ne 0 -or (Test-Path $there)) { throw "It doesn't uninstall" }
+          # Uninstalling takes the driver out too.
+          if (-not (Setup "driver")) { $wrong += "The driver doesn't install again" }
+          Start-Process "$there\uninstall.exe" "/S" -Wait
+          for ($i = 0; (Test-Path $there) -and $i -lt 60; $i++) { Start-Sleep 1 }
+          if (Test-Path $there) { $wrong += "Files stay: $((Get-ChildItem $there -Recurse).FullName)" }
+          if (Test-Driver) { $wrong += "The driver stays after uninstalling" }
+          if (Test-Path HKLM:\SOFTWARE\PodStudio) { $wrong += "Its key stays" }
+          if ((Get-ItemProperty $run -ErrorAction SilentlyContinue).PodStudio) { $wrong += "It still starts with Windows" }
+          if ($wrong) { throw ($wrong -join "; ") }
+      # As a person would go through it, up to the page of the driver and its end.
+      - name: The installer's pages
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $shell = New-Object -ComObject WScript.Shell
+          $setup = Start-Process (Get-ChildItem *-setup.exe).FullName -PassThru
+          New-Item -ItemType Directory look -Force | Out-Null
+          Start-Sleep 5
+          foreach ($page in 1..6) {
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+            [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+            $picture.Save("$PWD\look\installer-$page.png")
+            $shell.AppActivate($setup.Id) | Out-Null
+            $shell.SendKeys("{ENTER}")
+            Start-Sleep $(if ($page -eq 2) { 25 } else { 4 })
+          }
+          if ((pnputil.exe /enum-drivers | Out-String) -match "podstudioaap.inf") { throw "Nobody asked for the driver" }
       - name: Upload how it looks
         if: always()
         uses: actions/upload-artifact@v4

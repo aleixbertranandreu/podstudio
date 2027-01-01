@@ -235,8 +235,8 @@ To install it, add the flake to your inputs and `podstudio.packages.${system}.de
 
 </details>
 
-**Windows 10 and 11 (beta):** the `.msi` or `-setup.exe` in
-[Releases](https://github.com/aleixbertranandreu/podstudio/releases/latest). They aren't signed, so
+**Windows 10 and 11 (beta):** the `-setup.exe` in
+[Releases](https://github.com/aleixbertranandreu/podstudio/releases/latest). It isn't signed, so
 SmartScreen warns you.
 
 ### In your desktop's panel

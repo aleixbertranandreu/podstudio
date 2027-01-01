@@ -1,9 +1,9 @@
 //! Which of the optional parts are there, and starting `podstudio setup` to change that.
 
-use crate::config;
+use crate::{config, kmdf_bridge};
 #[cfg(windows)]
 use crate::setup;
-use podstudio_core::WindowsComponentsStatus;
+use podstudio_core::{DriverState, WindowsComponentsStatus};
 
 /// The sound component in `drivers/windows-apo`.
 pub const PODSTUDIO_APO_CLSID: &str = "{8F4B9A21-7C3E-4D1F-A82E-51C0D94A2001}";
@@ -20,19 +20,64 @@ mod setup {
     pub fn has_sound() -> bool {
         false
     }
+    pub fn needs_restart() -> bool {
+        false
+    }
+    pub fn driver_error() -> String {
+        String::new()
+    }
+    pub fn driver_block() -> Option<podstudio_core::DriverBlock> {
+        None
+    }
 }
 
 /// Returns the status of all Windows system components for the Settings UI.
 pub fn status(active_endpoint_id: &str, kmdf_active: bool) -> WindowsComponentsStatus {
+    let kmdf_installed = kmdf_active || is_driver_installed();
+    let available = setup::has_driver();
+    let found = if kmdf_installed && !kmdf_active { kmdf_bridge::problem() } else { None };
+    let (driver, driver_problem) = driver_state(
+        kmdf_installed,
+        kmdf_active,
+        setup::needs_restart(),
+        is_test_signing_enabled(),
+        found,
+    );
     WindowsComponentsStatus {
-        kmdf_available: setup::has_driver(),
+        kmdf_available: available,
+        driver,
+        driver_problem,
+        driver_block: if available && !kmdf_installed { setup::driver_block() } else { None },
+        driver_error: if kmdf_active { String::new() } else { setup::driver_error() },
         apo_available: setup::has_sound(),
-        kmdf_installed: kmdf_active || is_kmdf_service_registered(),
+        kmdf_installed,
         kmdf_active,
         apo_installed: is_apo_registered(),
         apo_attached: !active_endpoint_id.is_empty() && is_apo_attached_to(active_endpoint_id),
         test_signing_enabled: is_test_signing_enabled(),
         autostart_enabled: config::is_autostart_enabled(),
+    }
+}
+
+/// Windows doesn't take its signature: `CM_PROB_UNSIGNED_DRIVER`.
+const UNSIGNED: u32 = 52;
+
+/// `found`: what Windows says of the headphones' channel for the driver, if there's one.
+fn driver_state(
+    installed: bool,
+    active: bool,
+    restart: bool,
+    test_mode: bool,
+    found: Option<u32>,
+) -> (DriverState, u32) {
+    match found {
+        _ if active => (DriverState::Working, 0),
+        _ if !installed => (DriverState::Missing, 0),
+        _ if restart => (DriverState::Restart, 0),
+        // Someone turned it off, or Windows didn't turn it on.
+        _ if !test_mode => (DriverState::Stopped, UNSIGNED),
+        Some(problem) if problem != 0 => (DriverState::Stopped, problem),
+        _ => (DriverState::Copied, 0),
     }
 }
 
@@ -51,13 +96,12 @@ pub fn is_test_signing_enabled() -> bool {
 }
 
 #[cfg(windows)]
-pub fn is_kmdf_service_registered() -> bool {
+pub fn is_driver_installed() -> bool {
     setup::has_driver_mark()
-        || hklm_key_exists(r"SYSTEM\CurrentControlSet\Services\PodStudioAAP")
 }
 
 #[cfg(not(windows))]
-pub fn is_kmdf_service_registered() -> bool {
+pub fn is_driver_installed() -> bool {
     false
 }
 
@@ -90,8 +134,8 @@ pub fn is_apo_attached_to(_endpoint_id: &str) -> bool {
     false
 }
 
-/// Runs `podstudio setup` as administrator. Windows asks the user first, and it goes on in a
-/// window of its own.
+/// Runs `podstudio setup` as administrator. Windows asks the user first, and then it explains
+/// what it's going to do and asks too.
 #[cfg(windows)]
 fn set_up(what: &str) -> bool {
     use windows::core::{w, HSTRING};
@@ -130,7 +174,7 @@ pub fn uninstall_apo() -> bool {
 }
 
 #[cfg(windows)]
-fn hklm_key_exists(path: &str) -> bool {
+pub(crate) fn hklm_key_exists(path: &str) -> bool {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{
@@ -155,7 +199,7 @@ fn hklm_key_exists(path: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn read_hklm_sz(path: &str, value_name: &str) -> Option<String> {
+pub(crate) fn read_hklm_sz(path: &str, value_name: &str) -> Option<String> {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{
@@ -192,5 +236,24 @@ fn read_hklm_sz(path: &str, value_name: &str) -> Option<String> {
         let len = (bytes as usize / 2).min(buf.len());
         let s = String::from_utf16_lossy(&buf[..len]);
         Some(s.trim_end_matches('\0').to_string())
+    }
+}
+
+#[cfg(test)]
+mod driver_tests {
+    use super::*;
+
+    #[test]
+    fn says_how_far_the_driver_got() {
+        let state = |installed, active, restart, test_mode, found| {
+            driver_state(installed, active, restart, test_mode, found)
+        };
+        assert_eq!(state(false, false, false, false, None).0, DriverState::Missing);
+        assert_eq!(state(true, false, true, false, None).0, DriverState::Restart);
+        assert_eq!(state(true, false, false, true, None).0, DriverState::Copied);
+        assert_eq!(state(true, false, false, true, Some(0)).0, DriverState::Copied);
+        assert_eq!(state(true, false, false, true, Some(10)), (DriverState::Stopped, 10));
+        assert_eq!(state(true, false, false, false, None), (DriverState::Stopped, UNSIGNED));
+        assert_eq!(state(true, true, true, false, Some(10)), (DriverState::Working, 0));
     }
 }
