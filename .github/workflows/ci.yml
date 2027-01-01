@@ -239,7 +239,7 @@ jobs:
           }
 
           # The optional parts, as far as a computer without headphones goes.
-          function Setup($what) {
+          function Setup([string[]]$what) {
             & "$there\podstudio.exe" setup @what --yes | Out-Host
             $LASTEXITCODE -eq 0
           }
@@ -269,8 +269,9 @@ jobs:
           reg.exe query HKLM\SOFTWARE\PodStudio /s | Out-Host
           Get-Service Audiosrv, AudioEndpointBuilder | Out-Host
           if ((Get-ItemProperty $effects -ErrorAction SilentlyContinue).$effect -ne $class) { $wrong += "It isn't in the output" }
-          try { [Activator]::CreateInstance([Type]::GetTypeFromCLSID($class)) | Out-Null } catch { $wrong += "It doesn't load: $_" }
-          [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+          # In another program, which lets go of it when it ends.
+          powershell.exe -NoProfile -Command "`$ErrorActionPreference = 'Stop'; [Activator]::CreateInstance([Type]::GetTypeFromCLSID('$class')) | Out-Null"
+          if ($LASTEXITCODE -ne 0) { $wrong += "It doesn't load" }
           if (-not (Setup "sound", "remove")) { $wrong += "The sound component can't be removed" }
           if ((Get-ItemProperty $effects -ErrorAction SilentlyContinue).$effect) { $wrong += "It stays in the output" }
           Remove-Item "$there\apo" -Recurse
