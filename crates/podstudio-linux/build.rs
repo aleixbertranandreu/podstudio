@@ -7,7 +7,8 @@ use std::process::Command;
 
 fn main() {
     println!("cargo::rerun-if-changed=sound/plugin.rs");
-    println!("cargo::rerun-if-changed=sound/ears.bin");
+    println!("cargo::rerun-if-changed=../podstudio-dsp/src/lib.rs");
+    println!("cargo::rerun-if-changed=../podstudio-dsp/src/ears.bin");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
         return;
     }

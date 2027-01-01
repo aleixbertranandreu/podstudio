@@ -1,10 +1,11 @@
-name: PodStudio v2 CI
+name: PodStudio CI
 
 on:
   push:
-    branches: [main, v2]
+    branches: [main, v2, "feat/windows-parity"]
   pull_request:
     branches: [main, v2]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -84,4 +85,76 @@ jobs:
         run: npm ci && npm run build
       - name: Compile Tauri v2 Rust desktop binary
         working-directory: apps/desktop/src-tauri
-        run: cargo check --all-targets ${{ runner.os == 'Windows' && '--features tray' || '' }}
+        run: cargo check --all-targets
+
+  windows-package:
+    name: Windows Full Package (App + KMDF + APO + Test-Signed Bundle)
+    needs: [rust-workspace, desktop-frontend]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: NuGet/setup-nuget@v2
+      - name: Restore WDK & SDK NuGet packages
+        shell: pwsh
+        run: nuget restore drivers\windows-kmdf\packages.config -PackagesDirectory drivers\windows-kmdf\packages
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+      - name: Build PodStudioAAP.sys (KMDF x64 Release)
+        shell: pwsh
+        run: |
+          $wdkBins = Get-ChildItem -Path "drivers\windows-kmdf\packages" -Recurse -Filter "stampinf.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DirectoryName -Unique
+          foreach ($d in $wdkBins) { $env:PATH = "$d;$env:PATH" }
+          msbuild drivers\windows-kmdf\PodStudioAAP.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SpectreMitigation=false /p:SignMode=Off /p:EnableInf2cat=false /p:RunInfVerif=false /m
+      - name: Build podstudio.exe, PodStudioAPO.dll & podstudio-sdp-poc.exe (Release)
+        run: cargo build --release -p podstudio-cli -p podstudio-apo -p podstudio-sdp-poc
+      - name: Build Tauri frontend & podstudio-desktop.exe (Release)
+        shell: pwsh
+        run: |
+          Push-Location apps\desktop
+          npm ci
+          npm run build
+          Pop-Location
+          Push-Location apps\desktop\src-tauri
+          cargo build --release
+          Pop-Location
+      - name: Assemble & Test-Sign Windows Bundle
+        shell: pwsh
+        run: |
+          $bundle = "dist\PodStudio-Windows-x64"
+          New-Item -ItemType Directory -Force -Path "$bundle\driver", "$bundle\apo", "$bundle\scripts" | Out-Null
+
+          Copy-Item "target\release\podstudio.exe" "$bundle\podstudio.exe"
+          Copy-Item "apps\desktop\src-tauri\target\release\podstudio-desktop.exe" "$bundle\podstudio-desktop.exe"
+          Copy-Item "target\release\podstudio-sdp-poc.exe" "$bundle\podstudio-sdp-poc.exe"
+          Copy-Item "target\release\PodStudioAPO.dll" "$bundle\apo\PodStudioAPO.dll"
+          Copy-Item "drivers\windows-kmdf\x64\Release\PodStudioAAP.sys" "$bundle\driver\PodStudioAAP.sys"
+          Copy-Item "drivers\windows-kmdf\PodStudioAAP.inf" "$bundle\driver\PodStudioAAP.inf"
+
+          Copy-Item "packaging\windows\install.ps1" "$bundle\install.ps1"
+          Copy-Item "packaging\windows\README.md" "$bundle\README.md"
+          Copy-Item "packaging\windows\install-driver.ps1" "$bundle\scripts\install-driver.ps1"
+          Copy-Item "packaging\windows\install-apo.ps1" "$bundle\scripts\install-apo.ps1"
+
+          # Put WDK tools (inf2cat.exe) on PATH if present in restored NuGet packages
+          $wdkBins = Get-ChildItem -Path "drivers\windows-kmdf\packages" -Recurse -Filter "inf2cat.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DirectoryName -Unique
+          foreach ($d in $wdkBins) { $env:PATH = "$d;$env:PATH" }
+
+          .\packaging\windows\sign-test.ps1 -BundleDir $bundle
+          Compress-Archive -Path "$bundle\*" -DestinationPath "dist\PodStudio-Windows-x64.zip" -Force
+      - name: Upload Test-Signed Windows Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: PodStudio-Windows-x64
+          path: dist/PodStudio-Windows-x64.zip

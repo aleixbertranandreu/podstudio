@@ -3,7 +3,7 @@ name = "podstudio-desktop"
 version = "3.3.0"
 edition = "2021"
 license = "MIT"
-description = "PodStudio desktop app for AirPods and Beats on Linux and Windows"
+description = "PodStudio desktop window for AirPods and Beats on Linux and Windows"
 
 [lib]
 name = "podstudio_desktop_lib"
@@ -25,13 +25,12 @@ podstudio-linux = { path = "../../../crates/podstudio-linux" }
 
 [target.'cfg(windows)'.dependencies]
 podstudio-windows = { path = "../../../crates/podstudio-windows" }
-tauri-plugin-single-instance = "2"
 window-vibrancy = "0.5"
-
-[features]
-# Windows needs it, and tauri.windows.conf.json turns it on. If it were a dependency of Windows,
-# Tauri would also make the Linux packages ask for a tray library.
-tray = ["tauri/tray-icon"]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Controls",
+] }
 
 # Built on its own, not as part of the root workspace.
 [workspace]

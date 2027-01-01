@@ -8,12 +8,19 @@ mod tray;
 #[cfg(target_os = "linux")]
 mod window;
 
+#[cfg(windows)]
+mod app_win;
+#[cfg(windows)]
+mod tray_win;
+#[cfg(windows)]
+mod window_win;
+
 use podstudio_core::{
     listening_mode_name, panel, Lang, StateSnapshot, MODE_ADAPTIVE, MODE_ANC, MODE_OFF, MODE_TRANSPARENCY,
 };
 use serde_json::{json, Value};
 use std::env;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use std::fs;
 use std::process::ExitCode;
 
@@ -35,7 +42,12 @@ fn send_ipc(payload: &Value) -> Option<Value> {
     serde_json::from_str(resp.trim()).ok()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn send_ipc(payload: &Value) -> Option<Value> {
+    podstudio_windows::ipc::send_ipc(payload)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn send_ipc(_payload: &Value) -> Option<Value> {
     None
 }
@@ -52,7 +64,13 @@ fn read_snapshot() -> Option<StateSnapshot> {
     serde_json::from_str::<StateSnapshot>(&raw).ok()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn read_snapshot() -> Option<StateSnapshot> {
+    let raw = fs::read_to_string(podstudio_windows::config::state_file()).ok()?;
+    serde_json::from_str::<StateSnapshot>(&raw).ok()
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn read_snapshot() -> Option<StateSnapshot> {
     None
 }
@@ -250,6 +268,10 @@ fn main() -> ExitCode {
         "app" => app::run(true, !args.iter().any(|a| a == "--hidden")),
         #[cfg(target_os = "linux")]
         "daemon" => app::run(false, false),
+        #[cfg(windows)]
+        "app" => app_win::run(true, !args.iter().any(|a| a == "--hidden")),
+        #[cfg(windows)]
+        "daemon" => app_win::run(false, false),
         "version" | "--version" | "-V" => {
             println!("podstudio {VERSION}");
             ExitCode::SUCCESS
@@ -284,7 +306,31 @@ fn launch() -> ExitCode {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn launch() -> ExitCode {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    let started = env::current_exe().and_then(|me| {
+        Command::new(me)
+            .arg("app")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn()
+    });
+    match started {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("PodStudio couldn't start: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn launch() -> ExitCode {
     eprintln!("PodStudio isn't running");
     ExitCode::FAILURE
@@ -334,9 +380,35 @@ fn watch(waybar: bool) -> ExitCode {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn watch(waybar: bool) -> ExitCode {
+    use std::io::Write;
+    use std::time::Duration;
+
+    let mut shown = String::new();
+    loop {
+        let val = if podstudio_windows::ipc::is_running() {
+            read_snapshot()
+                .map(|snap| json!(podstudio_core::Panel::new(&snap, Lang::system())))
+                .unwrap_or_else(stopped)
+        } else {
+            stopped()
+        };
+        let line = if waybar { waybar_line(&val) } else { val }.to_string();
+        if line != shown {
+            let mut out = std::io::stdout().lock();
+            if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+                return ExitCode::SUCCESS;
+            }
+            shown = line;
+        }
+        std::thread::sleep(Duration::from_millis(750));
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn watch(_waybar: bool) -> ExitCode {
-    eprintln!("Only on Linux");
+    eprintln!("Unsupported platform");
     ExitCode::FAILURE
 }
 
@@ -357,7 +429,15 @@ fn panel_now() -> Option<Value> {
     send_ipc(&json!({ "action": "watch" })).filter(|panel| panel["version"].is_u64())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn panel_now() -> Option<Value> {
+    if !podstudio_windows::ipc::is_running() {
+        return None;
+    }
+    read_snapshot().map(|snap| json!(podstudio_core::Panel::new(&snap, Lang::system())))
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn panel_now() -> Option<Value> {
     None
 }

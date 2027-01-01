@@ -9,7 +9,7 @@ Class       = Bluetooth
 ClassGuid   = {e0cbf06c-cd8b-4647-bb8a-263b43f0f974}
 Provider    = %ManufacturerName%
 CatalogFile = PodStudioAAP.cat
-DriverVer   = 12/21/2026,2.0.0.0
+DriverVer   = 01/01/2027,3.3.0.0
 PnpLockdown = 1
 
 [DestinationDirs]

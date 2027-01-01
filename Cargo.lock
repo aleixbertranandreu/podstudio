@@ -411,6 +411,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
+name = "podstudio-apo"
+version = "3.3.0"
+dependencies = [
+ "podstudio-dsp",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "podstudio-cli"
 version = "3.3.0"
 dependencies = [
@@ -418,8 +427,10 @@ dependencies = [
  "libc",
  "podstudio-core",
  "podstudio-linux",
+ "podstudio-windows",
  "serde_json",
  "tokio",
+ "windows",
 ]
 
 [[package]]
@@ -431,6 +442,10 @@ dependencies = [
  "serde_json",
  "sys-locale",
 ]
+
+[[package]]
+name = "podstudio-dsp"
+version = "3.3.0"
 
 [[package]]
 name = "podstudio-linux"
@@ -446,10 +461,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "podstudio-sdp-poc"
+version = "3.3.0"
+dependencies = [
+ "podstudio-windows",
+ "windows",
+]
+
+[[package]]
 name = "podstudio-windows"
 version = "3.3.0"
 dependencies = [
  "podstudio-core",
+ "podstudio-dsp",
  "serde",
  "serde_json",
  "tokio",

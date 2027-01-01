@@ -3,8 +3,8 @@ Module Name:
     driver.h
 
 Abstract:
-    PodStudio KMDF Bluetooth L2CAP Profile Driver (PSM 0x1001 / Apple AAP).
-    Shared IOCTL definitions and device context structs matching
+    PodStudio KMDF Bluetooth L2CAP Profile Driver (Multi-PSM: AAP 0x1001 & ATT 0x001F).
+    Shared IOCTL definitions and per-file-object channel contexts matching
     `crates/podstudio-windows/src/kmdf_bridge.rs` byte-for-byte.
 --*/
 
@@ -23,10 +23,11 @@ DEFINE_GUID(GUID_DEVINTERFACE_PODSTUDIO_AAP,
 
 #define PODSTUDIO_SYMBOLIC_LINK_NAME L"\\DosDevices\\PodStudioAAP"
 #define PODSTUDIO_AAP_PSM            0x1001
-#define PODSTUDIO_DRIVER_MAJOR       2
-#define PODSTUDIO_DRIVER_MINOR       0
+#define PODSTUDIO_DRIVER_MAJOR       3
+#define PODSTUDIO_DRIVER_MINOR       3
 #define PODSTUDIO_MAX_PACKET_SIZE    2048
 #define PODSTUDIO_RX_RING_SLOTS      32
+#define PODSTUDIO_POOL_TAG           'SDOP'
 
 // Custom IOCTL codes — MUST match crates/podstudio-windows/src/kmdf_bridge.rs
 #define FILE_DEVICE_PODSTUDIO            0x8000
@@ -39,7 +40,9 @@ DEFINE_GUID(GUID_DEVINTERFACE_PODSTUDIO_AAP,
 #pragma pack(push, 1)
 typedef struct _PODSTUDIO_CONNECT_REQUEST {
     UCHAR  BdAddr[6]; // Little-endian 6-byte Bluetooth MAC
-    USHORT Psm;       // L2CAP PSM (0x1001)
+    USHORT Psm;       // L2CAP PSM (0x1001 for AAP, 0x001F for ATT)
+    USHORT Mtu;       // Preferred inbound MTU (0 = default 2048)
+    USHORT Reserved;
 } PODSTUDIO_CONNECT_REQUEST, *PPODSTUDIO_CONNECT_REQUEST;
 
 typedef struct _PODSTUDIO_DRIVER_STATUS {
@@ -61,48 +64,74 @@ typedef struct _PODSTUDIO_DEVICE_CONTEXT {
     WDFDEVICE                     Device;
     WDFIOTARGET                   IoTarget;
     BTH_PROFILE_DRIVER_INTERFACE  ProfileDrvInterface;
+    BOOLEAN                       InterfaceReady;
+} PODSTUDIO_DEVICE_CONTEXT, *PPODSTUDIO_DEVICE_CONTEXT;
+
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PODSTUDIO_DEVICE_CONTEXT, PodStudioGetDeviceContext)
+
+// Each user-mode CreateFileW handle owns one independent L2CAP channel (multi-PSM safe)
+// and automatically cleans up its BRB channel and pending reads on handle close / crash.
+typedef struct _PODSTUDIO_FILE_CONTEXT {
+    PPODSTUDIO_DEVICE_CONTEXT     DevCtx;
     L2CAP_CHANNEL_HANDLE          ChannelHandle;
     BTH_ADDR                      RemoteAddress;
+    USHORT                        Psm;
     BOOLEAN                       ChannelConnected;
     WDFSPINLOCK                   StateLock;
     WDFQUEUE                      PendingRecvQueue;
+    WDFREQUEST                    AsyncReadRequest;
+    PBRB                          AsyncReadBrb;
+    UCHAR                         AsyncReadBuf[PODSTUDIO_MAX_PACKET_SIZE];
+    BOOLEAN                       AsyncReadActive;
     PODSTUDIO_RX_SLOT             RxRing[PODSTUDIO_RX_RING_SLOTS];
     ULONG                         RxHead;
     ULONG                         RxTail;
     ULONG                         RxCount;
     ULONG                         TotalRxPackets;
     ULONG                         TotalTxPackets;
-} PODSTUDIO_DEVICE_CONTEXT, *PPODSTUDIO_DEVICE_CONTEXT;
+} PODSTUDIO_FILE_CONTEXT, *PPODSTUDIO_FILE_CONTEXT;
 
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PODSTUDIO_DEVICE_CONTEXT, PodStudioGetDeviceContext)
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PODSTUDIO_FILE_CONTEXT, PodStudioGetFileContext)
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD PodStudioEvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE PodStudioEvtDevicePrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE PodStudioEvtDeviceReleaseHardware;
+EVT_WDF_DEVICE_FILE_CREATE PodStudioEvtDeviceFileCreate;
+EVT_WDF_FILE_CLOSE PodStudioEvtFileClose;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL PodStudioEvtIoDeviceControl;
 
 NTSTATUS PodStudioL2capConnect(
-    _In_ PPODSTUDIO_DEVICE_CONTEXT DevCtx,
+    _In_ PPODSTUDIO_FILE_CONTEXT FileCtx,
     _In_ BTH_ADDR RemoteAddr,
-    _In_ USHORT Psm
+    _In_ USHORT Psm,
+    _In_ USHORT Mtu
 );
 
 NTSTATUS PodStudioL2capDisconnect(
-    _In_ PPODSTUDIO_DEVICE_CONTEXT DevCtx
+    _In_ PPODSTUDIO_FILE_CONTEXT FileCtx
 );
 
 NTSTATUS PodStudioL2capSend(
-    _In_ PPODSTUDIO_DEVICE_CONTEXT DevCtx,
+    _In_ PPODSTUDIO_FILE_CONTEXT FileCtx,
     _In_reads_bytes_(Length) PVOID Buffer,
     _In_ ULONG Length
 );
 
-NTSTATUS PodStudioL2capRecv(
-    _In_ PPODSTUDIO_DEVICE_CONTEXT DevCtx,
-    _Out_writes_bytes_to_(Length, *BytesRead) PVOID Buffer,
-    _In_ ULONG Length,
-    _Out_ PULONG BytesRead
+NTSTATUS PodStudioL2capHandleRecv(
+    _In_ PPODSTUDIO_FILE_CONTEXT FileCtx,
+    _In_ WDFREQUEST Request
+);
+
+VOID PodStudioL2capDeliverRx(
+    _In_ PPODSTUDIO_FILE_CONTEXT FileCtx,
+    _In_reads_bytes_(Length) const UCHAR* Data,
+    _In_ ULONG Length
+);
+
+VOID PodStudioL2capFailPendingRecvs(
+    _In_ PPODSTUDIO_FILE_CONTEXT FileCtx,
+    _In_ NTSTATUS FailStatus
 );
 
 VOID PodStudioL2capIndicationCallback(

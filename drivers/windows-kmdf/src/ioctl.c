@@ -3,7 +3,8 @@ Module Name:
     ioctl.c
 
 Abstract:
-    User-mode DeviceIoControl dispatcher bridging `podstudio-windows` to L2CAP PSM 0x1001.
+    User-mode overlapped DeviceIoControl dispatcher bridging `podstudio-windows`
+    to per-handle L2CAP channels (AAP PSM 0x1001 & ATT PSM 0x001F).
 --*/
 
 #include "driver.h"
@@ -27,8 +28,16 @@ PodStudioEvtIoDeviceControl(
     _In_ ULONG      IoControlCode
 )
 {
-    WDFDEVICE device = WdfIoQueueGetDevice(Queue);
-    PPODSTUDIO_DEVICE_CONTEXT devCtx = PodStudioGetDeviceContext(device);
+    UNREFERENCED_PARAMETER(Queue);
+    UNREFERENCED_PARAMETER(OutputBufferLength);
+
+    WDFFILEOBJECT fileObj = WdfRequestGetFileObject(Request);
+    if (fileObj == NULL) {
+        WdfRequestComplete(Request, STATUS_INVALID_HANDLE);
+        return;
+    }
+
+    PPODSTUDIO_FILE_CONTEXT fileCtx = PodStudioGetFileContext(fileObj);
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     ULONG_PTR info = 0;
 
@@ -43,13 +52,13 @@ PodStudioEvtIoDeviceControl(
         );
         if (NT_SUCCESS(status)) {
             RtlZeroMemory(outStatus, sizeof(*outStatus));
-            WdfSpinLockAcquire(devCtx->StateLock);
+            WdfSpinLockAcquire(fileCtx->StateLock);
             outStatus->DriverVersionMajor = PODSTUDIO_DRIVER_MAJOR;
             outStatus->DriverVersionMinor = PODSTUDIO_DRIVER_MINOR;
-            outStatus->ChannelConnected = devCtx->ChannelConnected ? 1 : 0;
-            outStatus->RxPackets = devCtx->TotalRxPackets;
-            outStatus->TxPackets = devCtx->TotalTxPackets;
-            WdfSpinLockRelease(devCtx->StateLock);
+            outStatus->ChannelConnected = fileCtx->ChannelConnected ? 1 : 0;
+            outStatus->RxPackets = fileCtx->TotalRxPackets;
+            outStatus->TxPackets = fileCtx->TotalTxPackets;
+            WdfSpinLockRelease(fileCtx->StateLock);
             info = sizeof(PODSTUDIO_DRIVER_STATUS);
         }
         break;
@@ -65,13 +74,13 @@ PodStudioEvtIoDeviceControl(
         );
         if (NT_SUCCESS(status)) {
             BTH_ADDR addr = PodStudioParseBthAddr(reqBuf->BdAddr);
-            status = PodStudioL2capConnect(devCtx, addr, reqBuf->Psm);
+            status = PodStudioL2capConnect(fileCtx, addr, reqBuf->Psm, reqBuf->Mtu);
         }
         break;
     }
 
     case IOCTL_PODSTUDIO_DISCONNECT_L2CAP: {
-        status = PodStudioL2capDisconnect(devCtx);
+        status = PodStudioL2capDisconnect(fileCtx);
         break;
     }
 
@@ -84,7 +93,7 @@ PodStudioEvtIoDeviceControl(
         }
         status = WdfRequestRetrieveInputBuffer(Request, 1, &inBuf, &inLen);
         if (NT_SUCCESS(status)) {
-            status = PodStudioL2capSend(devCtx, inBuf, (ULONG)inLen);
+            status = PodStudioL2capSend(fileCtx, inBuf, (ULONG)inLen);
             if (NT_SUCCESS(status)) {
                 info = inLen;
             }
@@ -93,24 +102,16 @@ PodStudioEvtIoDeviceControl(
     }
 
     case IOCTL_PODSTUDIO_RECV_AAP: {
-        PVOID outBuf = NULL;
-        size_t outLen = 0;
-        ULONG bytesRead = 0;
-        status = WdfRequestRetrieveOutputBuffer(Request, 1, &outBuf, &outLen);
-        if (NT_SUCCESS(status)) {
-            ULONG capped = (outLen > PODSTUDIO_MAX_PACKET_SIZE)
-                ? PODSTUDIO_MAX_PACKET_SIZE
-                : (ULONG)outLen;
-            status = PodStudioL2capRecv(devCtx, outBuf, capped, &bytesRead);
-            if (NT_SUCCESS(status)) {
-                info = bytesRead;
-            }
+        // Completes immediately from RxRing or pends in PendingRecvQueue (returns STATUS_PENDING)
+        status = PodStudioL2capHandleRecv(fileCtx, Request);
+        if (status == STATUS_PENDING) {
+            return;
         }
-        break;
+        // Completed inside PodStudioL2capHandleRecv when STATUS_SUCCESS or error
+        return;
     }
 
     default:
-        UNREFERENCED_PARAMETER(OutputBufferLength);
         status = STATUS_INVALID_DEVICE_REQUEST;
         break;
     }

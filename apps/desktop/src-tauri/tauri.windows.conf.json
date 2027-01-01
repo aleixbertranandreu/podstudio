@@ -1,7 +1,9 @@
 {
-  "build": {
-    "features": [
-      "tray"
-    ]
+  "bundle": {
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
   }
 }

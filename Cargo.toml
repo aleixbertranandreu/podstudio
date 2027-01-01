@@ -2,9 +2,12 @@
 resolver = "2"
 members = [
     "crates/podstudio-core",
+    "crates/podstudio-dsp",
     "crates/podstudio-linux",
     "crates/podstudio-windows",
     "crates/podstudio-cli",
+    "drivers/windows-apo",
+    "tools/windows-sdp-poc",
 ]
 exclude = ["apps/desktop/src-tauri"]
 
@@ -18,7 +21,9 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"] }
 podstudio-core = { path = "crates/podstudio-core" }
+podstudio-dsp = { path = "crates/podstudio-dsp" }
 podstudio-linux = { path = "crates/podstudio-linux" }
+podstudio-windows = { path = "crates/podstudio-windows" }
 
 [profile.release]
 opt-level = "s"

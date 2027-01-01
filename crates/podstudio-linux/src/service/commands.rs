@@ -477,6 +477,11 @@ impl LinuxPodStudioService {
                 })
                 .await
             }
+            DaemonCommand::SetAutostart { .. }
+            | DaemonCommand::SetHotkeys { .. }
+            | DaemonCommand::InstallWindowsDriver
+            | DaemonCommand::InstallWindowsApo
+            | DaemonCommand::UninstallWindowsApo => self.reply(Err(Failure::Unsupported)),
         }
     }
 }

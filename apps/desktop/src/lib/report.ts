@@ -3,6 +3,7 @@ import { BTDevice, StateSnapshot } from "../types/podstudio";
 
 export const TRANSPORT: Record<StateSnapshot["driver_status"], string> = {
   native_linux_l2cap: "AAP / L2CAP 0x1001",
+  windows_kmdf_active: "AAP / KMDF L2CAP 0x1001",
   windows_ble_only: "Bluetooth LE",
   unavailable: "—",
 };

@@ -66,10 +66,48 @@ pub enum DriverStatus {
     /// Linux native BlueZ L2CAP PSM 0x1001 socket (zero driver needed).
     #[default]
     NativeLinuxL2cap,
+    /// Windows KMDF L2CAP bridge driver (`PodStudioAAP.sys`) active & ready.
+    WindowsKmdfActive,
     /// Windows driverless mode: BLE Continuity 0x004C + WASAPI + SMTC active (no L2CAP ANC write).
     WindowsBleOnly,
     /// Bluetooth adapter unavailable or offline.
     Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MicTestProgress {
+    pub phase: String, // "recording" | "playing" | "done" | "error"
+    pub level: f32,
+    pub progress: f32,
+}
+
+/// Global keyboard shortcuts (Windows `RegisterHotKey`). Empty string disables the shortcut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeyConfig {
+    pub toggle_popover: String,
+    pub cycle_mode: String,
+}
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        Self {
+            toggle_popover: "Ctrl+Alt+P".into(),
+            cycle_mode: "Ctrl+Alt+M".into(),
+        }
+    }
+}
+
+/// Status of optional Windows system components (KMDF L2CAP driver, Spatial/EQ APO, autostart).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct WindowsComponentsStatus {
+    pub kmdf_installed: bool,
+    pub kmdf_active: bool,
+    pub apo_installed: bool,
+    pub apo_attached: bool,
+    pub test_signing_enabled: bool,
+    pub autostart_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,6 +232,10 @@ pub struct AppConfig {
     pub spatial: SpatialConfig,
     #[serde(default = "default_opentrack_target")]
     pub opentrack_target: String,
+    #[serde(default)]
+    pub autostart: bool,
+    #[serde(default)]
+    pub hotkeys: HotkeyConfig,
 }
 
 fn default_true() -> bool {
@@ -230,6 +272,8 @@ impl Default for AppConfig {
             eq: EqConfig::default(),
             spatial: SpatialConfig::default(),
             opentrack_target: default_opentrack_target(),
+            autostart: false,
+            hotkeys: HotkeyConfig::default(),
         }
     }
 }
@@ -712,6 +756,8 @@ pub struct StateSnapshot {
     pub aap: AAPState,
     pub ble_proximity: Option<BleProximityEvent>,
     pub packet_log: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_components: Option<WindowsComponentsStatus>,
 }
 
 /// Unified command enum accepted over Unix IPC, Tauri invoke, and Windows named pipes.
@@ -767,6 +813,11 @@ pub enum DaemonCommand {
     SetMicVolume { value: u8 },
     ToggleMicMute,
     SetAntiHfp { enabled: bool },
+    SetAutostart { enabled: bool },
+    SetHotkeys { hotkeys: HotkeyConfig },
+    InstallWindowsDriver,
+    InstallWindowsApo,
+    UninstallWindowsApo,
 }
 
 #[cfg(test)]

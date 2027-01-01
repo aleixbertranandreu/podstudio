@@ -1,0 +1,19 @@
+[package]
+name = "podstudio-sdp-poc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Phase 3 R&D PoC: advertise Apple SDP DeviceID (0x004C) on Windows and probe ATT PSM 0x001F (Custom Transparency)"
+
+[[bin]]
+name = "podstudio-sdp-poc"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+podstudio-windows.workspace = true
+windows = { version = "0.58", features = [
+    "Win32_Devices_Bluetooth",
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_System_Com",
+] }

@@ -58,12 +58,7 @@ fn now_ts() -> f64 {
         .unwrap_or(0.0)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MicTestProgress {
-    pub phase: String, // "recording" | "playing" | "done" | "error"
-    pub level: f32,
-    pub progress: f32,
-}
+pub use podstudio_core::MicTestProgress;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", content = "payload", rename_all = "snake_case")]
@@ -494,6 +489,7 @@ impl LinuxPodStudioService {
             aap: aap_st,
             ble_proximity: s.ble_proximity.clone(),
             packet_log: self.packet_log.last(40),
+            windows_components: None,
         }
     }
 

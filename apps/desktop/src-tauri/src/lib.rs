@@ -1,10 +1,10 @@
-//! PodStudio's windows: the popover and the pop-up of the case.
+//! PodStudio's windows: the popover and the open-lid proximity pop-up.
 //!
-//! On Linux that's all there is here, and it runs only while they're needed: the headphones
-//! and the tray icon belong to `podstudio app` (see `remote.rs`). On Windows everything is
-//! in this program.
+//! On both Linux and Windows this binary is ONLY the lightweight ephemeral UI window:
+//! the headphones, Bluetooth/audio service, tray icon, CLI IPC, and global hotkeys all
+//! live in `podstudio app` (`crates/podstudio-cli`), which starts this process on demand
+//! with `--window` and lets it exit after hiding to keep idle tray RAM under ~10 MB.
 
-#[cfg(target_os = "linux")]
 mod remote;
 
 use podstudio_core::DaemonCommand;
@@ -19,16 +19,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
-#[cfg(target_os = "linux")]
 type PlatformService = Arc<remote::Remote>;
-
-#[cfg(windows)]
-type PlatformService = Arc<podstudio_windows::WindowsPodStudioService>;
-
-#[cfg(not(any(target_os = "linux", windows)))]
-struct DummyService;
-#[cfg(not(any(target_os = "linux", windows)))]
-type PlatformService = Arc<DummyService>;
 
 struct AppState {
     service: PlatformService,
@@ -36,49 +27,17 @@ struct AppState {
 
 #[tauri::command]
 async fn get_state(state: State<'_, AppState>) -> Result<Value, ()> {
-    #[cfg(target_os = "linux")]
-    {
-        Ok(state.service.state().await)
-    }
-    #[cfg(windows)]
-    {
-        Ok(serde_json::to_value(state.service.snapshot()).unwrap_or(Value::Null))
-    }
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        let _ = state;
-        Ok(Value::Null)
-    }
+    Ok(state.service.state().await)
 }
 
 #[tauri::command]
 async fn dispatch_command(state: State<'_, AppState>, cmd: DaemonCommand) -> Result<Value, String> {
-    #[cfg(target_os = "linux")]
-    {
-        Ok(state.service.run(cmd).await)
-    }
-    #[cfg(windows)]
-    {
-        Ok(state.service.execute(cmd).await)
-    }
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        let _ = (state, cmd);
-        Err("Unsupported platform".into())
-    }
+    Ok(state.service.run(cmd).await)
 }
 
 #[tauri::command]
 async fn run_mic_test(state: State<'_, AppState>) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    {
-        state.service.test_mic().await
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = state;
-        Ok(())
-    }
+    state.service.test_mic().await
 }
 
 #[tauri::command]
@@ -90,7 +49,11 @@ fn show_open_lid_popup(app: AppHandle, event: podstudio_core::BleProximityEvent)
 static READY: AtomicU32 = AtomicU32::new(0);
 
 fn bit(label: &str) -> u32 {
-    if label == "main" { 1 } else { 2 }
+    if label == "main" {
+        1
+    } else {
+        2
+    }
 }
 
 fn is_ready(label: &str) -> bool {
@@ -113,6 +76,66 @@ fn wait_until_ready(label: &str) {
     }
 }
 
+/// Applies Windows 11 native DWM rounded corners, transient acrylic backdrop, and drop shadow,
+/// with clean fallback to Windows 10 acrylic vibrancy.
+#[cfg(windows)]
+fn apply_windows_chrome(win: &WebviewWindow, label: &str) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::UI::Controls::MARGINS;
+
+    let Ok(raw_hwnd) = win.hwnd() else {
+        return;
+    };
+    let hwnd = HWND(raw_hwnd.0);
+
+    unsafe {
+        // Native Windows 11 rounded corners + shadow
+        let corner = DWMWCP_ROUND.0 as u32;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        // Match system light/dark mode for DWM border & backdrop tint
+        let dark: u32 = u32::from(podstudio_windows::appearance::is_dark_theme());
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        if label == "main" {
+            // Extend glass frame to enable native shadow + system backdrop
+            let margins = MARGINS {
+                cxLeftWidth: -1,
+                cxRightWidth: -1,
+                cyTopHeight: -1,
+                cyBottomHeight: -1,
+            };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+            // DWMSBT_TRANSIENTWINDOW (3) = Windows 11 Acrylic Flyout; fallback to Win10 acrylic
+            let backdrop: u32 = 3;
+            let res = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&backdrop as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            if res.is_err() {
+                let _ = window_vibrancy::apply_acrylic(win, None);
+            }
+        }
+    }
+}
+
 /// One of the windows in tauri.conf.json, made now if it isn't there.
 fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     if let Some(win) = app.get_webview_window(label) {
@@ -132,34 +155,32 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     let win = match built {
         Ok(win) => win,
         // Someone else made it at the same time.
-        Err(err) => return app.get_webview_window(label).or_else(|| {
-            eprintln!("[window] {label}: {err}");
-            None
-        }),
+        Err(err) => {
+            return app.get_webview_window(label).or_else(|| {
+                eprintln!("[window] {label}: {err}");
+                None
+            });
+        }
     };
     #[cfg(windows)]
-    if label == "main" {
-        let _ = window_vibrancy::apply_acrylic(&win, None);
-    }
+    apply_windows_chrome(&win, label);
     Some(win)
 }
 
 /// Tells `podstudio app` that what it asked for is done.
 fn done(app: &AppHandle) {
-    #[cfg(target_os = "linux")]
     app.state::<AppState>().service.shown();
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
 }
 
-/// Ends this program once its windows have been hidden for a while. The next time they're
-/// needed, `podstudio app` starts it again.
-#[cfg(target_os = "linux")]
+/// Ends this window process once all its windows have been hidden for 30 seconds.
+/// The next time a window is needed, `podstudio app` launches it again cleanly.
 fn spawn_reaper(app: AppHandle) {
     const EVERY: std::time::Duration = std::time::Duration::from_secs(5);
     const ROUNDS: u32 = 6;
     fn is_hidden(app: &AppHandle) -> bool {
-        !app.webview_windows().values().any(|win| win.is_visible().unwrap_or(true))
+        !app.webview_windows()
+            .values()
+            .any(|win| win.is_visible().unwrap_or(true))
     }
     tauri::async_runtime::spawn(async move {
         let mut rounds = 0;
@@ -168,7 +189,6 @@ fn spawn_reaper(app: AppHandle) {
             rounds = if is_hidden(&app) { rounds + 1 } else { 0 };
             if rounds >= ROUNDS {
                 let app_main = app.clone();
-                // Where they're shown too, so it can't be shown meanwhile.
                 let _ = app.run_on_main_thread(move || {
                     if is_hidden(&app_main) {
                         app_main.exit(0);
@@ -181,11 +201,14 @@ fn spawn_reaper(app: AppHandle) {
 
 /// When the popover last hid itself because it lost focus.
 static LAST_BLUR_HIDE_MS: AtomicU64 = AtomicU64::new(0);
-/// Ignore transient Hyprland blur events during window show / IPC resize.
+/// Ignore transient blur events during window show / resize.
 static FOCUS_GRACE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
-/// Last content size measured for the main popover, re-applied when shown from `--hidden`.
+/// Last content size measured for the main popover.
 static LAST_MAIN_W: AtomicU32 = AtomicU32::new(0);
 static LAST_MAIN_H: AtomicU32 = AtomicU32::new(0);
+/// Last tray anchor point so resizing keeps the popover bottom-aligned above the taskbar.
+static LAST_ANCHOR_X: AtomicU64 = AtomicU64::new(0);
+static LAST_ANCHOR_Y: AtomicU64 = AtomicU64::new(0);
 
 fn extend_focus_grace(ms: u64) {
     let until = now_ms().saturating_add(ms);
@@ -222,14 +245,18 @@ fn open_main_popover(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>) {
     };
     let app_done = app.clone();
     let present = move || {
+        refit_main_if_known(&win);
         if let Some(click) = anchor {
+            LAST_ANCHOR_X.store(click.x.to_bits(), Ordering::Relaxed);
+            LAST_ANCHOR_Y.store(click.y.to_bits(), Ordering::Relaxed);
             place_near_tray(&win, click);
+        } else {
+            place_default_corner(&win);
         }
         extend_focus_grace(450);
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
-        refit_main_if_known(&win);
         done(&app_done);
     };
     if is_ready("main") {
@@ -242,11 +269,31 @@ fn open_main_popover(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>) {
     });
 }
 
+/// Fallback placement when opened without a tray click (e.g. shortcut / second launch):
+/// bottom-right of primary monitor work area on Windows.
+fn place_default_corner(win: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        let Ok(Some(monitor)) = win.primary_monitor() else {
+            return;
+        };
+        let Ok(size) = win.outer_size() else {
+            return;
+        };
+        let area = monitor.work_area();
+        let margin = (12.0 * monitor.scale_factor()) as i32;
+        let x = area.position.x + area.size.width as i32 - size.width as i32 - margin;
+        let y = area.position.y + area.size.height as i32 - size.height as i32 - margin;
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+    #[cfg(not(windows))]
+    let _ = win;
+}
+
 /// Anchors the popover to the tray icon, inside the monitor's work area.
-/// Works on Windows and X11; Wayland compositors ignore client positioning
-/// (on Hyprland, use the window rule in docs/hyprland.md).
 fn place_near_tray(win: &WebviewWindow, click: PhysicalPosition<f64>) {
     let Ok(Some(monitor)) = win.monitor_from_point(click.x, click.y) else {
+        place_default_corner(win);
         return;
     };
     let Ok(size) = win.outer_size() else {
@@ -261,7 +308,6 @@ fn place_near_tray(win: &WebviewWindow, click: PhysicalPosition<f64>) {
     let x = (click.x as i32 - w / 2)
         .min(ax + aw - w - margin)
         .max(ax + margin);
-    // Tray in the top half (GNOME/KDE top bar): open below it; otherwise above.
     let y = if (click.y as i32) < ay + ah / 2 {
         ay + margin
     } else {
@@ -294,20 +340,21 @@ fn open_project_page(app: AppHandle, page: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Opens the form about a model of headphones, filled in with what's known. The user reads it
-/// and sends it, or not.
+/// Opens the form about a model of headphones, filled in with what's known.
 #[tauri::command]
 fn open_device_form(app: AppHandle, device: String, report: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    let mut url = tauri::Url::parse(&format!("{REPO_URL}/issues/new")).map_err(|e| e.to_string())?;
-    // GitHub doesn't take very long ones.
+    let mut url =
+        tauri::Url::parse(&format!("{REPO_URL}/issues/new")).map_err(|e| e.to_string())?;
     let short = |text: &str| text.chars().take(1500).collect::<String>();
     url.query_pairs_mut()
         .append_pair("template", "device.yml")
         .append_pair("title", &short(&device))
         .append_pair("device", &short(&device))
         .append_pair("report", &short(&report));
-    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 /// Opens the system's Bluetooth settings. False when none was found.
@@ -331,7 +378,6 @@ fn open_bluetooth_settings(app: AppHandle) -> bool {
             &["systemsettings", "kcm_bluetooth"],
             &["gnome-control-center", "bluetooth"],
         ];
-        // The desktop's own settings first.
         if desktop.contains("GNOME") {
             tools.rotate_right(1);
         } else if desktop.contains("KDE") {
@@ -349,9 +395,7 @@ fn open_bluetooth_settings(app: AppHandle) -> bool {
     }
 }
 
-/// Shows the case pop-up at the bottom of the screen. The window is transparent and
-/// comes up empty: only once it's in place is the card told to appear, so nobody sees
-/// it being mapped and moved.
+/// Shows the case pop-up at the bottom of the screen.
 fn show_popup(app: &AppHandle, ble: podstudio_core::BleProximityEvent) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -360,7 +404,6 @@ fn show_popup(app: &AppHandle, ble: podstudio_core::BleProximityEvent) {
         };
         wait_until_ready("popup");
         if !win.is_visible().unwrap_or(false) {
-            // Where windows can place themselves (Windows, X11).
             if let (Ok(Some(m)), Ok(size)) = (win.primary_monitor(), win.outer_size()) {
                 let area = m.work_area();
                 let _ = win.set_position(tauri::PhysicalPosition::new(
@@ -368,7 +411,6 @@ fn show_popup(app: &AppHandle, ble: podstudio_core::BleProximityEvent) {
                     area.position.y + area.size.height as i32 - size.height as i32,
                 ));
             }
-            // No focus: it may appear while you type.
             let _ = win.show();
             #[cfg(target_os = "linux")]
             if hyprland::is_running() {
@@ -386,8 +428,7 @@ fn show_popup(app: &AppHandle, ble: podstudio_core::BleProximityEvent) {
     });
 }
 
-/// Sizes a window to its content (the UI measures it). See `podstudio_linux::hyprland`
-/// for why Hyprland needs its own path.
+/// Sizes a window to its content (the UI measures it).
 #[tauri::command]
 fn fit_window(window: WebviewWindow, width: f64, height: f64) {
     if window.label() == "main" {
@@ -400,13 +441,11 @@ fn fit_window(window: WebviewWindow, width: f64, height: f64) {
 fn fit_window_inner(window: &WebviewWindow, width: f64, height: f64) {
     #[cfg(target_os = "linux")]
     if hyprland::is_running() && window.is_visible().unwrap_or(false) {
-        /// Only the last size asked for counts.
         static ASKED: AtomicU64 = AtomicU64::new(0);
         let turn = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
         extend_focus_grace(600);
         let title = window.title().unwrap_or_default();
         std::thread::spawn(move || {
-            // It isn't there right after showing it, and may not take the size at first.
             for _ in 0..25 {
                 if ASKED.load(Ordering::Relaxed) != turn || hyprland::fit(&title, width, height) {
                     return;
@@ -417,6 +456,17 @@ fn fit_window_inner(window: &WebviewWindow, width: f64, height: f64) {
         return;
     }
     let _ = window.set_size(tauri::LogicalSize::new(width, height));
+    // On Windows, keep the flyout anchored cleanly above the taskbar when its height changes.
+    #[cfg(windows)]
+    if window.label() == "main" && window.is_visible().unwrap_or(false) {
+        let ax = f64::from_bits(LAST_ANCHOR_X.load(Ordering::Relaxed));
+        let ay = f64::from_bits(LAST_ANCHOR_Y.load(Ordering::Relaxed));
+        if ax > 0.0 || ay > 0.0 {
+            place_near_tray(window, PhysicalPosition::new(ax, ay));
+        } else {
+            place_default_corner(window);
+        }
+    }
 }
 
 /// The desktop's accent colour as `#rrggbb`, when it publishes one.
@@ -431,32 +481,10 @@ async fn system_accent() -> Option<String> {
     rgb.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
-#[cfg(windows)]
-fn update_tray_tooltip(app: &AppHandle, snap: &podstudio_core::StateSnapshot) {
-    if let Some(tray) = app.tray_by_id("podstudio-tray") {
-        let tip = match &snap.device {
-            Some(dev) if dev.connected => match snap.aap.min_bud_battery() {
-                Some(pct) => format!("{} · {pct}%", dev.display_name()),
-                None => dev.display_name(),
-            },
-            Some(dev) => {
-                format!("{} · {}", dev.display_name(), podstudio_core::Lang::system().not_connected())
-            }
-            None => "PodStudio".into(),
-        };
-        let _ = tray.set_tooltip(Some(&tip));
-    }
-}
-
-/// Listens to `podstudio app`, which is what started this.
-#[cfg(target_os = "linux")]
+/// Listens to `podstudio app`, which is what started this window process.
 fn connect(app: &AppHandle) -> PlatformService {
     use remote::Asked;
     let (asked, gone) = (app.clone(), app.clone());
-    let on_main = |app: &AppHandle, act: fn(&AppHandle)| {
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || act(&handle));
-    };
     let service = remote::Remote::listen(
         move |what| match what {
             Asked::State(state) => {
@@ -466,125 +494,39 @@ fn connect(app: &AppHandle) -> PlatformService {
                 let _ = asked.emit("podstudio://mic-test", &progress);
             }
             Asked::Popup(ble) => show_popup(&asked, ble),
-            Asked::Open => on_main(&asked, |app| open_main_popover(app, None)),
-            Asked::Toggle => on_main(&asked, |app| toggle_main_popover(app, None)),
+            Asked::Open => {
+                let h = asked.clone();
+                let _ = asked.run_on_main_thread(move || open_main_popover(&h, None));
+            }
+            Asked::Toggle => {
+                let h = asked.clone();
+                let _ = asked.run_on_main_thread(move || toggle_main_popover(&h, None));
+            }
+            Asked::ToggleAt(x, y) => {
+                let h = asked.clone();
+                let _ = asked.run_on_main_thread(move || {
+                    toggle_main_popover(&h, Some(PhysicalPosition::new(x, y)));
+                });
+            }
         },
-        // It quit, or something ended it.
         move || gone.exit(0),
     );
     spawn_reaper(app.clone());
     service
 }
 
-#[cfg(windows)]
-fn connect(app: &AppHandle) -> PlatformService {
-    use podstudio_windows::PodStudioWinEvent as Event;
-    use tokio::sync::broadcast::error::RecvError;
-
-    for label in ["main", "popup"] {
-        window(app, label);
-    }
-    // Inside Tauri's runtime.
-    let svc = podstudio_windows::WindowsPodStudioService::start();
-    let mut rx = svc.subscribe();
-    let current = svc.clone();
-    let app_ev = app.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let ev = match rx.recv().await {
-                Ok(ev) => ev,
-                // Fell behind and lost events: catch up with the current state.
-                Err(RecvError::Lagged(_)) => Event::StateUpdated(Box::new(current.snapshot())),
-                Err(RecvError::Closed) => break,
-            };
-            match ev {
-                Event::StateUpdated(snap) => {
-                    update_tray_tooltip(&app_ev, &snap);
-                    let _ = app_ev.emit("podstudio://state", &snap);
-                }
-                Event::OpenLidPopup(ble) => show_popup(&app_ev, ble),
-            }
-        }
-    });
-    svc
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-fn connect(_app: &AppHandle) -> PlatformService {
-    Arc::new(DummyService)
-}
-
-/// The icon by the clock. On Linux it's in `podstudio app`.
-#[cfg(windows)]
-fn make_tray(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-
-    let lang = podstudio_core::Lang::system();
-    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-    let menu = Menu::with_items(
-        app,
-        &[&item("open", lang.open())?, &PredefinedMenuItem::separator(app)?, &item("quit", lang.quit())?],
-    )?;
-    let mut tray = TrayIconBuilder::with_id("podstudio-tray")
-        .menu(&menu)
-        .tooltip("PodStudio")
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                position,
-                ..
-            } = event
-            {
-                toggle_main_popover(tray.app_handle(), Some(position));
-            }
-        })
-        .on_menu_event(move |app, ev| match ev.id().as_ref() {
-            "open" => toggle_main_popover(app, None),
-            "quit" => app.exit(0),
-            _ => {}
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.build(app)?;
-    Ok(())
-}
-
 pub fn run() {
-    #[cfg(target_os = "linux")]
     if !std::env::args().any(|a| a == "--window") {
         remote::hand_over();
     }
-    let builder = tauri::Builder::default();
-    // Must be the first plugin: a second launch
-    // shows the running app instead of starting another one.
-    #[cfg(windows)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        // Never hides it.
-        open_main_popover(app, None);
-    }));
-    builder
+    tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let service = connect(app.handle());
             app.manage(AppState { service });
-
-            #[cfg(windows)]
-            {
-                make_tray(app)?;
-                // Start in the tray when launched by autostart (`--hidden`);
-                // an explicit launch opens the popover right away.
-                if !std::env::args().any(|a| a == "--hidden") {
-                    toggle_main_popover(app.handle(), None);
-                }
-            }
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Behave like a popover: dismiss when focus moves elsewhere,
-            // ignoring transient blur pulses triggered by show/Hyprland IPC resize.
             if window.label() == "main" {
                 if let WindowEvent::Focused(false) = event {
                     if now_ms() < FOCUS_GRACE_UNTIL_MS.load(Ordering::Relaxed) {
@@ -612,7 +554,6 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running PodStudio desktop application")
         .run(|_, event| {
-            // It lives in the tray, or waits to be needed again: with no windows left it stays.
             if let RunEvent::ExitRequested { code: None, api, .. } = event {
                 api.prevent_exit();
             }

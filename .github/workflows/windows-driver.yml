@@ -2,7 +2,7 @@ name: Windows KMDF L2CAP Driver
 
 on:
   push:
-    branches: [main, v2]
+    branches: [main, v2, "feat/windows-parity"]
     paths:
       - "drivers/windows-kmdf/**"
       - ".github/workflows/windows-driver.yml"

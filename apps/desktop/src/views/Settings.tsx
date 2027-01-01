@@ -362,12 +362,20 @@ export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup 
       {listening.length > 0 && <Group title={device?.model_name}>{listening}</Group>}
       {listening.length > 0 && <ConnectHint snapshot={snapshot} />}
       <Group title={t.app}>
-        {audio.stereo_mic && (
+        {(audio.stereo_mic || snapshot.platform === "windows") && (
           <Toggle
             label={t.pauseOnMic}
             detail={t.pauseOnMicDetail}
             checked={config.pause_on_mic}
             onChange={(enabled) => dispatch({ action: "set_pause_on_mic", enabled })}
+          />
+        )}
+        {snapshot.platform === "windows" && (
+          <Toggle
+            label="Start with Windows"
+            detail="Stay quiet in the tray after sign-in"
+            checked={Boolean(snapshot.windows_components?.autostart_enabled ?? config.autostart)}
+            onChange={(enabled) => dispatch({ action: "set_autostart", enabled })}
           />
         )}
         <Toggle
@@ -389,6 +397,9 @@ export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup 
           onChange={(enabled) => dispatch({ action: "set_check_updates", enabled })}
         />
       </Group>
+      {snapshot.platform === "windows" && snapshot.windows_components && (
+        <WindowsComponentsGroup snapshot={snapshot} dispatch={dispatch} />
+      )}
       <Group>
         {device && (
           <Row
@@ -401,6 +412,96 @@ export function MorePage({ snapshot, notice, dispatch, go, back, onPreviewPopup 
         <Row label={t.advanced} detail={features.controls && t.advancedDetail} onClick={() => go("advanced")} chevron />
       </Group>
     </Page>
+  );
+}
+
+/** Windows system integration: KMDF L2CAP driver, Spatial/EQ APO, and global hotkeys. */
+function WindowsComponentsGroup({ snapshot, dispatch }: { snapshot: StateSnapshot; dispatch: Dispatch }) {
+  const wc = snapshot.windows_components!;
+  const hk = snapshot.config.hotkeys ?? { toggle_popover: "Ctrl+Alt+P", cycle_mode: "Ctrl+Alt+M" };
+  const [toggleKey, setToggleKey] = useState(hk.toggle_popover);
+  const [cycleKey, setCycleKey] = useState(hk.cycle_mode);
+
+  useEffect(() => {
+    setToggleKey(hk.toggle_popover);
+    setCycleKey(hk.cycle_mode);
+  }, [hk.toggle_popover, hk.cycle_mode]);
+
+  const saveHotkeys = () => {
+    dispatch({
+      action: "set_hotkeys",
+      hotkeys: { toggle_popover: toggleKey.trim(), cycle_mode: cycleKey.trim() },
+    });
+  };
+
+  return (
+    <>
+      <Group title="Windows Components">
+        <Row
+          label="AAP Driver (PodStudioAAP.sys)"
+          detail={
+            wc.kmdf_active
+              ? "Active · Noise control, Heart Rate & Head Tracking unlocked"
+              : wc.test_signing_enabled
+                ? "Install to unlock noise control and device settings"
+                : "Requires Test-Signing mode (bcdedit /set testsigning on)"
+          }
+        >
+          {wc.kmdf_active ? (
+            <Tag>Active</Tag>
+          ) : (
+            <Button size="sm" onClick={() => dispatch({ action: "install_windows_driver" })}>
+              {wc.kmdf_installed ? "Repair" : "Install"}
+            </Button>
+          )}
+        </Row>
+        <Row
+          label="Spatial Audio & EQ (PodStudioAPO)"
+          detail={
+            wc.apo_attached
+              ? "Active on your headphones only"
+              : wc.apo_installed
+                ? "Installed · Attach to your connected headphones"
+                : "Native Rust KEMAR HRTF & 5-band EQ"
+          }
+        >
+          <div className="flex items-center gap-1.5">
+            {wc.apo_attached && (
+              <Button variant="plain" size="sm" onClick={() => dispatch({ action: "uninstall_windows_apo" })}>
+                Remove
+              </Button>
+            )}
+            <Button size="sm" onClick={() => dispatch({ action: "install_windows_apo" })}>
+              {wc.apo_attached ? "Re-attach" : "Install"}
+            </Button>
+          </div>
+        </Row>
+      </Group>
+      <Group title="Global Shortcuts">
+        <Row label="Toggle popover">
+          <input
+            aria-label="Toggle popover shortcut"
+            value={toggleKey}
+            onChange={(e) => setToggleKey(e.target.value)}
+            onBlur={saveHotkeys}
+            onKeyDown={(e) => e.key === "Enter" && saveHotkeys()}
+            placeholder="Ctrl+Alt+P"
+            className="h-7 w-28 rounded-control border-0 bg-fill px-2 text-right font-mono text-small text-fg outline-none focus:ring-2 focus:ring-accent"
+          />
+        </Row>
+        <Row label="Cycle noise control">
+          <input
+            aria-label="Cycle noise control shortcut"
+            value={cycleKey}
+            onChange={(e) => setCycleKey(e.target.value)}
+            onBlur={saveHotkeys}
+            onKeyDown={(e) => e.key === "Enter" && saveHotkeys()}
+            placeholder="Ctrl+Alt+M"
+            className="h-7 w-28 rounded-control border-0 bg-fill px-2 text-right font-mono text-small text-fg outline-none focus:ring-2 focus:ring-accent"
+          />
+        </Row>
+      </Group>
+    </>
   );
 }
 

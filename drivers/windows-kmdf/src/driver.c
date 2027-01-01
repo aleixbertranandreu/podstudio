@@ -4,7 +4,8 @@ Module Name:
 
 Abstract:
     KMDF DriverEntry, PnP hardware setup, Bluetooth Profile Driver interface query,
-    symbolic link (`\\.\PodStudioAAP`), and device queues.
+    per-device interface (`GUID_DEVINTERFACE_PODSTUDIO_AAP`), and per-file-object
+    L2CAP channel lifecycle management.
 --*/
 
 #include <initguid.h>
@@ -15,6 +16,8 @@ Abstract:
 #pragma alloc_text(PAGE, PodStudioEvtDeviceAdd)
 #pragma alloc_text(PAGE, PodStudioEvtDevicePrepareHardware)
 #pragma alloc_text(PAGE, PodStudioEvtDeviceReleaseHardware)
+#pragma alloc_text(PAGE, PodStudioEvtDeviceFileCreate)
+#pragma alloc_text(PAGE, PodStudioEvtFileClose)
 #endif
 
 NTSTATUS
@@ -24,18 +27,15 @@ DriverEntry(
 )
 {
     WDF_DRIVER_CONFIG config;
-    NTSTATUS status;
 
     WDF_DRIVER_CONFIG_INIT(&config, PodStudioEvtDeviceAdd);
-    status = WdfDriverCreate(
+    return WdfDriverCreate(
         DriverObject,
         RegistryPath,
         WDF_NO_OBJECT_ATTRIBUTES,
         &config,
         WDF_NO_HANDLE
     );
-
-    return status;
 }
 
 NTSTATUS
@@ -50,6 +50,8 @@ PodStudioEvtDeviceAdd(
     NTSTATUS status;
     WDFDEVICE device;
     WDF_OBJECT_ATTRIBUTES attributes;
+    WDF_OBJECT_ATTRIBUTES fileAttrs;
+    WDF_FILEOBJECT_CONFIG fileConfig;
     WDF_PNPPOWER_EVENT_CALLBACKS pnpCallbacks;
     WDF_IO_QUEUE_CONFIG queueConfig;
     PPODSTUDIO_DEVICE_CONTEXT devCtx;
@@ -59,6 +61,15 @@ PodStudioEvtDeviceAdd(
     pnpCallbacks.EvtDevicePrepareHardware = PodStudioEvtDevicePrepareHardware;
     pnpCallbacks.EvtDeviceReleaseHardware = PodStudioEvtDeviceReleaseHardware;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpCallbacks);
+
+    WDF_FILEOBJECT_CONFIG_INIT(
+        &fileConfig,
+        PodStudioEvtDeviceFileCreate,
+        PodStudioEvtFileClose,
+        WDF_NO_EVENT_CALLBACK
+    );
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&fileAttrs, PODSTUDIO_FILE_CONTEXT);
+    WdfDeviceInitSetFileObjectConfig(DeviceInit, &fileConfig, &fileAttrs);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, PODSTUDIO_DEVICE_CONTEXT);
     status = WdfDeviceCreate(&DeviceInit, &attributes, &device);
@@ -71,15 +82,7 @@ PodStudioEvtDeviceAdd(
     devCtx->Device = device;
     devCtx->IoTarget = WdfDeviceGetIoTarget(device);
 
-    WDF_OBJECT_ATTRIBUTES lockAttrs;
-    WDF_OBJECT_ATTRIBUTES_INIT(&lockAttrs);
-    lockAttrs.ParentObject = device;
-    status = WdfSpinLockCreate(&lockAttrs, &devCtx->StateLock);
-    if (!NT_SUCCESS(status)) {
-        return status;
-    }
-
-    // Default parallel IOCTL queue
+    // Parallel IOCTL queue so overlapped SEND and RECV never serialize or deadlock
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&queueConfig, WdfIoQueueDispatchParallel);
     queueConfig.EvtIoDeviceControl = PodStudioEvtIoDeviceControl;
     status = WdfIoQueueCreate(device, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, WDF_NO_HANDLE);
@@ -87,18 +90,7 @@ PodStudioEvtDeviceAdd(
         return status;
     }
 
-    // Manual queue holding pending user-mode IOCTL_PODSTUDIO_RECV_AAP reads
-    WDF_IO_QUEUE_CONFIG_INIT(&queueConfig, WdfIoQueueDispatchManual);
-    status = WdfIoQueueCreate(
-        device,
-        &queueConfig,
-        WDF_NO_OBJECT_ATTRIBUTES,
-        &devCtx->PendingRecvQueue
-    );
-    if (!NT_SUCCESS(status)) {
-        return status;
-    }
-
+    // Per-device PnP interface (safe when multiple AirPods/Beats are paired)
     status = WdfDeviceCreateDeviceInterface(
         device,
         &GUID_DEVINTERFACE_PODSTUDIO_AAP,
@@ -108,8 +100,13 @@ PodStudioEvtDeviceAdd(
         return status;
     }
 
-    status = WdfDeviceCreateSymbolicLink(device, &symLink);
-    return status;
+    // Best-effort legacy symbolic link; ignore collision if a second paired device attaches
+    NTSTATUS symStatus = WdfDeviceCreateSymbolicLink(device, &symLink);
+    if (!NT_SUCCESS(symStatus) && symStatus != STATUS_OBJECT_NAME_COLLISION) {
+        return symStatus;
+    }
+
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -124,9 +121,7 @@ PodStudioEvtDevicePrepareHardware(
     PAGED_CODE();
 
     PPODSTUDIO_DEVICE_CONTEXT devCtx = PodStudioGetDeviceContext(Device);
-
-    // Query Microsoft Bluetooth Profile Driver Interface (GUID_BTHDDI_PROFILE_DRIVER_INTERFACE)
-    return WdfFdoQueryForInterface(
+    NTSTATUS status = WdfFdoQueryForInterface(
         Device,
         &GUID_BTHDDI_PROFILE_DRIVER_INTERFACE,
         (PINTERFACE)&devCtx->ProfileDrvInterface,
@@ -134,6 +129,10 @@ PodStudioEvtDevicePrepareHardware(
         BTHDDI_PROFILE_DRIVER_INTERFACE_VERSION_FOR_QI,
         NULL
     );
+    if (NT_SUCCESS(status)) {
+        devCtx->InterfaceReady = TRUE;
+    }
+    return status;
 }
 
 NTSTATUS
@@ -146,6 +145,63 @@ PodStudioEvtDeviceReleaseHardware(
     PAGED_CODE();
 
     PPODSTUDIO_DEVICE_CONTEXT devCtx = PodStudioGetDeviceContext(Device);
-    PodStudioL2capDisconnect(devCtx);
+    devCtx->InterfaceReady = FALSE;
     return STATUS_SUCCESS;
+}
+
+VOID
+PodStudioEvtDeviceFileCreate(
+    _In_ WDFDEVICE     Device,
+    _In_ WDFREQUEST    Request,
+    _In_ WDFFILEOBJECT FileObject
+)
+{
+    PAGED_CODE();
+
+    NTSTATUS status;
+    PPODSTUDIO_DEVICE_CONTEXT devCtx = PodStudioGetDeviceContext(Device);
+    PPODSTUDIO_FILE_CONTEXT fileCtx = PodStudioGetFileContext(FileObject);
+    WDF_OBJECT_ATTRIBUTES attrs;
+    WDF_IO_QUEUE_CONFIG queueConfig;
+
+    RtlZeroMemory(fileCtx, sizeof(*fileCtx));
+    fileCtx->DevCtx = devCtx;
+
+    WDF_OBJECT_ATTRIBUTES_INIT(&attrs);
+    attrs.ParentObject = FileObject;
+    status = WdfSpinLockCreate(&attrs, &fileCtx->StateLock);
+    if (!NT_SUCCESS(status)) {
+        WdfRequestComplete(Request, status);
+        return;
+    }
+
+    // Per-handle manual queue holding pending overlapped IOCTL_PODSTUDIO_RECV_AAP reads
+    WDF_IO_QUEUE_CONFIG_INIT(&queueConfig, WdfIoQueueDispatchManual);
+    WDF_OBJECT_ATTRIBUTES_INIT(&attrs);
+    attrs.ParentObject = FileObject;
+    status = WdfIoQueueCreate(
+        Device,
+        &queueConfig,
+        &attrs,
+        &fileCtx->PendingRecvQueue
+    );
+    if (!NT_SUCCESS(status)) {
+        WdfRequestComplete(Request, status);
+        return;
+    }
+
+    WdfRequestComplete(Request, STATUS_SUCCESS);
+}
+
+VOID
+PodStudioEvtFileClose(
+    _In_ WDFFILEOBJECT FileObject
+)
+{
+    PAGED_CODE();
+
+    PPODSTUDIO_FILE_CONTEXT fileCtx = PodStudioGetFileContext(FileObject);
+    if (fileCtx != NULL) {
+        PodStudioL2capDisconnect(fileCtx);
+    }
 }

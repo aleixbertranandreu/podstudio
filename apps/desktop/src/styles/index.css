@@ -107,14 +107,16 @@
   --shadow-illo: drop-shadow(0 5px 9px rgba(0, 0, 0, 0.15));
 }
 
-/* Windows applies Acrylic behind the webview: let it show through. */
+/* Windows 11/10 native Acrylic / Mica flyout translucency & crisp rim. */
 :root[data-platform="windows"] .theme-dark,
 :root[data-platform="windows"].theme-dark {
-  --c-surface: rgba(32, 32, 34, 0.84);
+  --c-surface: rgba(28, 28, 30, 0.78);
+  --c-edge: rgba(255, 255, 255, 0.12);
 }
 :root[data-platform="windows"] .theme-light,
 :root[data-platform="windows"].theme-light {
-  --c-surface: rgba(246, 246, 247, 0.86);
+  --c-surface: rgba(247, 247, 249, 0.80);
+  --c-edge: rgba(0, 0, 0, 0.08);
 }
 
 @layer base {

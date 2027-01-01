@@ -7,8 +7,23 @@ export type FormFactor =
 
 export type DriverStatus =
   | "native_linux_l2cap"
+  | "windows_kmdf_active"
   | "windows_ble_only"
   | "unavailable";
+
+export interface HotkeyConfig {
+  toggle_popover: string;
+  cycle_mode: string;
+}
+
+export interface WindowsComponentsStatus {
+  kmdf_installed: boolean;
+  kmdf_active: boolean;
+  apo_installed: boolean;
+  apo_attached: boolean;
+  test_signing_enabled: boolean;
+  autostart_enabled: boolean;
+}
 
 
 export type CrownDirection = "front_to_back" | "back_to_front";
@@ -239,6 +254,8 @@ export interface AppConfig {
   eq: EqConfig;
   spatial: SpatialConfig;
   opentrack_target: string;
+  autostart?: boolean;
+  hotkeys?: HotkeyConfig;
 }
 
 export interface StateSnapshot {
@@ -254,6 +271,7 @@ export interface StateSnapshot {
   aap: AAPState;
   ble_proximity: BleProximityEvent | null;
   packet_log: string[];
+  windows_components?: WindowsComponentsStatus | null;
 }
 
 export interface MicTestProgress {
