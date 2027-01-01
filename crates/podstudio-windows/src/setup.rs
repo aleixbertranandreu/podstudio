@@ -165,7 +165,13 @@ const DRIVER: [&str; 4] =
 const COMPONENT: &str = "PodStudioAPO.dll";
 
 fn expected(name: &str) -> Option<&'static str> {
-    PARTS?.split(';').find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
+    hash_in(PARTS?, name)
+}
+
+/// Like file names here, in capitals or not: the catalog's comes in lower case.
+fn hash_in<'a>(parts: &'a str, name: &str) -> Option<&'a str> {
+    let mut all = parts.split(';').filter_map(|part| part.split_once('='));
+    all.find(|(file, _)| file.eq_ignore_ascii_case(name)).map(|(_, hash)| hash)
 }
 
 fn beside(path: &str) -> Option<PathBuf> {
@@ -731,6 +737,9 @@ mod tests {
     fn knows_its_files_and_finds_windows() {
         let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
         assert_eq!(sha256(b"").unwrap(), empty);
+        let parts = "podstudioaap.cat=12;PodStudioAAP.inf=34";
+        assert_eq!(hash_in(parts, "PodStudioAAP.cat"), Some("12"));
+        assert_eq!(hash_in(parts, "PodStudioAAP.sys"), None);
         assert!(safe_folder().unwrap().ends_with("PodStudio"));
         let found = system(r"WindowsPowerShell\v1.0\powershell.exe")
             .args(["-NoProfile", "-Command", "Get-Command Checkpoint-Computer -ErrorAction Stop"])
